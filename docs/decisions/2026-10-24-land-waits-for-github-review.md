@@ -1,5 +1,7 @@
 # Land waits for a required GitHub review instead of failing the merge (2026-10-24)
 
+**Superseded 2026-12-18** by [2026-12-18-land-bypasses-required-review.md](2026-12-18-land-bypasses-required-review.md).
+
 Item #588. **Seen:** #547, then #583 (jarvis-server PR #474) and #524 (jarvis-node-mobile PR #134)
 on 2026-10-24: land waited for green CI, ran `gh pr merge`, got "Pull request … is not mergeable:
 the base branch policy prohibits the merge" twice and reported `failed`, so each item went to

@@ -81,8 +81,8 @@ type LandGitHub interface {
 	// LandView reads a PR's state, head, base, mergeability, body and the checks on its head.
 	LandView(ctx context.Context, slug string, pr int) (LandPR, error)
 	// Merge squash-merges the PR only if its head is still head (--match-head-commit), and
-	// deletes its branch. Never --auto, never --admin.
-	Merge(ctx context.Context, slug string, pr int, head string) error
+	// deletes its branch. Never --auto; --admin only when admin (gate 6b).
+	Merge(ctx context.Context, slug string, pr int, head string, admin bool) error
 	// CommitRuns lists the Actions runs on a commit.
 	CommitRuns(ctx context.Context, slug, sha string) ([]WorkflowRun, error)
 	// FailedLog is the log of a run's failed jobs (gh run view --log-failed).
@@ -138,7 +138,9 @@ func (a Action) String() string {
 
 // Decision is one pass of the gates.
 type Decision struct {
-	Action  Action
+	Action Action
+	// Admin merges with --admin: the base requires a GitHub review the loop cannot give (gate 6b).
+	Admin   bool
 	Outcome string
 	Fields  map[string]string
 	// Wait names what is pending, for the wait's heartbeat note and its time-out message.
@@ -283,18 +285,19 @@ func Decide(f LandFacts) Decision {
 	if f.Hold && f.ApprovedHead != pr.HeadRefOid {
 		return advance("hold", map[string]string{"reason": "on the hold list", "head_sha": pr.HeadRefOid})
 	}
-	// 6b. A GitHub review the base requires: the loop cannot give one, so the item waits in land
-	// for the user's approval on GitHub instead of a merge GitHub refuses (#588,
-	// docs/decisions/2026-10-24-land-waits-for-github-review.md).
+	// 6b. A GitHub review the base requires: the loop opens PRs as the user, who cannot approve
+	// their own, so once every gate above passed the merge bypasses that rule (--admin;
+	// docs/decisions/2026-12-18-land-bypasses-required-review.md). CI was already checked at 4.
+	admin := false
 	switch pr.ReviewDecision {
 	case "REVIEW_REQUIRED":
-		return advance("review_pending", map[string]string{"review": pr.ReviewDecision, "head_sha": pr.HeadRefOid})
+		admin = true
 	case "CHANGES_REQUESTED":
 		return failed("PR #%d: a GitHub review requested changes; address them, or dismiss the review on GitHub", pr.Number)
 	}
 	// 7. Mergeable.
 	if pr.Mergeable == "MERGEABLE" {
-		return Decision{Action: ActMerge} // a BEHIND head was updated at 3d; main's CI catches the rest
+		return Decision{Action: ActMerge, Admin: admin} // a BEHIND head was updated at 3d; main's CI catches the rest
 	}
 	return Decision{Action: ActWait, Wait: "GitHub's mergeability check"}
 }

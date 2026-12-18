@@ -166,9 +166,11 @@ func TestDecide(t *testing.T) {
 		{"hold approved for this head", func(f *LandFacts) { f.Hold, f.ApprovedHead = true, headA }, ActMerge, "", ""},
 		{"a conflict beats hold", func(f *LandFacts) { f.Hold, f.PR.Mergeable = true, "CONFLICTING" }, ActConflict, "", ""},
 		{"approval without hold is harmless", func(f *LandFacts) { f.ApprovedHead = headB }, ActMerge, "", ""},
-		// 6b. a GitHub review the base requires (#588): the loop cannot give it, so it waits for one
-		{"review required", func(f *LandFacts) { f.PR.MergeStateStatus, f.PR.ReviewDecision = "BLOCKED", "REVIEW_REQUIRED" }, ActAdvance, "review_pending", "head_sha=" + headA},
-		{"review required: names it", func(f *LandFacts) { f.PR.MergeStateStatus, f.PR.ReviewDecision = "BLOCKED", "REVIEW_REQUIRED" }, ActAdvance, "review_pending", "review=REVIEW_REQUIRED"},
+		// 6b. a GitHub review the base requires: the loop cannot give it, so it merges with --admin
+		{"review required", func(f *LandFacts) { f.PR.MergeStateStatus, f.PR.ReviewDecision = "BLOCKED", "REVIEW_REQUIRED" }, ActMerge, "", ""},
+		{"review required, mergeability unknown", func(f *LandFacts) {
+			f.PR.Mergeable, f.PR.ReviewDecision = "UNKNOWN", "REVIEW_REQUIRED"
+		}, ActWait, "", ""},
 		{"review approved on GitHub", func(f *LandFacts) { f.PR.ReviewDecision = "APPROVED" }, ActMerge, "", ""},
 		{"changes requested on GitHub", func(f *LandFacts) { f.PR.MergeStateStatus, f.PR.ReviewDecision = "BLOCKED", "CHANGES_REQUESTED" }, ActAdvance, "failed", "error=requested changes"},
 		{"CI pending beats review required", func(f *LandFacts) {
@@ -178,7 +180,7 @@ func TestDecide(t *testing.T) {
 		{"hold beats review required", func(f *LandFacts) { f.Hold, f.PR.ReviewDecision = true, "REVIEW_REQUIRED" }, ActAdvance, "hold", ""},
 		{"held and approved, review still required", func(f *LandFacts) {
 			f.Hold, f.ApprovedHead, f.PR.ReviewDecision = true, headA, "REVIEW_REQUIRED"
-		}, ActAdvance, "review_pending", ""},
+		}, ActMerge, "", ""},
 		// 7. mergeable
 		{"conflicting", func(f *LandFacts) { f.PR.Mergeable = "CONFLICTING" }, ActConflict, "", ""},
 		{"mergeability unknown", func(f *LandFacts) { f.PR.Mergeable = "UNKNOWN" }, ActWait, "", ""},
@@ -201,7 +203,22 @@ func TestDecide(t *testing.T) {
 			if d.Action == ActWait && d.Wait == "" {
 				t.Fatalf("a wait names nothing to wait for")
 			}
+			if wantAdmin := d.Action == ActMerge && f.PR.ReviewDecision == "REVIEW_REQUIRED"; d.Admin != wantAdmin {
+				t.Fatalf("admin = %v, want %v", d.Admin, wantAdmin)
+			}
 		})
+	}
+}
+
+// --admin is passed only when asked for (gate 6b), and --auto never.
+func TestGHMergeAdmin(t *testing.T) {
+	gh, log := fakeGH(t, "echo ok\n")
+	if err := gh.Merge(context.Background(), "o/r", 7, headA, true); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := os.ReadFile(log)
+	if got, want := strings.TrimSpace(string(b)), "pr merge 7 --repo o/r --squash --delete-branch --match-head-commit "+headA+" --admin"; got != want {
+		t.Fatalf("argv %q, want %q", got, want)
 	}
 }
 
@@ -359,7 +376,7 @@ esac
 	if err != nil || pr.HeadRefOid != headA {
 		t.Fatalf("view %+v %v", pr, err)
 	}
-	if err := gh.Merge(ctx, "o/r", 7, headA); err != nil {
+	if err := gh.Merge(ctx, "o/r", 7, headA, false); err != nil {
 		t.Fatal(err)
 	}
 	if rs, err := gh.CommitRuns(ctx, "o/r", mergeM); err != nil || len(rs) != 2 || rs[0].ID != 200 || rs[1].ID != 201 {
@@ -372,11 +389,11 @@ esac
 		t.Errorf("a log of run 0 was asked for")
 	}
 	for _, bad := range []string{"", "HEAD", "main", "--admin", strings.Repeat("g", 40)} {
-		if err := gh.Merge(ctx, "o/r", 7, bad); err == nil {
+		if err := gh.Merge(ctx, "o/r", 7, bad, false); err == nil {
 			t.Errorf("merge with head %q was sent", bad)
 		}
 	}
-	if err := gh.Merge(ctx, "o/r", 0, headA); err == nil {
+	if err := gh.Merge(ctx, "o/r", 0, headA, false); err == nil {
 		t.Errorf("merge of PR 0 was sent")
 	}
 	b, _ := os.ReadFile(log)
@@ -391,7 +408,7 @@ esac
 		t.Fatalf("gh argv:\n%s\nwant:\n%s", b, strings.Join(want, "\n"))
 	}
 	for _, line := range got {
-		if strings.Contains(line, "--auto") || strings.Contains(line, "--admin") {
+		if strings.Contains(line, "--auto") || strings.Contains(line, "--admin") { // --admin: TestGHMergeAdmin
 			t.Fatalf("forbidden flag: %s", line)
 		}
 	}
@@ -401,7 +418,7 @@ esac
 func TestGHMergeRefused(t *testing.T) {
 	gh, _ := fakeGH(t, `echo 'GraphQL: Head branch was modified. Review and try the merge again. (mergePullRequest)' >&2; exit 1
 `)
-	err := gh.Merge(context.Background(), "o/r", 7, headA)
+	err := gh.Merge(context.Background(), "o/r", 7, headA, false)
 	if err == nil || !strings.Contains(err.Error(), "Head branch was modified") {
 		t.Fatalf("refusal: %v", err)
 	}

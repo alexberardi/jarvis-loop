@@ -359,9 +359,11 @@ type PRMatch struct {
 	// Comments is how many comments the runner posted; Comment a regexp on the newest.
 	Comments *int   `json:"comments,omitempty"`
 	Comment  string `json:"comment,omitempty"`
-	// State is OPEN, MERGED or CLOSED; MergeCalls how many times land asked GitHub to merge it.
-	State      string `json:"state,omitempty"`
-	MergeCalls *int   `json:"merge_calls,omitempty"`
+	// State is OPEN, MERGED or CLOSED; MergeCalls how many times land asked GitHub to merge it,
+	// AdminMerges how many of those passed --admin.
+	State       string `json:"state,omitempty"`
+	MergeCalls  *int   `json:"merge_calls,omitempty"`
+	AdminMerges *int   `json:"admin_merges,omitempty"`
 }
 
 // ControlMatch checks the active-agents control.

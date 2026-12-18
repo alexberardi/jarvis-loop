@@ -139,7 +139,7 @@ func (r *Runner) land(ctx context.Context, cl *Claim, agent string) {
 			return
 		}
 		d := Decide(f)
-		lr.log.Info("land gates", "decision", d.Action.String(), "outcome", d.Outcome, "wait", d.Wait, "head", short7(f.PR.HeadRefOid))
+		lr.log.Info("land gates", "decision", d.Action.String(), "outcome", d.Outcome, "wait", d.Wait, "admin", d.Admin, "head", short7(f.PR.HeadRefOid))
 		switch d.Action {
 		case ActAdvance:
 			if d.Outcome == "merged" { // merged outside the loop: still watch main's CI
@@ -227,7 +227,7 @@ func (r *Runner) land(ctx context.Context, cl *Claim, agent string) {
 			continue
 		case ActMerge:
 			head := f.PR.HeadRefOid
-			if err := r.Land.Merge(ctx, lr.repo.Slug, f.PR.Number, head); err != nil {
+			if err := r.Land.Merge(ctx, lr.repo.Slug, f.PR.Number, head, d.Admin); err != nil {
 				refusals++
 				lr.log.Warn("merge refused", "n", refusals, "err", err)
 				if refusals >= 2 {

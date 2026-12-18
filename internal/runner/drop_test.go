@@ -180,7 +180,7 @@ func (f *fakeLand) LandView(_ context.Context, slug string, pr int) (LandPR, err
 	return f.pr, nil
 }
 
-func (f *fakeLand) Merge(_ context.Context, slug string, pr int, head string) error {
+func (f *fakeLand) Merge(_ context.Context, slug string, pr int, head string, _ bool) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.merges = append(f.merges, head)
