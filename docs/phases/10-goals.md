@@ -275,11 +275,14 @@ remove most of the stops; then the orchestrator's new tools and the stuck detect
   `alexberardi/jarvis-loop-memory` (private, created 2026-12-18), loopd holds only the day's queue,
   and the dream run makes one commit per night.
 
+- **D12. Videos live on loopd's disk for 20 days (Q7).** They go in loopd's evidence store on
+  the fly volume, deleted 20 days after they are recorded. Iteration is fast, so old proof loses
+  value quickly. A goal report re-records every scenario on staging, so its videos are always fresh
+  even when an item's are gone. The nightly backup already pulls `evidence/`, so a lost volume
+  loses at most a day of videos. PRs and item pages link to the videos rather than embedding them,
+  and nothing goes into git.
+
 ## Open questions (one at a time, recommendation first)
 
-- **Q7. Where the videos live.** Recommended: loopd's evidence store on the fly volume, with a few
-  MB per scenario, kept for 90 days after the goal is done. Each PR links to the page rather than
-  embedding a file. The alternative is a `pr-assets` branch, as jarvis-server PRs use for
-  screenshots, but video in git grows the repo for good.
 - **Q6. Verify's model.** Recommended: the same model as build. Verification is judgment-heavy, so
   this is not a place to save.
