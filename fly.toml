@@ -7,9 +7,9 @@
 # and nothing else.
 #
 # The app name and the org are the user's to set (`fly apps create -o <org>`); the org is not a
-# field here. Region ewr unless the user says otherwise.
+# field here. Region iad (ewr was retired by fly) unless the user says otherwise.
 app = "jarvis-loopd"
-primary_region = "ewr"
+primary_region = "iad"
 
 [build]
   dockerfile = "Dockerfile"
