@@ -49,7 +49,9 @@ This phase turns that pattern into the loop's pipeline.
 - **`orchestrator/`** in this repo holds a `CLAUDE.md` and a skill. The user runs `claude` in that
   directory. The session reads and acts on loopd through the `loop` CLI: it can show, answer,
   approve, reopen, set priority, and wait or unwait an item.
-- **`loop brief`** is a new CLI command and API route that does the board-reading in one call. It
+- **`loop brief`** is a new CLI command that does the board-reading in one call. It renders
+  `GET /orchestrator/snapshot`, the board the headless orchestrator's turns already see, so the
+  user and the orchestrator never disagree about what is waiting. It needs no new route. It
   returns:
   1. what needs the user, in order: each item's question with the agent's recommendation and the
      exact command that accepts it;
@@ -210,8 +212,9 @@ Each piece is usable on its own.
 0. **Done 2026-12-18:** loopd recreated on fly (`iad`, fresh database, nightly backup with a
    restore tested), and the memory repo created. Still to do: point the dev box and Mac mini
    runners at it.
-1. **`loop brief` + the orchestrator window.** Usable at once with today's pipeline. Slack sends
-   only pings.
+1. **`loop brief` + the orchestrator window** (`orchestrator/CLAUDE.md`; built 2026-12-18). Usable
+   at once with today's pipeline. Slack's ping-only mode comes with the site (piece 6); until then
+   Slack stays off.
 2. **Unsticking (section 7).** Transient-failure retries and the land CI rules come first, because
    they remove about 290 of the 474 stops; then the orchestrator's new tools and the stuck detector.
 3. **Goals and scenarios.** Store, API, CLI, planning agents that draft scenarios, and approval in
