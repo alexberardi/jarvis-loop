@@ -39,10 +39,10 @@ func applyCIPending(it *Item, f fields, data map[string]any, now time.Time) erro
 	return nil
 }
 
-// Deferred reports whether it is a land item put back by ci_pending whose next claim is not due
-// at now.
+// Deferred reports whether it is an item put back with a not-before time (land's ci_pending or
+// review_pending, a transient failure's retry) whose next claim is not due at now.
 func (it Item) Deferred(now time.Time) bool {
-	return it.Stage == Land && now.Before(it.NotBefore)
+	return it.Stage.IsWork() && now.Before(it.NotBefore)
 }
 
 // Ready is items without the deferred ones: what a claim at now chooses from.

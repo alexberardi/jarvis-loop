@@ -1,0 +1,46 @@
+{
+  "name": "transient-failure-retries",
+  "about": "Phase 10 piece 2: GitHub's API times out (504) on land's PR read twice. Each failed land run goes back to land after a backoff (2 m, then 10 m) instead of needs_you; the item is not claimed inside the backoff, and the third try merges. Nobody is asked (docs/phases/10-goals.md section 7).",
+  "stages": ["build", "review", "land"],
+  "steps": [
+    {"do": "add", "item": "a", "title": "Fix the digest wording"},
+    {"do": "triage", "item": "a"},
+    {"do": "ci", "main": {"ci": "pass"}},
+    {"do": "runner", "claims": "a"},
+    {"do": "runner_idle"},
+    {"do": "ci", "item": "a", "checks": {"check": "pass"}},
+    {"do": "runner", "claims": "a"},
+    {"do": "runner_idle"},
+    {"do": "github", "timeout_views": 2},
+    {"do": "runner", "claims": "a"},
+    {"do": "runner_idle"},
+    {"do": "expect", "stage": {"a": "land"}, "leased": {"a": false},
+     "events": [{"item": "a", "kind": "auto_retried", "data": {"class": "^network$", "attempt": "^1$"}, "count": 1}]},
+    {"do": "runner", "claims": "none"},
+    {"do": "clock", "advance": "2m"},
+    {"do": "runner", "claims": "a"},
+    {"do": "runner_idle"},
+    {"do": "expect", "stage": {"a": "land"},
+     "events": [{"item": "a", "kind": "auto_retried", "data": {"attempt": "^2$"}, "count": 1}]},
+    {"do": "clock", "advance": "5m"},
+    {"do": "runner", "claims": "none"},
+    {"do": "clock", "advance": "5m"},
+    {"do": "runner", "claims": "a"},
+    {"do": "runner_idle"}
+  ],
+  "expect": {
+    "stage": {"a": "done"},
+    "leased": {"a": false},
+    "pr": {"a": {"state": "MERGED", "merge_calls": 1}},
+    "events": [
+      {"item": "a", "kind": "auto_retried", "count": 2},
+      {"item": "a", "kind": "advanced", "outcome": "merged", "count": 1}
+    ],
+    "no_events": [
+      {"item": "a", "kind": "advanced", "outcome": "failed"}
+    ],
+    "no_messages": [
+      {"thread": "a", "text": "needs you"}
+    ]
+  }
+}

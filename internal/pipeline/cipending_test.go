@@ -98,10 +98,15 @@ func TestClaimSkipsDeferredLand(t *testing.T) {
 	if !ok || got.ID != it.ID {
 		t.Fatalf("not claimed once due: %v %v", got.ID, ok)
 	}
-	// Only land defers: a stale not-before on an item that went on to build is ignored.
+	// Any work stage defers (a transient failure's retry); a stage nobody claims does not.
 	b := item(Build)
 	b.NotBefore = t0.Add(time.Hour)
-	if b.Deferred(t0) {
-		t.Fatalf("a build item deferred")
+	if !b.Deferred(t0) {
+		t.Fatalf("a build item put back with a not-before was not deferred")
+	}
+	q := item(QA)
+	q.NotBefore = t0.Add(time.Hour)
+	if q.Deferred(t0) {
+		t.Fatalf("a qa item deferred")
 	}
 }

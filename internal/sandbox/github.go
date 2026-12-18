@@ -73,6 +73,8 @@ type GitHub struct {
 	runs map[int64]fakeRun
 	// refuse is how many of the next merges GitHub refuses anyway (as when the base moved).
 	refuse int
+	// viewTimeouts is how many of the next PR reads (LandView) fail with a 504, as GitHub's API did.
+	viewTimeouts int
 	// requireUpToDate marks repos whose base requires merging heads to be up to date (GitHub's
 	// "require branches to be up to date before merging"): a clean head that lacks the base's tip
 	// is BEHIND, and merging it is refused (#521).
@@ -442,6 +444,10 @@ func (g *GitHub) mergeTree(slug, base, head string) (string, bool) {
 func (g *GitHub) LandView(_ context.Context, slug string, number int) (runner.LandPR, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	if g.viewTimeouts > 0 {
+		g.viewTimeouts--
+		return runner.LandPR{}, fmt.Errorf("gh pr view: exit status 1: HTTP 504: 504 Gateway Timeout (https://api.github.com/graphql)")
+	}
 	i, ok := g.find(slug, number)
 	if !ok {
 		return runner.LandPR{}, fmt.Errorf("no pull request %s#%d", slug, number)
@@ -679,6 +685,13 @@ func (g *GitHub) RefuseMerges(n int) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.refuse = n
+}
+
+// TimeOutViews makes the next n PR reads fail with GitHub's 504.
+func (g *GitHub) TimeOutViews(n int) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.viewTimeouts = n
 }
 
 // MergeByHand merges an item's PR as someone on GitHub would, outside the loop.
