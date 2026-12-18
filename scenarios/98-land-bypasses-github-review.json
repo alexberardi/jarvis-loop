@@ -1,0 +1,37 @@
+{
+  "name": "land-bypasses-github-review",
+  "about": "The repo's base requires an approving GitHub review (as jarvis-server's does), which the loop cannot give: it opens PRs as the user, who cannot approve their own. Once land's own gates pass (review approved this head, CI green on it, evidence, no hold), it merges with --admin, the bypass the user uses by hand (docs/decisions/2026-12-18-land-bypasses-required-review.md). No review_pending wait, no needs_you.",
+  "stages": ["build", "review", "land"],
+  "steps": [
+    {"do": "add", "item": "a", "title": "Fix the digest wording"},
+    {"do": "triage", "item": "a"},
+    {"do": "ci", "main": {"ci": "pass"}},
+    {"do": "github", "require_review": true},
+    {"do": "runner", "claims": "a"},
+    {"do": "runner_idle"},
+    {"do": "ci", "item": "a", "checks": {"check": "pass"}},
+    {"do": "runner", "claims": "a"},
+    {"do": "runner_idle"},
+    {"do": "runner", "claims": "a"},
+    {"do": "runner_idle"}
+  ],
+  "expect": {
+    "stage": {"a": "done"},
+    "leased": {"a": false},
+    "pr": {"a": {"number": 101, "state": "MERGED", "merge_calls": 1, "admin_merges": 1}},
+    "events": [
+      {"item": "a", "kind": "advanced", "outcome": "merged", "actor": "runner", "count": 1}
+    ],
+    "no_events": [
+      {"item": "a", "kind": "advanced", "outcome": "review_pending"},
+      {"item": "a", "kind": "advanced", "outcome": "failed"},
+      {"item": "a", "kind": "advanced", "outcome": "hold"}
+    ],
+    "messages": [
+      {"thread": "a", "text": "^Merged <https://github.com/sandbox/demo/pull/101\\|sandbox/demo#101> as `[0-9a-f]{7}`; watching main's CI\\.$"}
+    ],
+    "no_messages": [
+      {"thread": "a", "text": "needs you|waits for your GitHub review|policy prohibits"}
+    ]
+  }
+}

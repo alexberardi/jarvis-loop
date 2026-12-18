@@ -18,16 +18,21 @@ func (g GH) LandView(ctx context.Context, slug string, pr int) (LandPR, error) {
 
 // Merge squash-merges the PR, only at head (--match-head-commit: GitHub refuses if the head moved
 // since the gates read it), and deletes the branch. It never passes --auto (which would merge
-// later, unchecked) or --admin (which would skip the base branch's rules). With --repo, gh deletes
-// only the remote branch, never a local one.
-func (g GH) Merge(ctx context.Context, slug string, pr int, head string) error {
+// later, unchecked); --admin only when admin, for a base that requires a review the loop cannot
+// give, after land's own gates passed. With --repo, gh deletes only the remote branch, never a
+// local one.
+func (g GH) Merge(ctx context.Context, slug string, pr int, head string, admin bool) error {
 	if pr <= 0 {
 		return fmt.Errorf("no PR to merge")
 	}
 	if !shaRe.MatchString(head) || len(head) != 40 {
 		return fmt.Errorf("merge needs the full head commit the gates checked, not %q", head)
 	}
-	_, err := g.run(ctx, "pr", "merge", strconv.Itoa(pr), "--repo", slug, "--squash", "--delete-branch", "--match-head-commit", head)
+	args := []string{"pr", "merge", strconv.Itoa(pr), "--repo", slug, "--squash", "--delete-branch", "--match-head-commit", head}
+	if admin {
+		args = append(args, "--admin")
+	}
+	_, err := g.run(ctx, args...)
 	return err
 }
 

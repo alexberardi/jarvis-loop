@@ -41,6 +41,8 @@ type PR struct {
 type MergeCall struct {
 	Head   string `json:"head"`
 	Result string `json:"result"`
+	// Admin is a merge with --admin (it bypasses a required review).
+	Admin bool `json:"admin,omitempty"`
 }
 
 // GitHub is the fake GitHub: bare repositories on disk are the remotes the runner pushes to, and
@@ -482,7 +484,7 @@ func (g *GitHub) LandView(_ context.Context, slug string, number int) (runner.La
 // Merge is gh pr merge --squash --delete-branch --match-head-commit: it refuses a PR that is not
 // open, a head that moved, or a conflict; otherwise it squashes the head onto main as one commit,
 // moves main and deletes the branch.
-func (g *GitHub) Merge(_ context.Context, slug string, number int, head string) error {
+func (g *GitHub) Merge(_ context.Context, slug string, number int, head string, admin bool) error {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	i, ok := g.find(slug, number)
@@ -491,7 +493,7 @@ func (g *GitHub) Merge(_ context.Context, slug string, number int, head string) 
 	}
 	p := &g.prs[i]
 	refuse := func(msg string) error {
-		p.MergeCalls = append(p.MergeCalls, MergeCall{Head: head, Result: msg})
+		p.MergeCalls = append(p.MergeCalls, MergeCall{Head: head, Result: msg, Admin: admin})
 		return fmt.Errorf("gh pr merge: %s", msg)
 	}
 	if p.State != "OPEN" {
@@ -508,7 +510,7 @@ func (g *GitHub) Merge(_ context.Context, slug string, number int, head string) 
 		// gh's wording when the base requires up-to-date heads (#496, #521).
 		return refuse("Pull request is not mergeable: the head branch is not up to date with the base branch.")
 	}
-	if g.reviewDecision(*p) == "REVIEW_REQUIRED" {
+	if g.reviewDecision(*p) == "REVIEW_REQUIRED" && !admin {
 		// gh's wording when the base requires an approving review the PR lacks (#583, #524).
 		return refuse("Pull request " + slug + "#" + strconv.Itoa(number) + " is not mergeable: the base branch policy prohibits the merge.")
 	}
@@ -529,7 +531,7 @@ func (g *GitHub) Merge(_ context.Context, slug string, number int, head string) 
 		return refuse(err.Error())
 	}
 	p.State, p.MergeCommit, p.HeadSHA = "MERGED", commit, head
-	p.MergeCalls = append(p.MergeCalls, MergeCall{Head: head, Result: "merged"})
+	p.MergeCalls = append(p.MergeCalls, MergeCall{Head: head, Result: "merged", Admin: admin})
 	if p.Base == "main" {
 		g.mainHead[slug] = commit
 	}
@@ -694,7 +696,7 @@ func (g *GitHub) MergeByHand(slug, branch string) error {
 	if n == 0 {
 		return fmt.Errorf("no open PR for %s", branch)
 	}
-	return g.Merge(context.Background(), slug, n, g.RemoteHead(slug, branch))
+	return g.Merge(context.Background(), slug, n, g.RemoteHead(slug, branch), false)
 }
 
 // PRState answers gh pr view --json state.

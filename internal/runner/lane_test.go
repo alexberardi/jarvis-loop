@@ -165,8 +165,8 @@ type landsByPR map[int]*fakeLand
 func (m landsByPR) LandView(ctx context.Context, slug string, pr int) (LandPR, error) {
 	return m[pr].LandView(ctx, slug, pr)
 }
-func (m landsByPR) Merge(ctx context.Context, slug string, pr int, head string) error {
-	return m[pr].Merge(ctx, slug, pr, head)
+func (m landsByPR) Merge(ctx context.Context, slug string, pr int, head string, admin bool) error {
+	return m[pr].Merge(ctx, slug, pr, head, admin)
 }
 func (m landsByPR) CommitRuns(context.Context, string, string) ([]WorkflowRun, error) {
 	return nil, nil

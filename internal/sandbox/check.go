@@ -228,6 +228,17 @@ func (p *player) problems(e Expect, negatives bool) []string {
 		if want.MergeCalls != nil && len(pr.MergeCalls) != *want.MergeCalls {
 			add("%s's PR got %d merge call(s) %v, want %d", alias, len(pr.MergeCalls), pr.MergeCalls, *want.MergeCalls)
 		}
+		if want.AdminMerges != nil {
+			n := 0
+			for _, m := range pr.MergeCalls {
+				if m.Admin {
+					n++
+				}
+			}
+			if n != *want.AdminMerges {
+				add("%s's PR got %d --admin merge call(s), want %d", alias, n, *want.AdminMerges)
+			}
+		}
 		if want.Comments != nil && len(pr.Comments) != *want.Comments {
 			add("%s's PR has %d comment(s), want %d", alias, len(pr.Comments), *want.Comments)
 		}

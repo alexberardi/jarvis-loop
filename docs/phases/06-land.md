@@ -97,7 +97,8 @@ Everything is re-derived from GitHub and git, never from an agent's words.
      `CONFLICTING` goes back to build on its own (`rebuild`, the conflict as the builder's notes).
      A reply in the held thread that is not an approval, a question or a "wait" sends it back to
      build with the reply as the note.*
-6b. *As built (2026-10-24, #588): **A GitHub review.** `reviewDecision == REVIEW_REQUIRED` (the
+6b. *Superseded 2026-12-18: land merges with `--admin` instead of waiting
+   ([decision](../decisions/2026-12-18-land-bypasses-required-review.md)).* *As built (2026-10-24, #588): **A GitHub review.** `reviewDecision == REVIEW_REQUIRED` (the
    base requires an approving review, which the loop cannot give) → `review_pending` with
    `head_sha`: the item stays in land and is checked again every 10 minutes, with no give-up, until
    the user approves on GitHub; the thread gets the PR link once per head.
