@@ -1,0 +1,180 @@
+# Phase 10: goals, proven in the product, run from a Claude window
+
+Goal: the user sets **goals** with an orchestrator in a Claude Code window, approves each goal's
+acceptance scenarios once, and gets the goal back **proven in the real product**: screenshots and
+recordings of every scenario, each scenario kept as a permanent e2e test. Between those two points
+nothing waits for the user except held merges and the few checks only a human can do. **Proves:** a
+night of loop work ends in a few goal reports, not dozens of items to verify by hand.
+
+Status: **proposed** (2026-12-18). Decisions so far are at the end, and open questions are queued
+there with recommendations. Nothing is built yet.
+
+## Why
+
+**The loop shipped code, but the user still had to check it.** Up to 70 items a night reached the
+QA lane. The design explains why:
+
+- **Proof came after merge.** QA sat between land and done
+  ([2026-10-15-qa](../decisions/2026-10-15-qa.md)), so no step drove the product before it merged.
+- **The builder picked its own proof**, and could always pick `manual`
+  ([2026-10-18-qa-proofs](../decisions/2026-10-18-qa-proofs.md)). The agent that built the change
+  decided how it would be checked.
+- **`e2e` proofs waited for a regression run that was dropped**
+  ([2026-10-22](../decisions/2026-10-22-drop-overnight-regression.md)), so they never resolved.
+- **`pi` proofs were never checked** by anything. They just waited.
+
+**Slack was a guessing game.** Item threads, buttons, two-press accepts and the digest did not tell
+the user what to do next. When an item was stuck, the user still had to ask Claude what was going
+on. Phase 8 aimed for "never a separate chat with Claude". This phase reverses that: **the chat with
+Claude is the interface.**
+
+**What worked (2026-12-13 to 12-16, boards and always-on Jarvis, built hands-on).** These runs had
+dozens of PRs and needed little of the user. The pattern was:
+
+1. Decisions came first. A spec was written with questions Q1…Qn, decided one at a time with the
+   user. The user reviewed decisions, not tickets.
+2. Each PR proved itself in the product before merge. It brought up a sandbox with a real model,
+   real Chromium and Playwright, and ran multi-user scenarios written as a story ("Carl turns the
+   browser on… Sam runs an errand…"). It used the emulator for mobile, and captured phone and
+   desktop in light and dark, plus a design audit (#841, #879, #887).
+3. Each proof became a permanent test: the scenario was added to `e2e/web` or `.maestro`.
+4. PRs were admin-merged once proven. The user was not the checker.
+
+This phase turns that pattern into the loop's pipeline.
+
+## What changes
+
+### 1. The front door is a Claude Code window
+
+- **`orchestrator/`** in this repo holds a `CLAUDE.md` and a skill. The user runs `claude` in that
+  directory. The session reads and acts on loopd through the `loop` CLI: it can show, answer,
+  approve, reopen, set priority, and wait or unwait an item.
+- **`loop brief`** is a new CLI command and API route that does the board-reading in one call. It
+  returns:
+  1. what needs the user, in order: each item's question with the agent's recommendation and the
+     exact command that accepts it;
+  2. what is blocked, and on what, in plain words (dependency, runner offline, CI red on main…);
+  3. each goal's progress: scenarios proven, scenarios left.
+
+  The window starts each session with it. Questions follow the user's standing rule: one at a time,
+  with context and a recommendation.
+- **Slack threads are retired.** loopd keeps working with `--slack-env` unset, as it already
+  does. The headless orchestrator still unblocks routine things on its own (retries, re-runs,
+  standing answers), and it reports to the brief instead of to Slack.
+- **Pinging the user** when something needs them is Q2.
+
+### 2. Goals above items
+
+- **A goal is a feature plus acceptance scenarios.** Items already carry `feature`; a goal adds
+  what "done" means: a list of scenarios in the boards style. Each one is a short story with
+  actors, steps and what must be seen. Each scenario has a surface: `web`, `mobile`, `node`,
+  `voice` or `manual`.
+- **Who writes them.** The planning agents draft the scenarios together with the blueprint, and
+  the user approves the list in the window. **After approval no agent can change the list.** Only
+  the user can edit it. This is the talk's "outcome": the measurable end state is fixed before
+  building starts, and the builder does not write it.
+- **`manual` exists only by the user's choice at approval.** A builder or verifier can never turn a
+  scenario into a manual one.
+
+### 3. A UI-verify stage before land
+
+**The new pipeline is triage → build → review → verify → land.**
+
+- **Verify is its own agent.** It is neither the builder nor the reviewer, and it starts with a
+  fresh context. It gets the item's scenarios and the PR, not the builder's notes.
+- **It brings up the repo's harness and plays each scenario.** That means a sandbox with the dev
+  model, Playwright for web, Maestro on the emulator for mobile, and node-sim for a node. It
+  captures screenshots at phone and desktop in light and dark, plus a short recording for flows.
+- **It adds each scenario as a permanent test** in the repo's suite: `e2e/web/*.spec.ts`,
+  `.maestro/*.yaml`, or the voice lane below. The test goes on the PR branch, so CI runs it from
+  then on, and coverage only grows.
+- **The result is `verified` or `bounced`.** A bounce sends the item back to build with the failed
+  step, its screenshot and the log, and counts toward the existing two-bounce limit.
+- **Land gets a fourth gate:** verify passed on the exact head commit. Hold rules stay as they are.
+- **The QA lane stays only for `manual` scenarios.** Proof kinds `manual` (chosen by the builder),
+  `pi` and the nightly-bound `e2e` go away, because verify runs the tests itself. `usage` and
+  `command` proofs stay for the loop's own repo.
+
+### 4. The goal check
+
+- **When every item of a goal has merged**, a goal verifier plays all of its scenarios against
+  **staging** (main already deploys there), not a sandbox of one branch. This catches pieces that
+  each pass alone but don't work together.
+- **On a pass**, the goal is done and the user gets one goal report: a gallery page served by loopd
+  next to `/board`, plus one line in the brief.
+- **On a failure**, the verifier files an item to the goal with the evidence and does not ask the
+  user.
+
+### 5. Voice scenarios
+
+- **The node takes a spoken request from a file.** `jarvis-agent run` gets a test-only flag that
+  reads mic input from a WAV file instead of the microphone. It also writes Jarvis's spoken reply
+  to a file instead of the speaker. This is jarvis-server work.
+- **The voice lane** generates the request with the local TTS and plays it in. It transcribes the
+  reply with the local STT and checks it against the scenario. It also checks the server state the
+  scenario expects, such as "the alarm exists".
+- **It runs on node-sim, and on the Pi 4 lab node for `node` scenarios**, at low volume (standing
+  rule: no loud sound tests).
+- **Left manual:** wake-word pickup across a real room, volume, echo and how it sounds. A scenario
+  needs `manual` for these.
+
+### 6. Memory with dreaming
+
+- **In-band.** Each run may write lessons to the loop's memory store, such as "after `sandbox up`
+  re-check the model, it resets live to none". loopd keeps the store, scoped by repo, and briefs
+  include the relevant lessons.
+- **Out-of-band.** A nightly dream run (one agent, read-only on code) reads the store against that
+  day's run transcripts and git. It merges duplicates, fixes wrong lessons, deletes stale ones, and
+  writes a changelog the brief can show. A wrong lesson can block every run that reads it (the
+  talk's Pokémon trap door), so only the dream run may delete or rewrite a lesson.
+
+## What does not change
+
+- Leases, worktrees, the guard, the sandbox and the verify fence all stay.
+- loopd still holds no GitHub credentials, and runners push and merge.
+- Hold rules and who may approve stay as they are.
+- Priority order and the active-agents dial stay as they are.
+
+## Pieces, in order
+
+Each piece is usable on its own.
+
+1. **`loop brief` + the orchestrator window.** Usable at once with today's pipeline. Slack goes off.
+2. **Goals and scenarios.** Store, API, CLI, planning agents that draft scenarios, and approval in
+   the window.
+3. **The verify stage and the fourth land gate.** Its brief, a skill per surface (web, mobile,
+   node), and the scenario-to-test requirement.
+4. **Proof cleanup.** Remove builder-chosen `manual`, `pi` and nightly `e2e`; the QA lane serves
+   only `manual` scenarios.
+5. **The goal check and the gallery page.**
+6. **Voice:** the agent's file mic and speaker (jarvis-server), then the voice lane.
+7. **Memory and dreaming.**
+
+## Decisions (2026-12-18)
+
+- **D1. Build on jarvis-loop, not a new system.** The pipeline, gates and fences are sound. What
+  failed was verification and the interface.
+- **D2. The front door is a Claude Code window, and Slack threads are retired.** The user left the
+  Slack-versus-window call to the agent. The window wins because questions, "why is this stuck"
+  and "what do I do" are conversation, which buttons don't handle well.
+- **D3. Agents do heavy UI verification before merge, independent of the builder.** The goal is
+  that most items never need the user's eyes.
+- **D4. Voice is tested as far as files allow.** Only the acoustic and physical parts are manual.
+
+## Open questions (one at a time, recommendation first)
+
+- **Q1. The user's checkpoints.** Recommended: approve the scenarios at the start and look at the
+  goal report at the end. Merges on held paths (auth, signing, prod, CI, loop rules) still wait for
+  approval. Nothing else waits.
+- **Q2. How the window reaches the user when they are away.** Recommended: Jarvis's own inbox
+  (push to the phone). It dogfoods the product, and the message is one line that says "open the
+  window". Slack DM and nothing at all are the alternatives.
+- **Q3. Where loopd runs.** The fly app no longer resolves and the LAN instance is down.
+  Recommended: back on the LAN host it ran on before fly. Phase 9's second person is not active, so
+  public TLS isn't needed yet.
+- **Q4. The headless orchestrator.** Recommended: keep it for routine unblocking and have it report
+  to the brief. Folding it into the window would mean nothing moves while the window is closed.
+- **Q5. Where lessons live.** Recommended: loopd's store, not files in the repos. That keeps them
+  out of PR diffs and lets the dream run own deletion.
+- **Q6. Verify's model.** Recommended: the same model as build. Verification is judgment-heavy, so
+  this is not a place to save.
