@@ -1,0 +1,243 @@
+package main
+
+import (
+	"fmt"
+	"io"
+	"slices"
+	"strings"
+	"time"
+)
+
+// loop brief: the board as the user needs it (docs/phases/10-goals.md, section 1): what needs them,
+// most work freed first, each with the command that settles it; what is blocked and on what; the
+// runners; what is running. It reads GET /orchestrator/snapshot, the same board the orchestrator's
+// turns see, so the user and the orchestrator never disagree about what is waiting.
+
+type briefItem struct {
+	ID          int64    `json:"id"`
+	Title       string   `json:"title"`
+	Repo        string   `json:"repo"`
+	Priority    string   `json:"priority"`
+	Stage       string   `json:"stage"`
+	Leased      bool     `json:"leased"`
+	WaitingOn   []int64  `json:"waiting_on"`
+	BounceCount int      `json:"bounce_count"`
+	AgeInStage  int64    `json:"age_in_stage_seconds"`
+	Question    string   `json:"question"`
+	HoldReason  string   `json:"hold_reason"`
+	PR          int      `json:"pr"`
+	HeadSHA     string   `json:"head_sha"`
+	Unservable  []string `json:"unservable"`
+	WaitsOn     string   `json:"waits_on"`
+}
+
+type briefRunner struct {
+	Name         string    `json:"name"`
+	Capabilities []string  `json:"capabilities"`
+	LastSeen     time.Time `json:"last_seen"`
+	State        string    `json:"state"`
+}
+
+type briefWorking struct {
+	ItemID    int64
+	PlanID    int64
+	Persona   string
+	Title     string
+	Stage     string
+	Runner    string
+	ClaimedAt time.Time
+	Note      string
+}
+
+type briefEvent struct {
+	ItemID int64          `json:"item_id"`
+	At     time.Time      `json:"at"`
+	Data   map[string]any `json:"data"`
+}
+
+type briefSnap struct {
+	At           time.Time      `json:"at"`
+	ActiveAgents int            `json:"active_agents"`
+	Stopped      bool           `json:"stopped"`
+	Items        []briefItem    `json:"items"`
+	Working      []briefWorking `json:"working"`
+	Runners      []briefRunner  `json:"runners"`
+	Escalations  []briefEvent   `json:"escalations"`
+	Runway       struct {
+		Hours      float64 `json:"hours"`
+		Runnable   int     `json:"runnable"`
+		Unblockers []struct {
+			ItemID int64
+			Action string
+			Frees  int
+			SHA    string `json:"sha"`
+		} `json:"unblockers"`
+	} `json:"runway"`
+}
+
+// runnerAway is how long a runner may be silent before the brief calls it offline (runners
+// heartbeat and claim every few seconds while up).
+const runnerAway = 10 * time.Minute
+
+func cmdBrief(c *client, _ []string, _ map[string][]string) error {
+	var snap briefSnap
+	if _, err := c.json("GET", "/orchestrator/snapshot", nil, &snap); err != nil {
+		return err
+	}
+	var fz []freeze
+	if _, err := c.json("GET", "/freezes", nil, &fz); err != nil {
+		return err
+	}
+	writeBrief(c.out, snap, fz)
+	return nil
+}
+
+func writeBrief(w io.Writer, s briefSnap, fz []freeze) {
+	state := "running"
+	if s.Stopped {
+		state = "STOPPED"
+	}
+	fmt.Fprintf(w, "loop brief, %s · active agents %d, %s · runway %.1f agent-hours (%d runnable)\n",
+		s.At.Local().Format("2006-01-02 15:04"), s.ActiveAgents, state, s.Runway.Hours, s.Runway.Runnable)
+	for _, f := range fz {
+		fmt.Fprintf(w, "FROZEN %s: main is red (%s); #%d is the fix. Lift with: loop unfreeze %s\n", f.Repo, strings.Join(f.Jobs, ", "), f.ItemID, f.Repo)
+	}
+
+	items := map[int64]briefItem{}
+	for _, it := range s.Items {
+		items[it.ID] = it
+	}
+	// The newest open escalation per item: the orchestrator's recommendation for it.
+	esc := map[int64]briefEvent{}
+	for _, e := range s.Escalations {
+		if e.ItemID != 0 && !e.At.Before(esc[e.ItemID].At) {
+			esc[e.ItemID] = e
+		}
+	}
+
+	// Needs you: the runway's unblockers (most freed, then priority), then any it did not rank.
+	var mine []int64
+	sha := map[int64]string{}
+	for _, u := range s.Runway.Unblockers {
+		mine = append(mine, u.ItemID)
+		sha[u.ItemID] = u.SHA
+	}
+	for _, it := range s.Items {
+		if (it.Stage == "needs_you" || it.Stage == "held") && !slices.Contains(mine, it.ID) {
+			mine = append(mine, it.ID)
+		}
+	}
+	fmt.Fprintf(w, "\nNEEDS YOU (%d)\n", len(mine))
+	if len(mine) == 0 {
+		fmt.Fprintln(w, "  nothing")
+	}
+	for n, id := range mine {
+		it := items[id]
+		fmt.Fprintf(w, "%d. #%d %s %s, %s in %s: %s\n", n+1, id, it.Priority, repoName(it.Repo), age(it.AgeInStage), it.Stage, it.Title)
+		if it.Stage == "held" {
+			fmt.Fprintf(w, "   held: %s\n", oneLine(it.HoldReason))
+			fmt.Fprintf(w, "   → loop approve %d --sha %s\n", id, it.HeadSHA)
+			continue
+		}
+		if it.Question != "" {
+			fmt.Fprintf(w, "   asks: %s\n", oneLine(it.Question))
+		}
+		if e, ok := esc[id]; ok {
+			rec, _ := e.Data["recommendation"].(string)
+			if step, _ := e.Data["step"].(string); step != "" {
+				fmt.Fprintf(w, "   first, by hand: %s\n", oneLine(step))
+			}
+			if rec != "" {
+				fmt.Fprintf(w, "   orchestrator recommends: %s\n", oneLine(rec))
+				fmt.Fprintf(w, "   → loop answer %d %q\n", id, oneLine(rec))
+				continue
+			}
+		}
+		if s := sha[id]; s != "" {
+			fmt.Fprintf(w, "   → loop trust %d --sha %s\n", id, s)
+			continue
+		}
+		fmt.Fprintf(w, "   → loop answer %d \"<your answer>\"\n", id)
+	}
+
+	// Blocked: open work that cannot move, and why.
+	var blocked []string
+	for _, it := range s.Items {
+		var why []string
+		if it.WaitsOn != "" {
+			why = append(why, "waits on "+it.WaitsOn)
+		}
+		if len(it.WaitingOn) > 0 {
+			why = append(why, "after "+idList(it.WaitingOn))
+		}
+		if len(it.Unservable) > 0 {
+			why = append(why, "no runner offers "+strings.Join(it.Unservable, ", "))
+		}
+		if len(why) > 0 {
+			blocked = append(blocked, fmt.Sprintf("  #%d %s %s, %s in %s: %s\n    %s", it.ID, it.Priority, repoName(it.Repo), age(it.AgeInStage), it.Stage, it.Title, strings.Join(why, "; ")))
+		}
+	}
+	fmt.Fprintf(w, "\nBLOCKED (%d)\n", len(blocked))
+	if len(blocked) == 0 {
+		fmt.Fprintln(w, "  nothing")
+	}
+	for _, b := range blocked {
+		fmt.Fprintln(w, b)
+	}
+
+	fmt.Fprintf(w, "\nRUNNERS (%d)\n", len(s.Runners))
+	if len(s.Runners) == 0 {
+		fmt.Fprintln(w, "  none has checked in: nothing will be claimed")
+	}
+	for _, r := range s.Runners {
+		since := s.At.Sub(r.LastSeen)
+		status := "up"
+		switch {
+		case since > runnerAway:
+			status = "OFFLINE"
+		case r.State != "":
+			status = r.State
+		}
+		fmt.Fprintf(w, "  %s: %s, last seen %s ago (%s)\n", r.Name, status, age(int64(since/time.Second)), strings.Join(r.Capabilities, ", "))
+	}
+
+	fmt.Fprintf(w, "\nRUNNING (%d)\n", len(s.Working))
+	for _, wk := range s.Working {
+		what := fmt.Sprintf("#%d %s", wk.ItemID, wk.Stage)
+		if wk.ItemID == 0 {
+			what = fmt.Sprintf("plan %d (%s)", wk.PlanID, wk.Persona)
+		}
+		line := fmt.Sprintf("  %s on %s for %s: %s", what, wk.Runner, age(int64(s.At.Sub(wk.ClaimedAt)/time.Second)), wk.Title)
+		if wk.Note != "" {
+			line += " · " + oneLine(wk.Note)
+		}
+		fmt.Fprintln(w, line)
+	}
+}
+
+func repoName(slug string) string {
+	if slug == "" {
+		return "(no repo)"
+	}
+	return slug[strings.LastIndex(slug, "/")+1:]
+}
+
+func idList(ids []int64) string {
+	s := make([]string, len(ids))
+	for i, id := range ids {
+		s[i] = fmt.Sprintf("#%d", id)
+	}
+	return strings.Join(s, ", ")
+}
+
+// oneLine keeps a brief line short: the first line of s, cut at 300 characters.
+func oneLine(s string) string {
+	s = strings.TrimSpace(s)
+	if i := strings.IndexByte(s, '\n'); i >= 0 {
+		s = s[:i] + " …"
+	}
+	if r := []rune(s); len(r) > 300 {
+		s = string(r[:300]) + "…"
+	}
+	return s
+}

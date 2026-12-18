@@ -145,6 +145,11 @@ func TestCLISmoke(t *testing.T) {
 	if out := c.ok(runnerTok, "advance", "2", "question", "--field", "question=which repo?"); !strings.Contains(out, "needs_you") {
 		t.Fatalf("question: %q", out)
 	}
+	// The brief, from the real snapshot: the question, and the command that answers it.
+	if out := c.ok(userTok, "brief"); !strings.Contains(out, "NEEDS YOU (1)") || !strings.Contains(out, "asks: which repo?") ||
+		!strings.Contains(out, `loop answer 2 "<your answer>"`) || !strings.Contains(out, "devbox") {
+		t.Fatalf("brief: %q", out)
+	}
 	if out := c.ok(userTok, "answer", "2", "jarvis-server"); !strings.Contains(out, "#2 → triage") {
 		t.Fatalf("answer: %q", out)
 	}

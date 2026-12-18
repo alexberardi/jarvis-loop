@@ -32,6 +32,8 @@ const usage = `usage: loop <command> [args]
                               NAME: the feature it is part of (lowercase, words joined by -)
                               --json prints the item as JSON, -q (--quiet) only its number
   status [--stage STAGE] [--priority P]
+  brief                       what needs you (most work freed first, each with the command that
+                              settles it), what is blocked and on what, the runners, what runs
   show <id>
   answer <id> "<text>"
   approve <id> --sha <head sha> [--words TEXT]
@@ -231,6 +233,7 @@ type command struct {
 var commands = map[string]command{
 	"add":       {1, 1, []string{"ask", "repo", "priority", "source", "after", "feature", "json", "quiet"}, cmdAdd},
 	"status":    {0, 0, []string{"stage", "priority"}, cmdStatus},
+	"brief":     {0, 0, nil, cmdBrief},
 	"show":      {1, 1, nil, cmdShow},
 	"answer":    {2, 2, nil, cmdAnswer},
 	"approve":   {1, 1, []string{"sha", "words"}, cmdApprove},
