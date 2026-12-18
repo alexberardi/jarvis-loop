@@ -93,6 +93,17 @@ This phase turns that pattern into the loop's pipeline.
 - **It brings up the repo's harness and plays each scenario.** That means a sandbox with the dev
   model, Playwright for web, Maestro on the emulator for mobile, and node-sim for a node. It
   captures screenshots at phone and desktop in light and dark, plus a short recording for flows.
+- **Every scenario is recorded as an MP4** of the whole run, start to finish, at real speed with
+  on-screen captions naming each step ("Sam opens Alarms", "taps Repeat"…).
+  - **Web:** Playwright's video, converted with ffmpeg.
+  - **Mobile:** `adb screenrecord` on the emulator, around the Maestro flow.
+  - **Voice:** the request and Jarvis's reply as the audio track, over the node's state and a
+    transcript.
+  - **Multi-user scenarios** show each person's screen side by side.
+
+  The videos are attached to the item, embedded in the PR and on the item's page on the site, and
+  collected in the goal report. That is how the user, or the collaborator, sees that a feature is
+  done and does what was expected. **A scenario with no video has not passed.**
 - **It adds each scenario as a permanent test** in the repo's suite: `e2e/web/*.spec.ts`,
   `.maestro/*.yaml`, or the voice lane below. The test goes on the PR branch, so CI runs it from
   then on, and coverage only grows.
@@ -108,8 +119,8 @@ This phase turns that pattern into the loop's pipeline.
 - **When every item of a goal has merged**, a goal verifier plays all of its scenarios against
   **staging** (main already deploys there), not a sandbox of one branch. This catches pieces that
   each pass alone but don't work together.
-- **On a pass**, the goal is done and the user gets one goal report: a gallery page served by loopd
-  next to `/board`, plus one line in the brief.
+- **On a pass**, the goal is done and the user gets one goal report: a page served by loopd next to
+  `/board` with one MP4 per scenario recorded on staging, plus one line in the brief and a ping.
 - **On a failure**, the verifier files an item to the goal with the evidence and does not ask the
   user.
 
@@ -199,11 +210,18 @@ Each piece is usable on its own.
 
   The board and every approval stay the user's alone.
 
+- **D9. Done is shown, not claimed.** Each ticket carries an MP4 of every scenario run end to end,
+  and the goal report carries them recorded on staging. The user asked for this on 2026-12-18.
+
 ## Open questions (one at a time, recommendation first)
 
 - **Q4. The headless orchestrator.** Recommended: keep it for routine unblocking and have it report
   to the brief. Folding it into the window would mean nothing moves while the window is closed.
 - **Q5. Where lessons live.** Recommended: loopd's store, not files in the repos. That keeps them
   out of PR diffs and lets the dream run own deletion.
+- **Q7. Where the videos live.** Recommended: loopd's evidence store on the fly volume, with a few
+  MB per scenario, kept for 90 days after the goal is done. Each PR links to the page rather than
+  embedding a file. The alternative is a `pr-assets` branch, as jarvis-server PRs use for
+  screenshots, but video in git grows the repo for good.
 - **Q6. Verify's model.** Recommended: the same model as build. Verification is judgment-heavy, so
   this is not a place to save.
