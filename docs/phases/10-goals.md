@@ -139,13 +139,22 @@ This phase turns that pattern into the loop's pipeline.
 
 ### 6. Memory with dreaming
 
-- **In-band.** Each run may write lessons to the loop's memory store, such as "after `sandbox up`
-  re-check the model, it resets live to none". loopd keeps the store, scoped by repo, and briefs
-  include the relevant lessons.
-- **Out-of-band.** A nightly dream run (one agent, read-only on code) reads the store against that
+- **The source of truth is a private git repo, `alexberardi/jarvis-loop-memory`.** It holds one
+  markdown file per repo (`jarvis-server.md`, …) and `all.md` for lessons that apply everywhere. It
+  is kept apart from the product repos, so lessons never clutter their PRs. It is apart from
+  jarvis-loop too, so nightly commits trigger no CI or deploys. It is private because lessons may
+  name hosts and setup details, and the Jarvis repos are public.
+- **In-band.** During a run an agent may note a lesson, such as "after `sandbox up` re-check the
+  model, it resets live to none". The note goes into a queue in loopd, never straight into the
+  repo. The queue is scratch: losing loopd's database loses at most a day of unconsolidated notes.
+- **Out-of-band.** A nightly dream run (one agent, read-only on code) reads the queue against that
   day's run transcripts and git. It merges duplicates, fixes wrong lessons, deletes stale ones, and
-  writes a changelog the brief can show. A wrong lesson can block every run that reads it (the
-  talk's Pokémon trap door), so only the dream run may delete or rewrite a lesson.
+  makes **one commit per night** whose message says why each lesson changed. A wrong lesson can
+  block every run that reads it (the talk's Pokémon trap door), so only the dream run, or the user,
+  changes the repo.
+- **Fixing a bad lesson** means editing the file on GitHub, or `git revert` of that night's
+  commit. Runners read `main` and put the relevant files in each brief, so a fix applies to the
+  next run. Moving loopd to another server moves nothing here.
 
 ### 7. Unsticking: plumbing in code, judgment in the orchestrator
 
@@ -260,10 +269,14 @@ remove most of the stops; then the orchestrator's new tools and the stuck detect
   bears that out (section 7): transient failures move into code, and the orchestrator gets the
   tools to take the rest.
 
+- **D11. Lessons live in git, not in loopd's database (Q5).** The user pointed out that a database
+  row has no history, no diff and no revert, and doesn't survive a lost server or a corrupt
+  database. Lessons steer every run, so they get what code gets. The repo is
+  `alexberardi/jarvis-loop-memory` (private, created 2026-12-18), loopd holds only the day's queue,
+  and the dream run makes one commit per night.
+
 ## Open questions (one at a time, recommendation first)
 
-- **Q5. Where lessons live.** Recommended: loopd's store, not files in the repos. That keeps them
-  out of PR diffs and lets the dream run own deletion.
 - **Q7. Where the videos live.** Recommended: loopd's evidence store on the fly volume, with a few
   MB per scenario, kept for 90 days after the goal is done. Each PR links to the page rather than
   embedding a file. The alternative is a `pr-assets` branch, as jarvis-server PRs use for
