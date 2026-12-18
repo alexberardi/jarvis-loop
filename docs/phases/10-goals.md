@@ -178,12 +178,29 @@ Each piece is usable on its own.
   the start and glances at the goal report at the end. Merges on held paths (auth, signing, prod,
   CI, the loop's own rules) still wait for the user's approval. Nothing else waits for the user.
 
+- **D7. loopd runs on fly again, with a fresh database (Q3).** The Dockerfile, `fly.toml`, the
+  runbook and the backup script already exist. A public service that someone else signs in to stays
+  off the prod box, which holds household data. The October snapshots are two months stale, so the
+  database starts clean, and the nightly `scripts/loopd-backup` timer runs from the start. The Mac
+  mini comes back as a runner (`docs/runbooks/mac-runner.md`).
+- **D8. A non-technical collaborator files requests and follows progress.** He has no runner, no
+  Claude subscription and no GitHub account. This parks phase 9's runner and builder parts until
+  there is a technical collaborator. People sign in through Cloudflare Access with an emailed
+  one-time code; an invite is his email on the allow-list. loopd gets a hostname on the user's
+  Cloudflare domain that points at fly. Browser routes require Cloudflare's signed header, which
+  loopd verifies, so the bare `fly.dev` address gets a person nowhere. Runners keep using bearer
+  tokens on the API. The site gains two pages for him:
+  - **Requests**, a plain "What would you like Jarvis to do?" box. A request lands in the user's
+    inbox, shown in the brief, and never in the build queue. Only the user, in the orchestrator
+    chat, turns it into a goal. So nothing he types can cause code to be written or merged without
+    the user.
+  - **Progress**, his requests in plain words (heard, being planned, being built, done), with the
+    goal report's screenshots and recordings once done. It shows no item numbers, PRs or stages.
+
+  The board and every approval stay the user's alone.
+
 ## Open questions (one at a time, recommendation first)
 
-- **Q3. Where loopd runs.** The fly app no longer resolves and the LAN instance is down.
-  Recommended: back on the prod box, where it ran before fly, so the tunnel can reach the site. This
-  is a write to prod (a service, plus a tunnel route and an Access policy) and needs the user's
-  go-ahead.
 - **Q4. The headless orchestrator.** Recommended: keep it for routine unblocking and have it report
   to the brief. Folding it into the window would mean nothing moves while the window is closed.
 - **Q5. Where lessons live.** Recommended: loopd's store, not files in the repos. That keeps them
