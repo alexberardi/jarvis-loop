@@ -1503,6 +1503,23 @@ func (s *Store) Advance(ctx context.Context, runnerName string, id int64, outcom
 				return err
 			}
 		}
+		// A transient failure (network, git lock) goes back to its stage after a backoff, not to
+		// the user; it changes no code, so it applies now even in a frozen repo.
+		if outcome == pipeline.Failed {
+			if class := pipeline.TransientClass(fields["error"]); class != "" {
+				prior, err := autoRetriesSince(tx, id, class)
+				if err != nil {
+					return err
+				}
+				if retry, ok := pipeline.AutoRetry(tr, it, class, prior, now); ok {
+					if err := s.applyAdvance(tx, actor, id, l.ID, retry, fields, now); err != nil {
+						return err
+					}
+					out = retry.Item
+					return nil
+				}
+			}
+		}
 		// In a repo whose main is red the run's result waits, checked now, applied once main is
 		// green. A usage limit is about the runner's account, not the repo, and a merge has already
 		// happened on GitHub (main's CI on it must be taken): both apply now.
@@ -1528,6 +1545,32 @@ func (s *Store) Advance(ctx context.Context, runnerName string, id int64, outcom
 
 // applyAdvance stores an advance's transition, made under leaseID (ended here when still live),
 // and what follows from it.
+// autoRetriesSince is how many transient failures of class the item was retried for since its
+// last real advance.
+func autoRetriesSince(tx *sql.Tx, id int64, class string) (int, error) {
+	rows, err := tx.Query(`SELECT kind, json_extract(data, '$.class') FROM events
+		WHERE item_id = ? AND kind IN ('advanced', ?) ORDER BY id DESC`, id, pipeline.KindAutoRetried)
+	if err != nil {
+		return 0, err
+	}
+	defer rows.Close()
+	n := 0
+	for rows.Next() {
+		var kind string
+		var c sql.NullString
+		if err := rows.Scan(&kind, &c); err != nil {
+			return 0, err
+		}
+		if kind == "advanced" {
+			break
+		}
+		if c.String == class {
+			n++
+		}
+	}
+	return n, rows.Err()
+}
+
 func (s *Store) applyAdvance(tx *sql.Tx, actor string, id int64, leaseID string, tr pipeline.Transition, fields map[string]string, now time.Time) error {
 	if err := saveItem(tx, tr.Item); err != nil {
 		return err

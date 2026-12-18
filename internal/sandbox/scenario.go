@@ -132,7 +132,9 @@ type Step struct {
 	// outside the loop, CloseByHand closes it; RequireUpToDate turns the demo repo's (or Slug's)
 	// require-up-to-date protection on or off (a clean head behind the base is BEHIND and its
 	// merge refused, #521)
-	RefuseMerges    *int  `json:"refuse_merges,omitempty"`
+	RefuseMerges *int `json:"refuse_merges,omitempty"`
+	// github: TimeoutViews makes the next N PR reads fail with GitHub's 504 (a transient failure)
+	TimeoutViews    *int  `json:"timeout_views,omitempty"`
 	RequireUpToDate *bool `json:"require_up_to_date,omitempty"`
 	// github: RequireReview turns the demo repo's (or Slug's) required-review protection on or off
 	// (an unapproved PR is REVIEW_REQUIRED and its merge refused, #588); ApproveReview approves the
@@ -797,6 +799,9 @@ func (p *player) step(st Step) error {
 	case "github":
 		if st.RefuseMerges != nil {
 			s.GitHub.RefuseMerges(*st.RefuseMerges)
+		}
+		if st.TimeoutViews != nil {
+			s.GitHub.TimeOutViews(*st.TimeoutViews)
 		}
 		if st.RequireUpToDate != nil {
 			slug := RepoSlug

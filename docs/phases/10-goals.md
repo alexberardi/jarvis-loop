@@ -215,7 +215,11 @@ Each piece is usable on its own.
 1. **`loop brief` + the orchestrator window** (`orchestrator/CLAUDE.md`; built 2026-12-18). Usable
    at once with today's pipeline. Slack's ping-only mode comes with the site (piece 6); until then
    Slack stays off.
-2. **Unsticking (section 7).** Transient-failure retries and the land CI rules come first, because
+2. **Unsticking (section 7).** *2026-12-18: land merges with `--admin` past a GitHub review the loop
+   cannot give ([decision](../decisions/2026-12-18-land-bypasses-required-review.md)); transient
+   failures retry in code ([decision](../decisions/2026-12-18-transient-failures-retry-in-code.md)).
+   Most of land's CI handling (update a behind branch, re-run failed jobs once, a red main freezes
+   the repo) and the `gh` Projects warning (#274) were already built in October.* Transient-failure retries and the land CI rules come first, because
    they remove about 290 of the 474 stops; then the orchestrator's new tools and the stuck detector.
 3. **Goals and scenarios.** Store, API, CLI, planning agents that draft scenarios, and approval in
    the window.

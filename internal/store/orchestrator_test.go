@@ -18,7 +18,7 @@ func stuck(t *testing.T, s *Store, id int64, outcome pipeline.Outcome) {
 	if c == nil || c.Item.ID != id {
 		t.Fatalf("claim: %+v", c)
 	}
-	f := map[string]string{"error": "fatal: Unable to create '/w/1/.git/index.lock'"}
+	f := map[string]string{"error": "the runner could not prepare the run: git worktree add -q /w/1-build: fatal: '/w/1-build' already exists"}
 	if outcome == pipeline.Question {
 		f = map[string]string{"question": "can't run the emulator: skip the screenshots?"}
 	}
@@ -497,5 +497,40 @@ func TestOrchRedCIAnswerReturnsToLandFirst(t *testing.T) {
 	}
 	if got.Stage != pipeline.Build {
 		t.Fatalf("second red_ci answer went to %s, want build", got.Stage)
+	}
+}
+
+// A transient failure goes back to its stage after a backoff, twice; the third in a row asks.
+func TestTransientFailureRetriesInCode(t *testing.T) {
+	s, clk := open(t)
+	ctx := context.Background()
+	it := add(t, s, "x", "")
+	fail := func() pipeline.Item {
+		t.Helper()
+		c := claim(t, s, "a")
+		if c == nil || c.Item.ID != it.ID {
+			t.Fatalf("claim: %+v", c)
+		}
+		got, err := s.Advance(ctx, runner, it.ID, pipeline.Failed, map[string]string{
+			"error": "the runner could not prepare the run: git fetch: fatal: unable to access 'https://github.com/o/r.git/': Could not resolve host: github.com"}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	got := fail()
+	if got.Stage != pipeline.Triage || newest(t, s, it.ID).Kind != pipeline.KindAutoRetried {
+		t.Fatalf("first failure: %s, %+v", got.Stage, newest(t, s, it.ID))
+	}
+	if c := claim(t, s, "a"); c != nil {
+		t.Fatalf("claimed inside the backoff: %+v", c)
+	}
+	clk.Advance(2 * time.Minute)
+	if got := fail(); got.Stage != pipeline.Triage {
+		t.Fatalf("second failure: %s", got.Stage)
+	}
+	clk.Advance(10 * time.Minute)
+	if got := fail(); got.Stage != pipeline.NeedsYou || got.ReturnStage != pipeline.Triage {
+		t.Fatalf("third failure: %s (return %s)", got.Stage, got.ReturnStage)
 	}
 }
