@@ -58,10 +58,18 @@ This phase turns that pattern into the loop's pipeline.
 
   The window starts each session with it. Questions follow the user's standing rule: one at a time,
   with context and a recommendation.
-- **Slack threads are retired.** loopd keeps working with `--slack-env` unset, as it already
-  does. The headless orchestrator still unblocks routine things on its own (retries, re-runs,
-  standing answers), and it reports to the brief instead of to Slack.
-- **Pinging the user** when something needs them is Q2.
+- **The user reaches the window from anywhere** through Claude Code's Remote Control: the Claude
+  app on the phone, or claude.ai/code. The session runs on the dev box. There is no chat to build or
+  secure.
+- **Slack carries only pings.** Item threads, buttons, the two-press accept and the digest are
+  retired. The existing bot sends the user a one-line DM ("Goal *x* done: 9/9 proven", "#N needs
+  you") with a link to the page it is about. All conversation happens in the window.
+- **A view-only site.** loopd's `/board`, the goal reports (galleries) and the scenario lists for
+  approval are pages next to it. They are reached through the prod Cloudflare tunnel, behind
+  Cloudflare Access, which only the user can sign in to. Nothing on the site acts on the loop.
+  Approving a scenario list happens in the window.
+- **The headless orchestrator** still unblocks routine things on its own (retries, re-runs,
+  standing answers). It reports to the brief instead of to Slack threads.
 
 ### 2. Goals above items
 
@@ -157,6 +165,12 @@ Each piece is usable on its own.
 - **D2. The front door is a Claude Code window, and Slack threads are retired.** The user left the
   Slack-versus-window call to the agent. The window wins because questions, "why is this stuck"
   and "what do I do" are conversation, which buttons don't handle well.
+- **D6. The chat runs in the Claude app, and the site is view-only (Q2).** The user proposed a public
+  site with an orchestrator chat in it. A public chat that controls agents able to push and merge
+  would need login, streaming and a turn queue to a runner, and would be the most exposed thing the
+  user runs. Remote Control already gives the user a chat from anywhere. So: chat through Remote
+  Control, a site behind the tunnel and Access for viewing, and Slack for pings, which the user is
+  fine with. A chat on the site can come later if the app proves awkward.
 - **D3. Agents do heavy UI verification before merge, independent of the builder.** The goal is
   that most items never need the user's eyes.
 - **D4. Voice is tested as far as files allow.** Only the acoustic and physical parts are manual.
@@ -166,12 +180,10 @@ Each piece is usable on its own.
 
 ## Open questions (one at a time, recommendation first)
 
-- **Q2. How the window reaches the user when they are away.** Recommended: Jarvis's own inbox
-  (push to the phone). It dogfoods the product, and the message is one line that says "open the
-  window". Slack DM and nothing at all are the alternatives.
 - **Q3. Where loopd runs.** The fly app no longer resolves and the LAN instance is down.
-  Recommended: back on the LAN host it ran on before fly. Phase 9's second person is not active, so
-  public TLS isn't needed yet.
+  Recommended: back on the prod box, where it ran before fly, so the tunnel can reach the site. This
+  is a write to prod (a service, plus a tunnel route and an Access policy) and needs the user's
+  go-ahead.
 - **Q4. The headless orchestrator.** Recommended: keep it for routine unblocking and have it report
   to the brief. Folding it into the window would mean nothing moves while the window is closed.
 - **Q5. Where lessons live.** Recommended: loopd's store, not files in the repos. That keeps them
