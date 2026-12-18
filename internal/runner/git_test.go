@@ -391,6 +391,10 @@ func TestGitRetriesALockHeldByAnotherProcess(t *testing.T) {
 
 // A lock that never goes away still fails, with git's message, once the retries run out.
 func TestGitGivesUpOnAStuckLock(t *testing.T) {
+	// Tiny waits, so the bound below measures the number of retries, not the speed of a race build.
+	saved := lockRetries
+	lockRetries = []time.Duration{time.Millisecond, time.Millisecond, time.Millisecond}
+	t.Cleanup(func() { lockRetries = saved })
 	r := newGitRig(t)
 	os.WriteFile(filepath.Join(r.mirror, "config.lock"), nil, 0o644)
 	start := time.Now()

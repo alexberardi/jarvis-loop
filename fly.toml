@@ -7,14 +7,20 @@
 # and nothing else.
 #
 # The app name and the org are the user's to set (`fly apps create -o <org>`); the org is not a
-# field here. Region ewr unless the user says otherwise.
+# field here. Region iad (ewr was retired by fly) unless the user says otherwise.
 app = "jarvis-loopd"
-primary_region = "ewr"
+primary_region = "iad"
 
 [build]
   dockerfile = "Dockerfile"
 
+# loopd's command line (the Dockerfile's CMD plus the repos, runbook step 2). Here and not in the
+# Dockerfile, which is a held path. --repos takes slugs only; aliases need --repos-file in the image.
+[processes]
+  app = "--addr 0.0.0.0:7780 --lan --data /data --repos alexberardi/jarvis-server,alexberardi/jarvis-loop,alexberardi/jarvis-node-mobile,alexberardi/jarvis-recipes-mobile,alexberardi/jarvis-docs,alexberardi/jarvis-installer,alexberardi/jarvis-command-sdk,alexberardi/jarvis-node-setup,alexberardi/jarvis-cmd-audacy,alexberardi/jarvis-cmd-barstool,alexberardi/jarvis-cmd-calendar,alexberardi/jarvis-cmd-drive-time,alexberardi/jarvis-cmd-email,alexberardi/jarvis-cmd-entertainment-knowledge,alexberardi/jarvis-cmd-medication,alexberardi/jarvis-cmd-messages,alexberardi/jarvis-cmd-meteo-weather,alexberardi/jarvis-cmd-music-assistant,alexberardi/jarvis-cmd-news,alexberardi/jarvis-cmd-open-weather,alexberardi/jarvis-cmd-pandora,alexberardi/jarvis-cmd-rotten-tomatoes,alexberardi/jarvis-cmd-sports,alexberardi/jarvis-cmd-spotify,alexberardi/jarvis-cmd-web-search,alexberardi/jarvis-device-apple,alexberardi/jarvis-device-govee,alexberardi/jarvis-device-homeconnect,alexberardi/jarvis-device-homekit,alexberardi/jarvis-device-hue,alexberardi/jarvis-device-kasa,alexberardi/jarvis-device-lifx,alexberardi/jarvis-device-nest,alexberardi/jarvis-device-resideo,alexberardi/jarvis-device-schlage,alexberardi/jarvis-device-simplisafe,alexberardi/jarvis-device-zwave,alexberardi/jarvis-cmd-comfyui"
+
 [http_service]
+  processes = ["app"]
   internal_port = 7780
   force_https = true
   # One machine, always: see the note above.
