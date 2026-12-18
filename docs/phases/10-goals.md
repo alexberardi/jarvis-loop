@@ -160,6 +160,9 @@ Each piece is usable on its own.
 - **D3. Agents do heavy UI verification before merge, independent of the builder.** The goal is
   that most items never need the user's eyes.
 - **D4. Voice is tested as far as files allow.** Only the acoustic and physical parts are manual.
+- **D5. The user's checkpoints are the goal's two ends (Q1).** The user approves the scenarios at
+  the start and glances at the goal report at the end. Merges on held paths (auth, signing, prod,
+  CI, the loop's own rules) still wait for the user's approval. Nothing else waits for the user.
 
 ## Open questions (one at a time, recommendation first)
 
