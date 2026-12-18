@@ -9,15 +9,13 @@ it from the Claude app or claude.ai/code through Remote Control
 ## Start it, once per boot
 
 ```sh
-tmux new -d -s loop-orchestrator -c ~/jarvis/jarvis-loop/orchestrator \
-  'claude remote-control --name "Jarvis loop"'
+cd ~/jarvis/jarvis-loop/orchestrator && screen -S loop-orchestrator claude remote-control --name "Jarvis loop"
 ```
 
 - **The first run asks two y/n questions:** whether to enable Remote Control, and whether to trust
-  this directory. Answer them at the keyboard with `tmux attach -t loop-orchestrator`, then detach
-  with Ctrl-b d.
-- **To reconnect after a restart,** with the conversations from the last 4 hours, use
-  `claude remote-control --continue` in place of the command above.
+  this directory. Answer them, then detach with Ctrl-a d, and it keeps running. Reattach with
+  `screen -r loop-orchestrator`. (The dev box has `screen`, not `tmux`.)
+- **To reconnect after a restart,** with the conversations from the last 4 hours, add `--continue`.
 - **If the network drops for more than about 10 minutes,** the server exits, so start it again.
 
 ## Use it
