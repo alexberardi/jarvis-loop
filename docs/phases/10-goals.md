@@ -147,6 +147,46 @@ This phase turns that pattern into the loop's pipeline.
   writes a changelog the brief can show. A wrong lesson can block every run that reads it (the
   talk's Pokémon trap door), so only the dream run may delete or rewrite a lesson.
 
+### 7. Unsticking: plumbing in code, judgment in the orchestrator
+
+**Evidence** (loopd's database as of 2026-10-26: 600 items over 12 days). Items stopped for the user
+**474 times**, and only about **70 (15%)** of those were a real question or product decision:
+
+| Why it stopped | Count |
+|---|---|
+| Runner or environment failure (could not prepare, git lock, push, `gh` exit codes, sandbox) | 181 |
+| Land: CI red, or the branch behind or unmergeable | 107 |
+| The change touches a trusted file (verify scripts, scenario fixtures) | 62 |
+| The agent exited without a result | 22 |
+| Runner verify failed, or the harness or emulator was unavailable | 29 |
+| A real question or product decision | ~70 |
+
+On top of that, there were 398 held merges and 220 QA waits (median 21 h each). The orchestrator
+moved 148 items out of needs_you; the user moved about 310 by button or command.
+
+**What changes:**
+
+- **Transient failures never reach the user.** Runner and environment errors are classified in code
+  (a table of known stderr patterns, each with a test) and retried with backoff on the same or
+  another runner. Only the third failure of the same class goes to the orchestrator, never straight
+  to the user. A `gh` warning on stderr with exit 0 is not a failure: the GraphQL "Projects
+  (classic)" deprecation made `gh pr edit` look failed.
+- **Land handles CI itself.** It updates a branch that is behind, then re-runs a failed job once.
+  A job that also fails on main's head is not this PR's fault: land merges, and the red job goes to
+  the existing broken-main P1. Only a failure this PR causes bounces back to build, with the log.
+- **Trusted files get a second check, not the user.** A change to a verify script or fixture is
+  re-checked by the review agent, with the old and new versions run side by side in the fence.
+  Only CI, auth, and the loop's own merge rules stay with the user.
+- **The orchestrator gets more tools.** It can move an item to another runner, rebuild with notes,
+  split a cross-repo item into one item per repo (triage today asks the user, as #431 did), and
+  park an item on a missing resource until it is back. It can also answer a build agent from the
+  plan, the spec and earlier answers, citing which one it used.
+- **A stuck detector.** Any item with no progress past its stage's normal time (from the table
+  above: build p90 under 1 h, review 0.3 h, land 0.2 h) gets an orchestrator turn. One stuck past
+  twice that time is in the brief with its age, the last error, and what has been tried.
+- **The user gets only decisions.** Everything that reaches the brief is a choice with a
+  recommendation. "It failed, what now?" is the orchestrator's to work out.
+
 ## What does not change
 
 - Leases, worktrees, the guard, the sandbox and the verify fence all stay.
@@ -168,6 +208,8 @@ Each piece is usable on its own.
 5. **The goal check and the gallery page.**
 6. **Voice:** the agent's file mic and speaker (jarvis-server), then the voice lane.
 7. **Memory and dreaming.**
+8. **Unsticking (section 7).** Transient-failure retries and the land CI rules come first, because they
+remove most of the stops; then the orchestrator's new tools and the stuck detector.
 
 ## Decisions (2026-12-18)
 
@@ -213,10 +255,13 @@ Each piece is usable on its own.
 - **D9. Done is shown, not claimed.** Each ticket carries an MP4 of every scenario run end to end,
   and the goal report carries them recorded on staging. The user asked for this on 2026-12-18.
 
+- **D10. The background orchestrator stays and gets stronger (Q4).** It keeps working while the
+  window is closed and reports to the brief. The user saw items stall even with it, and the data
+  bears that out (section 7): transient failures move into code, and the orchestrator gets the
+  tools to take the rest.
+
 ## Open questions (one at a time, recommendation first)
 
-- **Q4. The headless orchestrator.** Recommended: keep it for routine unblocking and have it report
-  to the brief. Folding it into the window would mean nothing moves while the window is closed.
 - **Q5. Where lessons live.** Recommended: loopd's store, not files in the repos. That keeps them
   out of PR diffs and lets the dream run own deletion.
 - **Q7. Where the videos live.** Recommended: loopd's evidence store on the fly volume, with a few
