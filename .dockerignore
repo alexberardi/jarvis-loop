@@ -20,8 +20,8 @@ tokens
 /loop-runner
 /loop-entrypoint
 
-# Nothing the build needs.
-.github/
+# Nothing the build needs. Not .github/: it holds tracked files, and leaving them out of the context
+# makes git in the build see them deleted, which fails the vcs.modified check.
 .idea/
 .vscode/
 .claude/
