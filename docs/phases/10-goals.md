@@ -163,9 +163,6 @@ Each piece is usable on its own.
 
 ## Open questions (one at a time, recommendation first)
 
-- **Q1. The user's checkpoints.** Recommended: approve the scenarios at the start and look at the
-  goal report at the end. Merges on held paths (auth, signing, prod, CI, loop rules) still wait for
-  approval. Nothing else waits.
 - **Q2. How the window reaches the user when they are away.** Recommended: Jarvis's own inbox
   (push to the phone). It dogfoods the product, and the message is one line that says "open the
   window". Slack DM and nothing at all are the alternatives.
