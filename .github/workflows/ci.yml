@@ -66,7 +66,7 @@ jobs:
           if-no-files-found: ignore
   # The Mac runners' fence (sandbox-exec, docs/decisions/2026-10-17-mac-runners.md) on real macOS.
   fence-macos:
-    runs-on: macos-14
+    runs-on: macos-15
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
