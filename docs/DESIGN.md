@@ -261,6 +261,14 @@ Each phase is usable on its own and proves one thing before the next builds on i
    Then **6b, every active repo** (2026-10-15): routing triage, the runner's verify step, setup commands, repo aliases in Slack and the hold rules for the mobile apps, docs, installer and packages, and (2026-10-23) for jarvis-node-setup and jarvis-command-sdk, which were configured without any. *Proves:* an item about any of them goes from a Slack message to a merged PR with the same gates.
 9. **Multi-user.** First piece (2026-10-23, #550): `loopd` moves off the prod box to **fly.io** — one machine, one volume at `/data`, one TLS port, secrets as `fly secrets` the entrypoint writes at 0600, a nightly backup pulled to the dev box, and the data moved with the queue stopped. It replaces the Cloudflare Tunnel for `loopd`; the runners stay where the GPU, the emulator and the Macs are, so `loopd` and the runners are no longer deployed together and a `qa_after_deploy` item needs both builds to contain its merge ([decision](decisions/2026-10-23-loopd-on-fly.md), [runbook](runbooks/loopd-on-fly.md)). *Proves:* the loop survives the dev box being off, and is reachable from a phone without the LAN.
 10. **Later:** the Mac runners' remaining setup.
+11. **Goals, proven in the product, run from a Claude window** (decided 2026-12-18,
+    [phase 10](phases/10-goals.md)). The user sets goals with acceptance scenarios in an orchestrator
+    chat (Claude Code via Remote Control) instead of Slack threads. An independent verify agent plays
+    each scenario in the product before land, records an MP4 and keeps the scenario as a permanent
+    test. Transient failures are retried in code, and lessons live in a private git repo,
+    consolidated nightly. A non-technical collaborator files requests and follows progress on a
+    site behind Cloudflare Access. *Proves:* a night of loop work ends in a few goal reports, not
+    dozens of items to verify by hand.
 
 ## Decisions (2026-10-14)
 

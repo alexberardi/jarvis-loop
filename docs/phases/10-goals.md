@@ -6,7 +6,7 @@ recordings of every scenario, each scenario kept as a permanent e2e test. Betwee
 nothing waits for the user except held merges and the few checks only a human can do. **Proves:** a
 night of loop work ends in a few goal reports, not dozens of items to verify by hand.
 
-Status: **proposed** (2026-12-18). Decisions so far are at the end, and open questions are queued
+Status: **decided** (2026-12-18; D1–D13 at the end). Not built. Decisions are at the end; there are no open questions
 there with recommendations. Nothing is built yet.
 
 ## Why
@@ -207,18 +207,24 @@ moved 148 items out of needs_you; the user moved about 310 by button or command.
 
 Each piece is usable on its own.
 
-1. **`loop brief` + the orchestrator window.** Usable at once with today's pipeline. Slack goes off.
-2. **Goals and scenarios.** Store, API, CLI, planning agents that draft scenarios, and approval in
+0. **Done 2026-12-18:** loopd recreated on fly (`iad`, fresh database, nightly backup with a
+   restore tested), and the memory repo created. Still to do: point the dev box and Mac mini
+   runners at it.
+1. **`loop brief` + the orchestrator window.** Usable at once with today's pipeline. Slack sends
+   only pings.
+2. **Unsticking (section 7).** Transient-failure retries and the land CI rules come first, because
+   they remove about 290 of the 474 stops; then the orchestrator's new tools and the stuck detector.
+3. **Goals and scenarios.** Store, API, CLI, planning agents that draft scenarios, and approval in
    the window.
-3. **The verify stage and the fourth land gate.** Its brief, a skill per surface (web, mobile,
-   node), and the scenario-to-test requirement.
-4. **Proof cleanup.** Remove builder-chosen `manual`, `pi` and nightly `e2e`; the QA lane serves
+4. **The verify stage, its videos, and the fourth land gate.** Its brief, a skill per surface (web,
+   mobile, node), the MP4 per scenario, and the scenario-to-test requirement.
+5. **Proof cleanup.** Remove builder-chosen `manual`, `pi` and nightly `e2e`; the QA lane serves
    only `manual` scenarios.
-5. **The goal check and the gallery page.**
-6. **Voice:** the agent's file mic and speaker (jarvis-server), then the voice lane.
-7. **Memory and dreaming.**
-8. **Unsticking (section 7).** Transient-failure retries and the land CI rules come first, because they
-remove most of the stops; then the orchestrator's new tools and the stuck detector.
+6. **The site:** Cloudflare Access sign-in, the goal-report pages, and the collaborator's Requests
+   and Progress pages.
+7. **The goal check on staging.**
+8. **Voice:** the agent's file mic and speaker (jarvis-server), then the voice lane.
+9. **Memory and dreaming** (the queue, the nightly dream run, lessons in briefs).
 
 ## Decisions (2026-12-18)
 
@@ -227,7 +233,8 @@ remove most of the stops; then the orchestrator's new tools and the stuck detect
 - **D2. The front door is a Claude Code window, and Slack threads are retired.** The user left the
   Slack-versus-window call to the agent. The window wins because questions, "why is this stuck"
   and "what do I do" are conversation, which buttons don't handle well.
-- **D6. The chat runs in the Claude app, and the site is view-only (Q2).** The user proposed a public
+- **D6. The chat runs in the Claude app, and the site doesn't act on the loop (Q2).** (D8 later gave the site one
+  write: filing a request, which only lands in the user's inbox.) The user proposed a public
   site with an orchestrator chat in it. A public chat that controls agents able to push and merge
   would need login, streaming and a turn queue to a runner, and would be the most exposed thing the
   user runs. Remote Control already gives the user a chat from anywhere. So: chat through Remote
@@ -282,7 +289,5 @@ remove most of the stops; then the orchestrator's new tools and the stuck detect
   loses at most a day of videos. PRs and item pages link to the videos rather than embedding them,
   and nothing goes into git.
 
-## Open questions (one at a time, recommendation first)
-
-- **Q6. Verify's model.** Recommended: the same model as build. Verification is judgment-heavy, so
-  this is not a place to save.
+- **D13. Verify runs on Opus, the same model as build (Q6).** Verify's judgment is what makes the
+  videos trustworthy.
