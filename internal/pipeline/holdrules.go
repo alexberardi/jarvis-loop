@@ -52,7 +52,16 @@ const (
 // Every rule names a repo, so a repo no rule names faces no hold rules at all: a new one belongs
 // in the const block above and in a list here (TestEveryNamedRepoHasHoldRules).
 func DefaultHoldRules() []HoldRule {
-	return defaultHoldRules(loopRules(), true, true)
+	// Since 2026-12-18 jarvis-server's harness files land on review: verify runs the base's version
+	// of them first and review is their second check (docs/decisions/2026-12-18-trusted-files-second-check.md).
+	// jarvis-loop's own verify gate stays the user's.
+	var out []HoldRule
+	for _, r := range defaultHoldRules(loopRules(), true, true) {
+		if r.Name != "trusted-file" || r.Repo == LoopRepo {
+			out = append(out, r)
+		}
+	}
+	return out
 }
 
 // defaultHoldRules is the default list with jarvis-loop's rules loop, the trusted-file rules when
@@ -337,6 +346,7 @@ func EarlierDefaultHoldRules() [][]HoldRule {
 		defaultHoldRules(loopRulesV1(), false, false),
 		defaultHoldRules(loopRulesV1(), true, false),
 		defaultHoldRules(loopRules(), true, false),
+		defaultHoldRules(loopRules(), true, true),
 	}
 }
 

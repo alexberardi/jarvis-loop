@@ -55,7 +55,7 @@ const (
 // which of them are required.
 var orchFields = map[string]struct{ allowed, required []string }{
 	ActAnswer:      {[]string{"item_id", "kind", "text"}, []string{"item_id", "kind", "text"}},
-	ActRetry:       {[]string{"item_id"}, []string{"item_id"}},
+	ActRetry:       {[]string{"item_id", "not_on", "park_minutes"}, []string{"item_id"}},
 	ActPriority:    {[]string{"item_id", "priority"}, []string{"item_id", "priority"}},
 	ActAdd:         {[]string{"title", "ask", "repo", "priority", "depends_on", "signature"}, []string{"title", "signature"}},
 	ActLink:        {[]string{"item_id", "after"}, []string{"item_id", "after"}},
@@ -99,6 +99,10 @@ type OrchAction struct {
 	Deferred string `json:"deferred,omitempty"`
 	// Checks is a proof action's checks, as a build states them (pipeline.ParseProof).
 	Checks json.RawMessage `json:"checks,omitempty"`
+	// NotOn and ParkMinutes are a retry's options: the runner its next claim skips, and how long
+	// it waits before that claim (a resource is down).
+	NotOn       string `json:"not_on,omitempty"`
+	ParkMinutes int    `json:"park_minutes,omitempty"`
 }
 
 // OrchActionResult is how an action went, as loopd records it on the turn.
@@ -183,6 +187,12 @@ func (a OrchAction) route() (path string, body map[string]any) {
 		body["kind"], body["text"] = a.Kind, a.Text
 		return item + "answer", body
 	case ActRetry:
+		if a.NotOn != "" {
+			body["not_on"] = a.NotOn
+		}
+		if a.ParkMinutes > 0 {
+			body["park_minutes"] = a.ParkMinutes
+		}
 		return item + "retry", body
 	case ActPriority:
 		body["priority"] = a.Priority
@@ -259,6 +269,7 @@ Every turn, write ` + "`out/result.json`" + ` as your last step:
 ` + "```json" + `
 {"actions": [
   {"action": "retry", "item_id": 12, "reason": "git index.lock: an environment error, first on this head"},
+  {"action": "retry", "item_id": 13, "not_on": "mini", "park_minutes": 60, "reason": "mini's simulator is down; another runner, in an hour"},
   {"action": "answer", "item_id": 14, "kind": "harness", "text": "list it under not verified; the runner's verify runs it", "reason": "the standing answer"},
   {"action": "priority", "item_id": 15, "priority": "P2", "reason": "…"},
   {"action": "link", "item_id": 16, "after": 12, "reason": "…"},

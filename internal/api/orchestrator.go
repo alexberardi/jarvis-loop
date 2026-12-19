@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"strconv"
+	"time"
 
 	"github.com/alexberardi/jarvis-loop/internal/pipeline"
 	"github.com/alexberardi/jarvis-loop/internal/slack"
@@ -43,11 +44,15 @@ func (s *server) orchRetry(w http.ResponseWriter, r *http.Request) {
 	}
 	var body struct {
 		Reason string `json:"reason"`
+		// NotOn is a runner the next claim skips; ParkMinutes holds the item before its next claim.
+		NotOn       string `json:"not_on"`
+		ParkMinutes int    `json:"park_minutes"`
 	}
 	if !decode(w, r, &body) {
 		return
 	}
-	it, err := s.st.OrchRetry(r.Context(), actor(r), id, body.Reason)
+	it, err := s.st.OrchRetryWith(r.Context(), actor(r), id, body.Reason,
+		store.RetryOptions{NotOn: body.NotOn, Park: time.Duration(body.ParkMinutes) * time.Minute})
 	if err != nil {
 		s.fail(w, err)
 		return

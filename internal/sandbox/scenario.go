@@ -89,6 +89,9 @@ type Step struct {
 	For  string `json:"for,omitempty"` // the stage the script is for: triage, build (default), review
 	Play string `json:"play,omitempty"`
 	File string `json:"file,omitempty"`
+	// script for orchestrate: the react play's retry options (pipeline.CheckRetryOptions)
+	NotOn       string `json:"not_on,omitempty"`
+	ParkMinutes int    `json:"park_minutes,omitempty"`
 	// gemini: turn the runner's Gemini second opinion on, the fake agy playing Play (ok, none,
 	// quota, garbage, failed, hang), advisory unless Blocking
 	Blocking bool   `json:"blocking,omitempty"`
@@ -206,6 +209,8 @@ type Step struct {
 	Slots   int    `json:"slots,omitempty"`
 	AddRepo string `json:"add_repo,omitempty"`
 	Invalid bool   `json:"invalid,omitempty"`
+	// reload_runner: TrustBaseFirst turns the mobile repo's trust_base_first on
+	TrustBaseFirst bool `json:"trust_base_first,omitempty"`
 
 	// orchestrator: the orchestrator's token calls loopd: Action is "METHOD /path" ({item} is the
 	// item's id), Body its JSON (a value "{head}" is the item's head sha, "{id}" its id,
@@ -601,7 +606,7 @@ func (p *player) step(st Step) error {
 		return s.Gemini(st.Play, st.Blocking)
 	case "script":
 		if st.For == "orchestrate" {
-			b, _ := json.Marshal(map[string]string{"play": st.Play})
+			b, _ := json.Marshal(map[string]any{"play": st.Play, "not_on": st.NotOn, "park_minutes": st.ParkMinutes})
 			return os.WriteFile(filepath.Join(s.scripts, "orchestrator-orchestrate.json"), b, 0o644)
 		}
 		if st.Plan != "" {
@@ -723,7 +728,7 @@ func (p *player) step(st Step) error {
 	case "runner_idle":
 		return s.WaitRuns(60 * time.Second)
 	case "reload_runner":
-		return refusedAs(st.Refused, s.ReloadRunner(st.Slots, st.AddRepo, st.Invalid))
+		return refusedAs(st.Refused, s.ReloadRunner(st.Slots, st.AddRepo, st.Invalid, st.TrustBaseFirst))
 	case "reload_loopd":
 		return refusedAs(st.Refused, s.ReloadLoopd(st.Text))
 	case "drain":

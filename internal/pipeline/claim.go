@@ -457,7 +457,7 @@ func choose(c Control, items []Item, deps map[int64]Stage, live []LiveLease, req
 		if !subset(it.Needs(), req.Capabilities) {
 			continue
 		}
-		if !HasRepo(req.Repos, it.Repo) {
+		if !HasRepo(req.Repos, it.Repo) || (it.AvoidRunner != "" && it.AvoidRunner == req.Runner) {
 			continue
 		}
 		if len(req.OnlyResources) > 0 && !slices.ContainsFunc(it.Needs(), func(r string) bool { return slices.Contains(req.OnlyResources, r) }) {

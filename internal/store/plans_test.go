@@ -608,3 +608,16 @@ func TestPlanCritiqueDoc(t *testing.T) {
 		t.Fatalf("an unknown kind: %v", err)
 	}
 }
+
+// An orchestrate turn triggered by a plan's item sees the plan's newest brief and blueprint.
+func TestSnapPlan(t *testing.T) {
+	s, _ := openPlans(t)
+	p := newPlan(t, s, "Loops", "")
+	toBlueprint(t, s, p)
+	c := claimTurn(t, s, "agent-1")
+	result(t, s, c, pipeline.TurnResult{Reply: "Blueprint ready.", Blueprint: blueprint3, Ready: true, SessionID: "sess-e"})
+	got, err := s.snapPlan(p.ID)
+	if err != nil || got.ID != p.ID || got.Title != "Loops" || got.Brief != "the brief" || !strings.Contains(got.Blueprint, "### 1. Tables") {
+		t.Fatalf("snapPlan %+v %v", got, err)
+	}
+}

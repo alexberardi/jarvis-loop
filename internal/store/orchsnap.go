@@ -64,6 +64,43 @@ type OrchSnapTriggered struct {
 	Item     pipeline.Item `json:"item"`
 	Events   []Event       `json:"events"` // the newest OrchSnapEvents
 	Evidence []Evidence    `json:"evidence"`
+	// Plan is the plan the item is a piece of: what a plan answer cites.
+	Plan *OrchSnapPlan `json:"plan,omitempty"`
+}
+
+// OrchSnapPlan is a plan's newest brief and blueprint, each cut at OrchSnapPlanDoc bytes.
+type OrchSnapPlan struct {
+	ID        int64  `json:"id"`
+	Title     string `json:"title"`
+	Brief     string `json:"brief,omitempty"`
+	Blueprint string `json:"blueprint,omitempty"`
+}
+
+// OrchSnapPlanDoc caps each plan document in the snapshot.
+const OrchSnapPlanDoc = 20000
+
+func (s *Store) snapPlan(id int64) (*OrchSnapPlan, error) {
+	pl, err := loadPlan(s.r, id)
+	if err != nil {
+		return nil, err
+	}
+	out := &OrchSnapPlan{ID: id, Title: pl.Title}
+	for _, k := range []string{pipeline.DocBrief, pipeline.DocBlueprint} {
+		docs, err := planDocs(s.r, id, k, true)
+		if err != nil {
+			return nil, err
+		}
+		if len(docs) == 0 {
+			continue
+		}
+		md := clipText(docs[len(docs)-1].Markdown, OrchSnapPlanDoc)
+		if k == pipeline.DocBrief {
+			out.Brief = md
+		} else {
+			out.Blueprint = md
+		}
+	}
+	return out, nil
 }
 
 // OrchSnapshot is what an orchestrate turn sees.
@@ -229,7 +266,13 @@ func (s *Store) OrchSnapshot(ctx context.Context) (OrchSnapshot, error) {
 			if len(evs) > OrchSnapEvents {
 				evs = evs[len(evs)-OrchSnapEvents:]
 			}
-			snap.Triggered = append(snap.Triggered, OrchSnapTriggered{Item: d.Item, Events: evs, Evidence: d.Evidence})
+			trig := OrchSnapTriggered{Item: d.Item, Events: evs, Evidence: d.Evidence}
+			if d.Item.PlanID != 0 {
+				if trig.Plan, err = s.snapPlan(d.Item.PlanID); err != nil {
+					return snap, err
+				}
+			}
+			snap.Triggered = append(snap.Triggered, trig)
 		}
 	}
 

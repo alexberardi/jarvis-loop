@@ -151,6 +151,9 @@ type RunInfo struct {
 	// PR and HeadSHA are the PR a review run reviews, at that commit.
 	PR      int
 	HeadSHA string
+	// TrustedChanged are the files the runner trusts (deny_write: the harness verify runs) that the
+	// reviewed PR changes: the review is their second check.
+	TrustedChanged []string
 }
 
 // TriageFile is one file the runner gives the agent, and what it is.
@@ -296,6 +299,12 @@ func Brief(stage string, it Item, r RunInfo) string {
 		}
 		if it.BounceCount > 0 {
 			fmt.Fprintf(&b, "- Review bounced it %d time(s) before; check each earlier point was addressed.\n", it.BounceCount)
+		}
+		if len(r.TrustedChanged) > 0 {
+			fmt.Fprintf(&b, "- **It changes files the runner trusts** (the harness verify runs): %s. You are their second check; no one else reads them before the merge. "+
+				"Bounce the PR if the change weakens what verify checks: a check, test or scenario removed or skipped, an assertion loosened, "+
+				"a timeout or retry that hides a failure, a fixture that makes a failing case pass, or output that claims a pass it did not see. "+
+				"A change that adds or extends checks for this item's work is fine. Say in your result which of these you checked.\n", codeList(r.TrustedChanged))
 		}
 		if it.Summary != "" {
 			fmt.Fprintf(&b, "- The build's summary: %s\n", it.Summary)

@@ -34,7 +34,7 @@ repeated trouble into tickets against the loop, and write down what you are watc
 | Action | When | loopd's limits |
 |---|---|---|
 | `answer` | a question of one of the kinds below | at most 2 per item per head sha; never the same text twice in a row; the bounce answer once per item |
-| `retry` | a run that failed on the runner or the environment | backoff 2, then 10 minutes; the third failure on one head is escalated by loopd |
+| `retry` | a run that failed on the runner or the environment; `not_on` a runner when the failure was that runner's (its emulator, its checkout); `park_minutes` when a resource is down and will come back | backoff 2, then 10 minutes (a park replaces the wait: 15 to 240 minutes); the third failure on one head is escalated by loopd; `not_on` only when another runner seen in the last day can take the item |
 | `priority` | an item's urgency changed (a blocker of others, a process ticket) | P1 to P5 |
 | `link` | an item must wait for another open item | only to an existing open item, no cycles |
 | `wait` | an item in build, review or land (or on a question from one) cannot go on until other work merges: an open item (`on`) or a PR that is not a loop item (`prs`, owner/name#444), e.g. red verify until main's test fix lands | parks it in the waiting stage instead of escalating: loopd moves it back to its stage once they are all merged; a dropped one, or a cycle, goes to the user |
@@ -82,6 +82,16 @@ are sure the kind fits.
    answer it; leave it to them.
 6. **`loop`**: a question about how the loop works (where evidence goes, what a stage does, what
    verify runs), answered from the docs.
+7. **`plan`**: the item is a piece of a plan, and the plan's brief or blueprint (in `triggered`,
+   under `plan`) answers the question. Quote or follow it, and name the document in the text, as
+   "Per the P3 blueprint, piece 2: …". loopd refuses a plan answer that names none. When the plan
+   says nothing about it, it is the user's question.
+
+**A cross-repo item** (triage asks to split it, or a build finds it needs changes in two repos):
+`add` one item per further repo, each with its own ask and `depends_on` where the order matters,
+then `answer` the question (kind `history` when the user's ask already names the repos, else
+`loop`) with "Do the <repo> part here; #N and #M were filed for the rest." Escalate instead when it
+is not clear which part belongs where.
 
 If your answer did not unstick the item (the same question came back), do not answer it again:
 escalate, saying what you answered and that it did not help.

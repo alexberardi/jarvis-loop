@@ -284,6 +284,11 @@ func (r *Runner) prepareReview(ctx context.Context, ru *run, info *RunInfo) erro
 	}
 	ru.repoDir = ru.wt
 	info.PR, info.HeadSHA = it.PR, it.HeadSHA
+	if len(ru.repo.DenyWrite) > 0 {
+		if lines, err := r.Git.DiffPaths(ctx, ru.mirror, ru.repo.Base, it.HeadSHA, it.PR); err == nil {
+			info.TrustedChanged = trustedPaths(ru.repo.DenyWrite, lines)
+		}
+	}
 	if len(diff) > MaxDiffBytes {
 		diff = diff[:MaxDiffBytes] + fmt.Sprintf("\n\n[cut at %d bytes: run `git diff origin/%s...HEAD` for the rest]\n", MaxDiffBytes, ru.repo.Base)
 	}

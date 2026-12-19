@@ -914,12 +914,17 @@ func (s *Stack) PlanAgentState(id int64) []string {
 
 // ReloadRunner rewrites the runner's config file from its current config (slots > 0 sets the
 // slots, addRepo ExtraKey adds the extra repo, invalid truncates the file) and reloads it, as
-// SIGHUP does.
-func (s *Stack) ReloadRunner(slots int, addRepo string, invalid bool) error {
+// SIGHUP does. trustBaseFirst turns the mobile repo's trust_base_first on.
+func (s *Stack) ReloadRunner(slots int, addRepo string, invalid, trustBaseFirst bool) error {
 	c := *s.Runner.Config()
 	c.Repos = maps.Clone(c.Repos)
 	if slots > 0 {
 		c.Slots = slots
+	}
+	if trustBaseFirst {
+		m := c.Repos[MobileKey]
+		m.TrustBaseFirst = true
+		c.Repos[MobileKey] = m
 	}
 	switch addRepo {
 	case "":
