@@ -3,8 +3,10 @@
 package runner
 
 import (
+	"context"
 	"os"
 	"os/exec"
+	"strings"
 )
 
 // fenceName is the fence here, as messages name it.
@@ -70,4 +72,18 @@ func (r *Runner) fenceCommand(f fenceSpec) (*exec.Cmd, error) {
 	cmd.Dir = dir
 	cmd.Env = env
 	return cmd, nil
+}
+
+// probeAgentSandbox does what Claude Code's sandbox does to start a Bash command: inside
+// bubblewrap's user namespace, a nested one that writes /proc/self/setgroups (its apply-seccomp
+// step). Any failure, bwrap missing included, is the problem: the agents' sandbox needs both.
+func (r *Runner) probeAgentSandbox(ctx context.Context) string {
+	ctx, cancel := context.WithTimeout(ctx, GoProbeTimeout)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, r.fenceBinary(), "--dev-bind", "/", "/", "--unshare-user", "--unshare-pid",
+		"--proc", "/proc", "--die-with-parent", "--", "unshare", "--user", "--map-root-user", "true").CombinedOutput()
+	if err == nil {
+		return ""
+	}
+	return clip(r.fenceBinary()+": "+err.Error()+": "+lastLine(strings.TrimSpace(string(out))), 300)
 }

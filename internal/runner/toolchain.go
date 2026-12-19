@@ -34,27 +34,34 @@ type goHealth struct {
 // goBroken returns why the runner's Go cannot run go test ("" when it can), checking it at most
 // every GoToolchainEvery (GoProbe, default probeGo).
 func (r *Runner) goBroken(ctx context.Context) string {
-	r.goh.mu.Lock()
-	defer r.goh.mu.Unlock()
-	now := r.Clock.Now()
-	if r.goh.done && now.Sub(r.goh.checked) < GoToolchainEvery {
-		return r.goh.problem
-	}
 	probe := r.GoProbe
 	if probe == nil {
 		probe = r.probeGo
 	}
+	return r.recheck(ctx, &r.goh, probe,
+		"go toolchain broken: go proofs and Go repos' work are left to other runners", "go toolchain works again")
+}
+
+// recheck returns h's problem ("" when none), running probe at most every GoToolchainEvery and
+// logging broken (WARN) only when the problem changes and mended (INFO) when it clears.
+func (r *Runner) recheck(ctx context.Context, h *goHealth, probe func(context.Context) string, broken, mended string) string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	now := r.Clock.Now()
+	if h.done && now.Sub(h.checked) < GoToolchainEvery {
+		return h.problem
+	}
 	p := probe(ctx)
 	if ctx.Err() != nil {
-		return r.goh.problem
+		return h.problem
 	}
 	switch {
-	case p != "" && p != r.goh.problem:
-		r.Log.Warn("go toolchain broken: go proofs and Go repos' work are left to other runners", "problem", p)
-	case p == "" && r.goh.problem != "":
-		r.Log.Info("go toolchain works again")
+	case p != "" && p != h.problem:
+		r.Log.Warn(broken, "problem", p)
+	case p == "" && h.problem != "":
+		r.Log.Info(mended)
 	}
-	r.goh.checked, r.goh.done, r.goh.problem = now, true, p
+	h.checked, h.done, h.problem = now, true, p
 	return p
 }
 

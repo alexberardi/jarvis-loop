@@ -111,6 +111,8 @@ type Options struct {
 	// GoBroken makes the runner's Go probe fail (#591): it runs no go proof command and claims
 	// no Go repo's work.
 	GoBroken bool
+	// SandboxBroken makes the runner's agent sandbox probe fail (#3): it claims no agent stage.
+	SandboxBroken bool
 }
 
 // Stack is one sandboxed loop: loopd (store, API on a loopback port, Slack layer), a runner, a
@@ -435,6 +437,11 @@ func StartStack(opts Options) (st *Stack, err error) {
 		VerifyPR: s.GitHub.Verify, Land: s.GitHub, Close: s.GitHub, HeartbeatEvery: 60 * time.Second}
 	if opts.GoBroken {
 		s.Runner.GoProbe = func(context.Context) string { return `go: no such tool "vet"` }
+	}
+	// The fake claude runs unsandboxed, so the agents' sandbox works unless the scenario says not.
+	s.Runner.SandboxProbe = func(context.Context) string { return "" }
+	if opts.SandboxBroken {
+		s.Runner.SandboxProbe = func(context.Context) string { return sandboxBrokenProblem }
 	}
 	s.user = &apiClient{base: s.LoopdURL, token: userTok}
 	s.hand = &runner.Client{Base: s.LoopdURL, Token: handTok}
@@ -1068,3 +1075,6 @@ func (s *Stack) runnerListener(as, refused string) error {
 	}
 	return nil
 }
+
+// sandboxBrokenProblem is what the devbox's probe said (#3).
+const sandboxBrokenProblem = "bwrap: exit status 1: unshare: write failed /proc/self/setgroups: Permission denied"
