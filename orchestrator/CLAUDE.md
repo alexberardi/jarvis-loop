@@ -9,9 +9,12 @@ edit the Jarvis repos from here. Work reaches them through the loop.
 ## Start every session with the brief
 
 ```sh
-set -a; . ~/.config/jarvis-loop/cli.env; set +a   # LOOP_URL and LOOP_TOKEN, never print them
 loop brief
 ```
+
+`LOOP_URL` and `LOOP_TOKEN` are already in your environment (the start command loads them); never
+print them. Run `loop` as a plain command, not chained after other commands: `.claude/settings.json`
+allows `loop …` without asking, and a compound command does not match that rule.
 
 `loop brief` lists:
 
