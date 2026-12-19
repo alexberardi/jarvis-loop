@@ -89,6 +89,9 @@ type Step struct {
 	For  string `json:"for,omitempty"` // the stage the script is for: triage, build (default), review
 	Play string `json:"play,omitempty"`
 	File string `json:"file,omitempty"`
+	// script for orchestrate: the react play's retry options (pipeline.CheckRetryOptions)
+	NotOn       string `json:"not_on,omitempty"`
+	ParkMinutes int    `json:"park_minutes,omitempty"`
 	// gemini: turn the runner's Gemini second opinion on, the fake agy playing Play (ok, none,
 	// quota, garbage, failed, hang), advisory unless Blocking
 	Blocking bool   `json:"blocking,omitempty"`
@@ -601,7 +604,7 @@ func (p *player) step(st Step) error {
 		return s.Gemini(st.Play, st.Blocking)
 	case "script":
 		if st.For == "orchestrate" {
-			b, _ := json.Marshal(map[string]string{"play": st.Play})
+			b, _ := json.Marshal(map[string]any{"play": st.Play, "not_on": st.NotOn, "park_minutes": st.ParkMinutes})
 			return os.WriteFile(filepath.Join(s.scripts, "orchestrator-orchestrate.json"), b, 0o644)
 		}
 		if st.Plan != "" {

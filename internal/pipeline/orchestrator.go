@@ -28,10 +28,14 @@ const (
 	AnswerBounce  = "bounce"  // review bounce limit: go on with the reviewer's notes (once per item)
 	AnswerRedCI   = "red_ci"  // same-head red CI: re-run once, then back to build with the log
 	AnswerLoop    = "loop"    // how the loop works
+	AnswerPlan    = "plan"    // the item's plan answers it: the text cites the document (P3 blueprint)
 )
 
 // AnswerKinds are the kinds of answer the orchestrator may give.
-var AnswerKinds = []string{AnswerHistory, AnswerHarness, AnswerBounce, AnswerRedCI, AnswerLoop}
+var AnswerKinds = []string{AnswerHistory, AnswerHarness, AnswerBounce, AnswerRedCI, AnswerLoop, AnswerPlan}
+
+// planCite is how a plan answer names its source: "P3 brief" or "P3 blueprint".
+var planCite = regexp.MustCompile(`\bP\d+ (brief|blueprint)\b`)
 
 // Limits of the orchestrator's actions.
 const (
@@ -63,6 +67,9 @@ func CheckOrchestratorAnswer(kind, text, head string, prior []OrchAnswer) error 
 	}
 	if strings.TrimSpace(text) == "" {
 		return errf(CodeMissingField, "text is required")
+	}
+	if kind == AnswerPlan && !planCite.MatchString(text) {
+		return errf(CodeInvalidField, "a plan answer cites its source in the text, as \"P3 blueprint\" or \"P3 brief\"")
 	}
 	onHead := 0
 	for _, a := range prior {
@@ -178,4 +185,46 @@ func ApplyRetry(it Item, failure int, reason string) (Transition, error) {
 	data := map[string]any{"question": it.Question, "reason": reason, "failure": failure, "head_sha": it.HeadSHA}
 	it.Stage, it.ReturnStage, it.Question = ret, "", ""
 	return Transition{Item: it, From: NeedsYou, To: ret, Kind: "retried", Data: data}, nil
+}
+
+// Park limits: how long the orchestrator may park a retry while a resource is down.
+const (
+	MinPark = 15 * time.Minute
+	MaxPark = 4 * time.Hour
+)
+
+// CheckRetryOptions checks a retry's options against the runners seen: avoid (not_on) must be a
+// runner seen within RunnerSeenWindow, and another one must be able to take the item in the stage
+// it returns to (its resources, its repo, the stage); park, when set, is within MinPark..MaxPark.
+func CheckRetryOptions(it Item, avoid string, park time.Duration, runners []RunnerSeen, now time.Time) error {
+	if park != 0 && (park < MinPark || park > MaxPark) {
+		return errf(CodeInvalidField, "park must be %s to %s, not %s", MinPark, MaxPark, park)
+	}
+	if avoid == "" {
+		return nil
+	}
+	stage := it.ReturnStage
+	if !stage.IsWork() {
+		stage = Triage
+	}
+	known, other := false, false
+	for _, r := range runners {
+		if now.Sub(r.LastSeen) > RunnerSeenWindow {
+			continue
+		}
+		if r.Name == avoid {
+			known = true
+			continue
+		}
+		if subset(it.Needs(), r.Capabilities) && HasRepo(r.Repos, it.Repo) && (len(r.Stages) == 0 || slices.Contains(r.Stages, stage)) {
+			other = true
+		}
+	}
+	switch {
+	case !known:
+		return errf(CodeInvalidField, "not_on: no runner %q seen in the last %s", avoid, RunnerSeenWindow)
+	case !other:
+		return errf(CodeLimit, "not_on: no other runner can take #%d in %s; escalate instead", it.ID, stage)
+	}
+	return nil
 }

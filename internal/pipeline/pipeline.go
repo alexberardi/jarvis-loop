@@ -228,8 +228,11 @@ type Item struct {
 	// since when (review_pending, reviewpending.go).
 	ReviewPendingSHA   string    `json:"review_pending_sha,omitempty"`
 	ReviewPendingSince time.Time `json:"review_pending_since,omitzero"`
-	CreatedAt          time.Time `json:"created_at"`
-	UpdatedAt          time.Time `json:"updated_at"`
+	// AvoidRunner is the runner the item's next claim skips (the orchestrator's retry on another
+	// runner), until its next advance.
+	AvoidRunner string    `json:"avoid_runner,omitempty"`
+	CreatedAt   time.Time `json:"created_at"`
+	UpdatedAt   time.Time `json:"updated_at"`
 }
 
 // ValidPriority reports whether p is P1–P5.
@@ -408,6 +411,7 @@ func ApplyAdvance(it Item, a Advance, now time.Time) (Transition, error) {
 	if a.Outcome != ReviewPending {
 		it.ReviewPendingSHA, it.ReviewPendingSince = "", time.Time{}
 	}
+	it.AvoidRunner = ""
 
 	switch a.Outcome {
 	case Reproduced:

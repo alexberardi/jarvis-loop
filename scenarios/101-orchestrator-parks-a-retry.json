@@ -1,0 +1,29 @@
+{
+  "name": "orchestrator-parks-a-retry",
+  "about": "Phase 10 piece 2, the orchestrator's new retry options: a build fails on the runner, and the orchestrator's turn retries it with park_minutes 30 (a resource is down) and not_on the runner it failed on. loopd takes the retry at once, with no too_soon refusal inside the 2-minute backoff, and holds the item in build for 30 minutes. After that the runner it failed on still does not claim it: another runner must (docs/decisions/2026-12-18-orchestrator-tools.md).",
+  "stages": ["build", "orchestrate"],
+  "steps": [
+    {"do": "add", "item": "a", "title": "Fix the timer rounding", "priority": "P2"},
+    {"do": "triage", "item": "a"},
+    {"do": "script", "item": "a", "play": "exit3"},
+    {"do": "script", "for": "orchestrate", "play": "react", "not_on": "sandbox", "park_minutes": 30},
+    {"do": "runner", "claims": "a"},
+    {"do": "runner_idle"},
+    {"do": "expect", "stage": {"a": "needs_you"}},
+    {"do": "runner", "claims": "orchestrator"},
+    {"do": "runner_idle"},
+    {"do": "expect", "stage": {"a": "build"}, "leased": {"a": false},
+     "events": [{"item": "a", "kind": "retried", "actor": "orchestrator", "data": {"not_on": "^sandbox$", "not_before": "Z$"}, "count": 1}],
+     "no_events": [{"item": "a", "kind": "refused"}]},
+    {"do": "clock", "advance": "29m"},
+    {"do": "runner", "claims": "none"},
+    {"do": "clock", "advance": "1m"},
+    {"do": "runner", "claims": "none"},
+    {"do": "clock", "advance": "1h"},
+    {"do": "runner", "claims": "none"}
+  ],
+  "expect": {
+    "stage": {"a": "build"},
+    "leased": {"a": false}
+  }
+}

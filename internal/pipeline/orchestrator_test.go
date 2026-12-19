@@ -21,6 +21,8 @@ func TestCheckOrchestratorAnswer(t *testing.T) {
 		{"new head resets", AnswerLoop, "c", h2, []OrchAnswer{{AnswerLoop, "a", h1}, {AnswerLoop, "b", h1}}, ""},
 		{"same as previous", AnswerLoop, " Use  the Harness ", h2, []OrchAnswer{{AnswerLoop, "use the harness", h1}}, CodeLimit},
 		{"same as older is fine", AnswerLoop, "a", h2, []OrchAnswer{{AnswerLoop, "a", h1}, {AnswerLoop, "b", h1}}, ""},
+		{"plan answer citing its source", AnswerPlan, "Per the P3 blueprint, piece 2: the parser stays in Go.", h1, nil, ""},
+		{"plan answer without a source", AnswerPlan, "the parser stays in Go", h1, nil, CodeInvalidField},
 		{"bounce once per item", AnswerBounce, "go on", h2, []OrchAnswer{{AnswerBounce, "go on with the notes", h1}}, CodeLimit},
 	}
 	for _, c := range cases {
@@ -75,5 +77,43 @@ func TestNeedReason(t *testing.T) {
 	}
 	if r, err := NeedReason(" flaky git lock "); err != nil || r != "flaky git lock" {
 		t.Fatalf("%q %v", r, err)
+	}
+}
+
+func TestCheckRetryOptions(t *testing.T) {
+	now := time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)
+	devbox := RunnerSeen{Name: "devbox", Capabilities: []string{"emulator"}, LastSeen: now}
+	mini := RunnerSeen{Name: "mini", Capabilities: []string{"macos"}, Stages: []Stage{Build, Review}, LastSeen: now}
+	old := RunnerSeen{Name: "mbp", Capabilities: []string{"macos"}, LastSeen: now.Add(-48 * time.Hour)}
+	build := Item{ID: 1, Stage: NeedsYou, ReturnStage: Build}
+	mac := Item{ID: 2, Stage: NeedsYou, ReturnStage: Build, Resources: []string{"macos"}}
+	cases := []struct {
+		name  string
+		it    Item
+		avoid string
+		park  time.Duration
+		code  string
+	}{
+		{"nothing asked", build, "", 0, ""},
+		{"another runner can build it", build, "devbox", 0, ""},
+		{"park within limits", build, "", time.Hour, ""},
+		{"park too short", build, "", time.Minute, CodeInvalidField},
+		{"park too long", build, "", 5 * time.Hour, CodeInvalidField},
+		{"unknown runner", build, "nope", 0, CodeInvalidField},
+		{"only the avoided runner has macos", mac, "mini", 0, CodeLimit},
+		{"a runner not seen for days does not count", mac, "mini", 0, CodeLimit},
+		{"the other runner lacks the stage", Item{ID: 3, Stage: NeedsYou, ReturnStage: Land}, "devbox", 0, CodeLimit},
+	}
+	for _, c := range cases {
+		err := CheckRetryOptions(c.it, c.avoid, c.park, []RunnerSeen{devbox, mini, old}, now)
+		got := ""
+		if pe, ok := err.(*Error); ok {
+			got = pe.Code
+		} else if err != nil {
+			got = err.Error()
+		}
+		if got != c.code {
+			t.Errorf("%s: %q, want %q", c.name, got, c.code)
+		}
 	}
 }

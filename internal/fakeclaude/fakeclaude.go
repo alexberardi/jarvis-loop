@@ -811,7 +811,10 @@ const Park = "park"
 // its build runs.
 type script struct {
 	Play string `json:"play"`
-	File string `json:"file"`
+	// NotOn and ParkMinutes are the orchestrator react play's retry options.
+	NotOn       string `json:"not_on"`
+	ParkMinutes int    `json:"park_minutes"`
+	File        string `json:"file"`
 	// Repo is the repo triage picks for an item that has none.
 	Repo string `json:"repo"`
 	// Proof is the proof a build states in its result (its checks), or, in <id>-proof.json, the
@@ -1253,8 +1256,16 @@ func (f *fake) orchestrate(play, turn string, brief []byte, progress func(string
 				}
 			}
 		}
+		opt := loadScript(os.Getenv("FAKE_CLAUDE_SCRIPTS"), "orchestrator", "orchestrate")
 		for _, id := range order {
-			actions = append(actions, map[string]any{"action": "retry", "item_id": id, "reason": "a runner error: retry with the backoff"})
+			a := map[string]any{"action": "retry", "item_id": id, "reason": "a runner error: retry with the backoff"}
+			if opt.NotOn != "" {
+				a["not_on"] = opt.NotOn
+			}
+			if opt.ParkMinutes > 0 {
+				a["park_minutes"] = opt.ParkMinutes
+			}
+			actions = append(actions, a)
 		}
 		actions = append(actions, map[string]any{"action": "note", "text": fmt.Sprintf("turn %s: %d item(s) open, %d retried", turn, len(snap.Items), len(order)), "reason": "what I saw"})
 	}

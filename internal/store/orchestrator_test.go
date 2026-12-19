@@ -534,3 +534,57 @@ func TestTransientFailureRetriesInCode(t *testing.T) {
 		t.Fatalf("third failure: %s (return %s)", got.Stage, got.ReturnStage)
 	}
 }
+
+// A retry not_on a runner is claimed only by another; park holds it, then any runner takes it.
+func TestOrchRetryNotOnAndPark(t *testing.T) {
+	s, clk := open(t)
+	ctx := context.Background()
+	claimAs := func(name string) *Claim {
+		t.Helper()
+		c, err := s.Claim(ctx, name, pipeline.ClaimRequest{Runner: name, Agent: "a"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	claimAs("other") // seen, with nothing to claim yet
+	it := add(t, s, "x", "")
+	failOn := func(name string) {
+		t.Helper()
+		if c := claimAs(name); c == nil || c.Item.ID != it.ID {
+			t.Fatalf("%s claim: %+v", name, c)
+		}
+		if _, err := s.Advance(ctx, name, it.ID, pipeline.Failed, map[string]string{"error": "the emulator would not boot"}, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	failOn(runner)
+	clk.Advance(2 * time.Minute)
+	if _, err := s.OrchRetryWith(ctx, orch, it.ID, "x", RetryOptions{NotOn: "nobody"}); code(err) != pipeline.CodeInvalidField {
+		t.Fatalf("unknown runner: %v", err)
+	}
+	got, err := s.OrchRetryWith(ctx, orch, it.ID, "its emulator is broken", RetryOptions{NotOn: runner})
+	if err != nil || got.AvoidRunner != runner {
+		t.Fatalf("retry not_on: %+v %v", got, err)
+	}
+	if c := claimAs(runner); c != nil {
+		t.Fatalf("the avoided runner claimed it: %+v", c)
+	}
+	failOn("other")
+	if d, _ := s.GetItem(ctx, it.ID); d.Item.AvoidRunner != "" {
+		t.Fatalf("avoid_runner kept past an advance: %q", d.Item.AvoidRunner)
+	}
+	// Park: no too_soon inside the backoff; the item waits for the park, then anyone claims it.
+	got, err = s.OrchRetryWith(ctx, orch, it.ID, "emulator host down", RetryOptions{Park: time.Hour})
+	if err != nil || !got.NotBefore.Equal(clk.Now().Add(time.Hour)) {
+		t.Fatalf("park: %+v %v", got.NotBefore, err)
+	}
+	clk.Advance(59 * time.Minute)
+	if c := claimAs(runner); c != nil {
+		t.Fatalf("claimed while parked: %+v", c)
+	}
+	clk.Advance(time.Minute)
+	if c := claimAs(runner); c == nil || c.Item.ID != it.ID {
+		t.Fatalf("not claimed after the park: %+v", c)
+	}
+}

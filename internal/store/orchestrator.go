@@ -149,9 +149,22 @@ func (s *Store) OrchAnswer(ctx context.Context, actor string, id int64, kind, te
 // its stage, after the backoff for its failure on this head; the third failure on a head is
 // refused and escalated instead.
 func (s *Store) OrchRetry(ctx context.Context, actor string, id int64, reason string) (pipeline.Item, error) {
+	return s.OrchRetryWith(ctx, actor, id, reason, RetryOptions{})
+}
+
+// RetryOptions are a retry's options (docs/decisions/2026-12-18-orchestrator-tools.md): NotOn is a
+// runner the next claim skips (the failure was that runner's); Park holds the item that long
+// before its next claim (a resource is down), in place of the backoff's refusal.
+type RetryOptions struct {
+	NotOn string
+	Park  time.Duration
+}
+
+// OrchRetryWith is OrchRetry with options.
+func (s *Store) OrchRetryWith(ctx context.Context, actor string, id int64, reason string, opt RetryOptions) (pipeline.Item, error) {
 	var escalate map[string]any
 	var due time.Time
-	it, err := s.orch(ctx, actor, id, "retry", reason, func(_ *sql.Tx, it pipeline.Item, evs []Event) (pipeline.Transition, error) {
+	it, err := s.orch(ctx, actor, id, "retry", reason, func(tx *sql.Tx, it pipeline.Item, evs []Event) (pipeline.Transition, error) {
 		if it.Stage != pipeline.NeedsYou {
 			return pipeline.Transition{}, errf(pipeline.CodeWrongStage, "item is %s, not needs_you", it.Stage)
 		}
@@ -171,11 +184,30 @@ func (s *Store) OrchRetry(ctx context.Context, actor string, id int64, reason st
 				"reason": "the third failure on one head is the user's", "failure": failures, "head_sha": it.HeadSHA, "auto": true}
 			return pipeline.Transition{}, errf(pipeline.CodeLimit, "failure %d on this head: escalated to the user, not retried", failures)
 		}
-		if now := s.clock.Now(); now.Before(notBefore) {
+		now := s.clock.Now()
+		runners, err := runnersSeen(tx)
+		if err != nil {
+			return pipeline.Transition{}, err
+		}
+		if err := pipeline.CheckRetryOptions(it, opt.NotOn, opt.Park, runners, now); err != nil {
+			return pipeline.Transition{}, err
+		}
+		if opt.Park == 0 && now.Before(notBefore) {
 			due = notBefore
 			return pipeline.Transition{}, errf(pipeline.CodeTooSoon, "failure %d: retry after %s", failures, notBefore.Format(time.RFC3339))
 		}
-		return pipeline.ApplyRetry(it, failures, reason)
+		tr, err := pipeline.ApplyRetry(it, failures, reason)
+		if err != nil {
+			return tr, err
+		}
+		if opt.NotOn != "" {
+			tr.Item.AvoidRunner, tr.Data["not_on"] = opt.NotOn, opt.NotOn
+		}
+		if opt.Park > 0 {
+			tr.Item.NotBefore = later(notBefore, now.Add(opt.Park))
+			tr.Data["not_before"] = tr.Item.NotBefore.UTC().Format(time.RFC3339)
+		}
+		return tr, nil
 	})
 	if !due.IsZero() {
 		// The orchestrator's next turn starts when the backoff ends, not at the next sweep.
@@ -200,6 +232,13 @@ func (s *Store) OrchRetry(ctx context.Context, actor string, id int64, reason st
 		}
 	}
 	return it, err
+}
+
+func later(a, b time.Time) time.Time {
+	if a.After(b) {
+		return a
+	}
+	return b
 }
 
 // OrchPriority sets an item's priority, any of P1 to P5 (the user's decision 3).
