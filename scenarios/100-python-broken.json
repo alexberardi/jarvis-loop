@@ -1,0 +1,17 @@
+{
+  "name": "python-broken",
+  "about": "A runner whose venv python is broken (#6: the devbox's mise python3.11 had no venv module, so every Python repo's setup failed). The demo repo's setup makes a venv with it; the runner's python probe fails, so it claims none of that repo's triage or build: the item waits untouched, no failure, no needs_you. An hour later it probes again and still claims nothing.",
+  "stages": ["triage", "build", "review", "land"],
+  "python_broken": true,
+  "steps": [
+    {"do": "add", "item": "a", "title": "Chime volume"},
+    {"do": "runner", "claims": "none"},
+    {"do": "clock", "advance": "61m"},
+    {"do": "runner", "claims": "none"},
+    {"do": "expect", "stage": {"a": "triage"}}
+  ],
+  "expect": {
+    "stage": {"a": "triage"},
+    "no_events": [{"item": "a", "kind": "claimed"}, {"item": "a", "kind": "failed"}]
+  }
+}
