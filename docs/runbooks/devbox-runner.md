@@ -44,3 +44,11 @@ disable that profile and load `/etc/apparmor.d/bwrap` with `flags=(unconfined)` 
 the runner claims no triage, build, review, plan or orchestrate work (land and regression still
 run), re-checks hourly and logs `agent sandbox broken` once (`agent sandbox works again` when
 fixed).
+
+## Host requirement: a complete Python for venv setups
+
+A repo whose setup makes a venv (`<python> -m venv .venv`) needs that python to import `venv` and
+`ensurepip`. A partial mise install (#6: python 3.11.16 without `lib/python3.11/venv`) fails each of
+those repos' setups. The runner checks each such python hourly and claims none of its repos' work
+until the python is fixed. It logs `python toolchain broken (<python>)` once, and
+`python toolchain works again (<python>)` when fixed. Fix: `mise install --force python@<version>`.

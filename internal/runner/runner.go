@@ -68,6 +68,11 @@ type Runner struct {
 	// a nested user namespace under bubblewrap (agentsandbox.go).
 	SandboxProbe func(ctx context.Context) string
 	sbh          goHealth
+	// PythonProbe says why py cannot make a venv ("" when it can); nil runs
+	// `<py> -c 'import venv, ensurepip'` (toolchain.go).
+	PythonProbe func(ctx context.Context, py string) string
+	pyMu        sync.Mutex
+	pyh         map[string]*goHealth
 
 	fenceOnce sync.Once
 	fenceErr  error

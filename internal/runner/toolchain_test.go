@@ -162,3 +162,83 @@ func TestProbeGo(t *testing.T) {
 		})
 	}
 }
+
+func TestVenvPythons(t *testing.T) {
+	for _, c := range []struct {
+		setup []string
+		want  []string
+	}{
+		{[]string{"/home/u/.local/share/mise/installs/python/3.11.16/bin/python3.11 -m venv .venv && .venv/bin/pip install -e ."},
+			[]string{"/home/u/.local/share/mise/installs/python/3.11.16/bin/python3.11"}},
+		{[]string{"python3 -m venv .venv"}, []string{"python3"}},
+		{[]string{"python3.11 -m  venv .venv", "python3.11 -m venv other"}, []string{"python3.11"}},
+		{[]string{"npm ci", "python3 -m pip install x", "uv venv"}, nil},
+	} {
+		if got := venvPythons(RepoConfig{Setup: c.setup}); !slices.Equal(got, c.want) {
+			t.Errorf("venvPythons(%q) = %q, want %q", c.setup, got, c.want)
+		}
+	}
+}
+
+// A runner whose venv python is broken (#6: the devbox's mise python3.11 without venv) names no
+// repo whose setup makes a venv with it, outside land; it probes that python once an hour, warns
+// once, and names the repo again once the python is mended. Other repos are unaffected.
+func TestPythonBrokenRunnerClaimsNoRepoUsingIt(t *testing.T) {
+	g := newRig(t, fakeclaude.Good)
+	cfg := g.r.Cfg
+	all := cfg.RepoNames()
+	const py = "/x/python3.11"
+	rc := cfg.Repos["other"]
+	rc.Setup = []string{py + " -m venv .venv && .venv/bin/pip install -e ."}
+	cfg.Repos["other"] = rc
+	problem, probes := "ModuleNotFoundError: No module named 'venv'", 0
+	g.r.PythonProbe = func(_ context.Context, got string) string {
+		if got != py {
+			t.Errorf("probed %q, want %q", got, py)
+		}
+		probes++
+		return problem
+	}
+	for range 2 {
+		if repos, stages := g.r.claimRepos(g.ctx, cfg, []string{StageBuild}); slices.Contains(repos, "alex/other") || !slices.Contains(repos, "alex/demo") || !slices.Equal(stages, []string{StageBuild}) {
+			t.Fatalf("broken python: %v %v", repos, stages)
+		}
+	}
+	if repos, _ := g.r.claimRepos(g.ctx, cfg, []string{StageLand}); !slices.Equal(repos, all) {
+		t.Fatalf("land: %v, want %v", repos, all)
+	}
+	if n := strings.Count(g.logs.String(), `level=WARN msg="python toolchain broken (/x/python3.11)`); probes != 1 || n != 1 {
+		t.Fatalf("probes %d, warnings %d; log:\n%s", probes, n, g.logs.String())
+	}
+	problem = ""
+	g.clk.Advance(GoToolchainEvery)
+	if repos, _ := g.r.claimRepos(g.ctx, cfg, []string{StageBuild}); !slices.Equal(repos, all) || probes != 2 {
+		t.Fatalf("mended: %v, probes %d", repos, probes)
+	}
+	if !strings.Contains(g.logs.String(), `msg="python toolchain works again (/x/python3.11)"`) {
+		t.Fatalf("no mended log:\n%s", g.logs.String())
+	}
+}
+
+// The default python probe imports venv and ensurepip as setup would run the interpreter: a
+// python missing either is broken, one with both works.
+func TestProbePython(t *testing.T) {
+	g := newRig(t, fakeclaude.Good)
+	if err := g.r.ProbeFence(); err != nil {
+		t.Fatalf("bubblewrap cannot run here (the runner needs it): %v", err)
+	}
+	dir := filepath.Join(g.r.Config().WorkRoot, "probe-python")
+	os.MkdirAll(dir, 0o755)
+	for _, c := range []struct{ name, script, want string }{
+		{"no venv", "echo \"ModuleNotFoundError: No module named 'venv'\" >&2; exit 1", "ModuleNotFoundError: No module named 'venv'"},
+		{"works", "[ \"$2\" = 'import venv, ensurepip' ] || exit 3", ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			py := filepath.Join(dir, strings.ReplaceAll(c.name, " ", "-"))
+			os.WriteFile(py, []byte("#!/bin/sh\n"+c.script+"\n"), 0o755)
+			if got := g.r.probePython(g.ctx, py); got != c.want {
+				t.Fatalf("probePython = %q, want %q", got, c.want)
+			}
+		})
+	}
+}

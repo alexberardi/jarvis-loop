@@ -53,9 +53,12 @@ type Scenario struct {
 	// GoBroken: the runner's Go probe fails as the mbp's did (#591: go: no such tool "vet").
 	GoBroken bool `json:"go_broken,omitempty"`
 	// SandboxBroken: the runner's agent sandbox probe fails as the devbox's did (#3).
-	SandboxBroken bool    `json:"sandbox_broken,omitempty"`
-	Steps         []Step  `json:"steps"`
-	Final         *Expect `json:"expect,omitempty"`
+	SandboxBroken bool `json:"sandbox_broken,omitempty"`
+	// PythonBroken: the demo repo's setup makes a venv with a python whose probe fails as the
+	// devbox's mise python3.11 did (#6: No module named venv).
+	PythonBroken bool    `json:"python_broken,omitempty"`
+	Steps        []Step  `json:"steps"`
+	Final        *Expect `json:"expect,omitempty"`
 }
 
 // Step is one thing that happens. Do says what; the other fields are its arguments. An "expect"

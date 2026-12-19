@@ -113,6 +113,9 @@ type Options struct {
 	GoBroken bool
 	// SandboxBroken makes the runner's agent sandbox probe fail (#3): it claims no agent stage.
 	SandboxBroken bool
+	// PythonBroken gives the demo repo a venv setup whose python's probe fails (#6): the runner
+	// claims none of its work.
+	PythonBroken bool
 }
 
 // Stack is one sandboxed loop: loopd (store, API on a loopback port, Slack layer), a runner, a
@@ -409,6 +412,11 @@ func StartStack(opts Options) (st *Stack, err error) {
 		rc.Prepare = []string{"touch .loop/scratch/preparing; while [ ! -e " + shellQuote(filepath.Join(cfg.WorkRoot, PrepareRelease)) + " ]; do sleep 0.05; done"}
 		cfg.Repos[RepoKey] = rc
 	}
+	if opts.PythonBroken {
+		rc := cfg.Repos[RepoKey]
+		rc.Setup = []string{"python3.11 -m venv .venv && .venv/bin/pip install -e ."}
+		cfg.Repos[RepoKey] = rc
+	}
 	if opts.Qwen {
 		if s.qwen, err = startFakeQwen(); err != nil {
 			return nil, err
@@ -442,6 +450,9 @@ func StartStack(opts Options) (st *Stack, err error) {
 	s.Runner.SandboxProbe = func(context.Context) string { return "" }
 	if opts.SandboxBroken {
 		s.Runner.SandboxProbe = func(context.Context) string { return sandboxBrokenProblem }
+	}
+	if opts.PythonBroken {
+		s.Runner.PythonProbe = func(context.Context, string) string { return "ModuleNotFoundError: No module named 'venv'" }
 	}
 	s.user = &apiClient{base: s.LoopdURL, token: userTok}
 	s.hand = &runner.Client{Base: s.LoopdURL, Token: handTok}

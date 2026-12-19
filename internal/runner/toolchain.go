@@ -104,19 +104,24 @@ func (r *Runner) goRepo(ctx context.Context, key string, repo RepoConfig) bool {
 }
 
 // claimRepos is what a claim in stages asks for: the repos to name (cfg.RepoNames()) and the
-// stages left. While the runner's Go is broken, a claim outside land names no Go repo; with
-// none left, it takes only plan and orchestrate turns (no stages: claim nothing). Go is probed
-// only when the runner has a Go repo.
+// stages left. While the runner's Go is broken, a claim outside land names no Go repo, and while
+// a repo's venv python is broken (pythonBroken) none of that repo; with none left, it takes only
+// plan and orchestrate turns (no stages: claim nothing). Go is probed only when the runner has a
+// Go repo, a python only when a repo's setup makes a venv with it.
 func (r *Runner) claimRepos(ctx context.Context, cfg *Config, stages []string) ([]string, []string) {
 	names := cfg.RepoNames()
 	if len(names) == 0 || slices.Equal(stages, []string{StageLand}) {
 		return names, stages
 	}
+	goBroken := sync.OnceValue(func() bool { return r.goBroken(ctx) != "" })
 	kept := slices.DeleteFunc(slices.Clone(names), func(n string) bool {
 		key, repo, _ := cfg.Repo(n)
-		return r.goRepo(ctx, key, repo)
+		if slices.ContainsFunc(venvPythons(repo), func(py string) bool { return r.pythonBroken(ctx, py) != "" }) {
+			return true
+		}
+		return r.goRepo(ctx, key, repo) && goBroken()
 	})
-	if len(kept) == len(names) || r.goBroken(ctx) == "" {
+	if len(kept) == len(names) {
 		return names, stages
 	}
 	if len(kept) > 0 {
@@ -126,6 +131,67 @@ func (r *Runner) claimRepos(ctx context.Context, cfg *Config, stages []string) (
 		return s != StagePlan && s != StageOrchestrate
 	})
 	return nil, turns
+}
+
+// The runner's Python check (#6): a repo whose setup makes a venv (`<python> -m venv .venv`)
+// fails every run in setup when that python cannot (the devbox's mise python3.11 without its
+// venv module). Each such python is probed like Go, and while one is broken the runner claims
+// none of the repos that use it, instead of failing their items.
+
+// venvPython matches the interpreter a shell line makes a venv with.
+var venvPython = regexp.MustCompile(`(\S*python[\d.]*)\s+-m\s+venv\b`)
+
+// venvPythons are the interpreters a repo's prepare and setup commands make a venv with.
+func venvPythons(repo RepoConfig) []string {
+	var pys []string
+	for _, c := range slices.Concat(repo.Prepare, repo.Setup) {
+		for _, m := range venvPython.FindAllStringSubmatch(c, -1) {
+			if !slices.Contains(pys, m[1]) {
+				pys = append(pys, m[1])
+			}
+		}
+	}
+	return pys
+}
+
+// pythonBroken returns why py cannot make a venv ("" when it can), checking it at most every
+// GoToolchainEvery (PythonProbe, default probePython).
+func (r *Runner) pythonBroken(ctx context.Context, py string) string {
+	r.pyMu.Lock()
+	h := r.pyh[py]
+	if h == nil {
+		h = &goHealth{}
+		if r.pyh == nil {
+			r.pyh = map[string]*goHealth{}
+		}
+		r.pyh[py] = h
+	}
+	r.pyMu.Unlock()
+	probe := r.PythonProbe
+	if probe == nil {
+		probe = r.probePython
+	}
+	return r.recheck(ctx, h, func(ctx context.Context) string { return probe(ctx, py) },
+		"python toolchain broken ("+py+"): its repos' work is left to other runners", "python toolchain works again ("+py+")")
+}
+
+// probePython runs `<py> -c 'import venv, ensurepip'` as setup runs commands: `-m venv` needs
+// both (a Debian python without ensurepip fails it too). A non-zero exit is the problem; anything
+// else, the fence missing included, counts as working, as for Go.
+func (r *Runner) probePython(ctx context.Context, py string) string {
+	dir := r.Config().WorkRoot
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return ""
+	}
+	out, err := r.shell(ctx, dir, py+" -c 'import venv, ensurepip'", GoProbeTimeout)
+	var ee *exec.ExitError
+	if errors.As(err, &ee) {
+		if p := clip(lastLine(tail(out, 5)), 300); p != "" {
+			return p
+		}
+		return py + ": " + err.Error()
+	}
+	return ""
 }
 
 func dirExists(path string) bool {
