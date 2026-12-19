@@ -327,6 +327,7 @@ func TestAllReposHoldRules(t *testing.T) {
 		inst    = "alexberardi/jarvis-installer"
 		cmd     = "alexberardi/jarvis-cmd-weather"
 		device  = "alexberardi/jarvis-device-nest"
+		reolink = "alexberardi/jarvis-device-reolink"
 	)
 	cases := []struct{ repo, line, rule string }{
 		// mobile, both apps
@@ -394,6 +395,11 @@ func TestAllReposHoldRules(t *testing.T) {
 		{cmd, "M commands/weather.py", ""},
 		{cmd, "M tests/test_weather.py", ""},
 		{device, "A tests/test_new.py", ""},
+		// a device package added after the wildcard rules (loop item 2)
+		{reolink, "M jarvis_package.yaml", "package-manifest"},
+		{reolink, "M .github/workflows/ci.yml", "ci"},
+		{reolink, "D tests/test_x.py", "deleted-test"},
+		{reolink, "A tests/test_new.py", ""},
 	}
 	rules := DefaultHoldRules()
 	for _, c := range cases {
