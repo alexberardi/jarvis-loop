@@ -3,6 +3,7 @@
 package runner
 
 import (
+	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -73,3 +74,6 @@ func (r *Runner) fenceCommand(f fenceSpec) (*exec.Cmd, error) {
 	cmd.Env = append(f.env, "TMPDIR="+tmp)
 	return cmd, nil
 }
+
+// probeAgentSandbox: Claude Code's sandbox on macOS is sandbox-exec, which needs no user namespace.
+func (r *Runner) probeAgentSandbox(context.Context) string { return "" }

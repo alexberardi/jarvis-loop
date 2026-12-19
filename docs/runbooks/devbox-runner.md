@@ -32,3 +32,15 @@ WantedBy=default.target
 
 The user's systemd instance runs while they are logged in (linger is off), which on the dev box is
 always: the desktop session stays up.
+
+## Host requirement: unprivileged user namespaces for bubblewrap
+
+Claude Code runs each of an agent's Bash commands under bubblewrap, which makes a nested user
+namespace. Ubuntu 24.04+ ships the AppArmor profile `bwrap-userns-restrict`, whose `unpriv_bwrap`
+child profile denies every capability: every sandboxed command then fails, `true` included, with
+`apply-seccomp: write /proc/self/setgroups ... Permission denied` (#3). The dev box's fix (2026-12-19):
+disable that profile and load `/etc/apparmor.d/bwrap` with `flags=(unconfined)` and `userns` for
+`/usr/bin/bwrap`; `kernel.apparmor_restrict_unprivileged_userns` stays 1. Until the sandbox works
+the runner claims no triage, build, review, plan or orchestrate work (land and regression still
+run), re-checks hourly and logs `agent sandbox broken` once (`agent sandbox works again` when
+fixed).

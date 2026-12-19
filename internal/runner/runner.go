@@ -64,6 +64,10 @@ type Runner struct {
 	// `go tool vet -h` (toolchain.go).
 	GoProbe func(ctx context.Context) string
 	goh     goHealth
+	// SandboxProbe says why an agent's sandboxed Bash cannot run here ("" when it can); nil runs
+	// a nested user namespace under bubblewrap (agentsandbox.go).
+	SandboxProbe func(ctx context.Context) string
+	sbh          goHealth
 
 	fenceOnce sync.Once
 	fenceErr  error
@@ -286,6 +290,9 @@ func (r *Runner) claimAndRunIn(claimCtx, ctx context.Context, stages []string) (
 			return false, nil
 		}
 		stages = []string{StageLand}
+	}
+	if stages = r.sandboxStages(claimCtx, stages); len(stages) == 0 {
+		return false, nil
 	}
 	cfg := r.Config()
 	repos, stages := r.claimRepos(claimCtx, cfg, stages)

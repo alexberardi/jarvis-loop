@@ -211,6 +211,8 @@ func newRig(t *testing.T, scenario string) *rig {
 		Env: append(os.Environ(), "LOOP_TEST_AS=claude", "FAKE_CLAUDE_SCENARIO="+scenario, "LOOP_TOKEN=must-not-leak", "GORACE=atexit_sleep_ms=0",
 			"FAKE_CLAUDE_SCRIPTS="+filepath.Join(root, "scripts")),
 	}
+	// The agents' sandbox works (fake claude runs unsandboxed): no real probe in unit tests.
+	r.SandboxProbe = func(context.Context) string { return "" }
 	os.MkdirAll(filepath.Join(root, "scripts"), 0o755)
 	st.SetRepos([]string{"alex/demo", "alex/other"})
 	// "GitHub": PRs are a test double; the PR check reads the bare remote.
