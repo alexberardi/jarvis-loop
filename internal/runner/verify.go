@@ -175,10 +175,49 @@ func (r *Runner) regenerates(ctx context.Context, ru *run, head string, paths []
 type trustRefusal struct {
 	head  string
 	paths []string
+	// baseFailed is the verify step that failed with the base's version of the trusted files.
+	baseFailed string
 }
 
 func (e *trustRefusal) Error() string {
-	return fmt.Sprintf("the change touches %s, one of the files the runner trusts (deny_write); verify does not run the agent's version of it, so the user must look", e.paths[0])
+	if e.baseFailed == "" {
+		return fmt.Sprintf("the change touches %s, one of the files the runner trusts (deny_write); verify does not run the agent's version of it, so the user must look", e.paths[0])
+	}
+	return fmt.Sprintf("the change touches %s, one of the files the runner trusts (deny_write), and verify %q fails with the base's version of them; verify does not run the agent's version unchecked, so the user must look", e.paths[0], e.baseFailed)
+}
+
+// useBaseFiles puts the base's version of paths in the worktree (removing those the base lacks),
+// and returns how to put head's back. It refuses when those paths differ from head already.
+func (r *Runner) useBaseFiles(ctx context.Context, ru *run, head string, paths []string) (func() error, error) {
+	if st, err := r.Git.run(ctx, ru.wt, append([]string{"status", "--porcelain", "--untracked-files=all", "--"}, paths...)...); err != nil || st != "" {
+		return nil, fmt.Errorf("the trusted files differ from %s (%v): %s", short7(head), err, clip(st, 300))
+	}
+	put := func(rev string) error {
+		for _, p := range paths {
+			if _, err := r.Git.run(ctx, ru.wt, "cat-file", "-e", rev+":"+p); err != nil {
+				if err := os.RemoveAll(filepath.Join(ru.wt, p)); err != nil {
+					return err
+				}
+				continue
+			}
+			if _, err := r.Git.run(ctx, ru.wt, "checkout", "-q", rev, "--", p); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	if err := put("refs/remotes/origin/" + ru.repo.Base); err != nil {
+		return nil, errors.Join(err, put(head))
+	}
+	return func() error {
+		if err := put(head); err != nil {
+			return err
+		}
+		if st, err := r.Git.run(ctx, ru.wt, append([]string{"status", "--porcelain", "--untracked-files=all", "--"}, paths...)...); err != nil || st != "" {
+			return fmt.Errorf("the trusted files differ from %s after putting them back (%v): %s", short7(head), err, clip(st, 300))
+		}
+		return nil
+	}, nil
 }
 
 // touchesDenyWrite returns the first changed path (new or old) that is a deny_write path.
@@ -286,20 +325,26 @@ func (r *Runner) runVerify(ctx context.Context, ru *run, head string, changed []
 	if err := r.ProbeFence(); err != nil {
 		return nil, fmt.Errorf("verify cannot run: %w", err)
 	}
+	// baseFirst: the change touches trusted files and nobody OK'd it, so verify first runs the
+	// base's version of them on the change (the second check, docs/decisions/2026-12-18-trusted-files-second-check.md).
+	var baseFirst []string
 	if paths := trustedPaths(ru.repo.DenyWrite, changed); len(paths) > 0 && !r.regenerates(ctx, ru, head, paths) {
-		if !ru.item.Trust.allows(head) {
+		switch {
+		case ru.item.Trust.allows(head):
+			r.Log.Info("verify runs a trusted-file change on the user's OK", "item", ru.item.ID, "head", head, "by", ru.item.Trust.By)
+			ru.trustUsed = head
+		default:
 			// Another head than the one OK'd: the OK carries only to the same trusted diff.
-			sum := r.carriedTrust(ctx, ru, head, paths)
-			if sum == "" {
+			switch sum := r.carriedTrust(ctx, ru, head, paths); {
+			case sum != "":
+				r.Log.Info("the user's OK carries: the trusted files' diff is unchanged", "item", ru.item.ID, "from", ru.item.Trust.HeadSHA, "head", head)
+				ru.trustCarried, ru.trustDiffSHA, ru.trustUsed = head, sum, head
+			case ru.repo.TrustBaseFirst:
+				baseFirst = paths
+			default:
 				return nil, &trustRefusal{head: head, paths: paths}
 			}
-			r.Log.Info("the user's OK carries: the trusted files' diff is unchanged", "item", ru.item.ID, "from", ru.item.Trust.HeadSHA, "head", head)
-			ru.trustCarried, ru.trustDiffSHA = head, sum
 		}
-		// The approver OK'd this commit (or its trusted diff): verify runs the agent's version once,
-		// and the report says so (loopd uses the OK up).
-		r.Log.Info("verify runs a trusted-file change on the user's OK", "item", ru.item.ID, "head", head, "by", ru.item.Trust.By)
-		ru.trustUsed = head
 	}
 	// Stay inside loopd's per-run cap: a verify that would outlive it ends as the runner's own
 	// failure, not an overtime.
@@ -316,6 +361,36 @@ func (r *Runner) runVerify(ctx context.Context, ru *run, head string, changed []
 	}
 	defer release()
 	paths, _ := pipeline.ParseChangedPaths(changed)
+	var out []VerifyResult
+	if len(baseFirst) > 0 {
+		restore, err := r.useBaseFiles(ctx, ru, head, baseFirst)
+		if err != nil {
+			return nil, fmt.Errorf("putting the base's trusted files in place: %w", err)
+		}
+		old, err := r.verifySteps(ctx, ru, steps, head, paths, deadline, len(steps), BaseHarnessPrefix)
+		if rerr := restore(); rerr != nil {
+			return nil, fmt.Errorf("putting the change's trusted files back: %w", rerr)
+		}
+		if err != nil {
+			return old, err
+		}
+		if bad := firstFailed(old); bad != nil {
+			// The change needs its own version of the harness to pass: that is the user's look.
+			return nil, &trustRefusal{head: head, paths: baseFirst, baseFailed: strings.TrimPrefix(bad.Name, BaseHarnessPrefix)}
+		}
+		r.Log.Info("verify passed with the base's trusted files; now the change's", "item", ru.item.ID, "head", head, "paths", baseFirst)
+		out = old
+	}
+	res, err := r.verifySteps(ctx, ru, steps, head, paths, deadline, 0, "")
+	return append(out, res...), err
+}
+
+// BaseHarnessPrefix names the verify results of the run with the base's trusted files.
+const BaseHarnessPrefix = "base harness: "
+
+// verifySteps runs steps in order on head, stopping at the first failure. Results are numbered
+// from offset+1 and named with prefix.
+func (r *Runner) verifySteps(ctx context.Context, ru *run, steps []VerifyStep, head string, paths []pipeline.ChangedPath, deadline time.Time, offset int, prefix string) ([]VerifyResult, error) {
 	var out []VerifyResult
 	for i, st := range steps {
 		res := VerifyResult{Name: st.Name}
@@ -334,7 +409,7 @@ func (r *Runner) runVerify(ctx context.Context, ru *run, head string, changed []
 				limit, capped = left, true
 			}
 		}
-		res, err := r.verifyStep(ctx, ru, i+1, st, head, limit)
+		res, err := r.verifyStep(ctx, ru, offset+i+1, st, head, limit)
 		if err == nil && canPurge(ru, st) && verifyEnvFailure(res) {
 			// The sandbox did not come up (a home left over, a seeding error): purge and try once
 			// more before blaming the change (#327).
@@ -347,7 +422,7 @@ func (r *Runner) runVerify(ctx context.Context, ru *run, head string, changed []
 				capped = limit < st.Timeout()
 				limit = min(limit, st.Timeout())
 			}
-			res, err = r.verifyStep(ctx, ru, i+1, st, head, limit)
+			res, err = r.verifyStep(ctx, ru, offset+i+1, st, head, limit)
 			res.Retried = first
 		}
 		if err != nil {
@@ -356,6 +431,7 @@ func (r *Runner) runVerify(ctx context.Context, ru *run, head string, changed []
 		if res.TimedOut && capped {
 			return out, fmt.Errorf("verify %q ran into the run's time cap", st.Name)
 		}
+		res.Name = prefix + res.Name
 		out = append(out, res)
 		if !res.Passed() {
 			break

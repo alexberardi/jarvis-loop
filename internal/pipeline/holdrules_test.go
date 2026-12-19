@@ -112,12 +112,13 @@ func TestDefaultHoldRules(t *testing.T) {
 		{"M internal/modules/authz/x.go", ""},
 		{"M cmd/jarvisd/main.go", ""},
 		{"M docs/STATUS.md", ""},
-		// The harness verify runs (jarvis-server's deny_write).
-		{"M scripts/sandbox", "trusted-file"},
-		{"M scripts/screenshots", "trusted-file"},
-		{"M scripts/mobile-shot", "trusted-file"},
-		{"M tools/pipeline/run.go", "trusted-file"},
-		{"A tools/pipeline", "trusted-file"},
+		// The harness verify runs (jarvis-server's deny_write): since 2026-12-18 they land on review,
+		// after verify ran the base's version of them first (the second check).
+		{"M scripts/sandbox", ""},
+		{"M scripts/screenshots", ""},
+		{"M scripts/mobile-shot", ""},
+		{"M tools/pipeline/run.go", ""},
+		{"A tools/pipeline", ""},
 		{"M scripts/check", ""},
 	}
 	for _, c := range cases {
@@ -838,5 +839,17 @@ func TestLoopApprovalAuthTokenGuardChangesStillHold(t *testing.T) {
 		if len(m) != 1 || m[0].Rule != c.rule {
 			t.Errorf("%q among ordinary files matched %v, want only rule %q", c.line, m, c.rule)
 		}
+	}
+}
+
+// jarvis-loop's own verify gate stays the user's after jarvis-server's harness files stopped holding.
+func TestLoopVerifyGateStaysHeld(t *testing.T) {
+	paths, _ := ParseChangedPaths([]string{"M internal/runner/verify.go"})
+	hits := MatchHoldRules(DefaultHoldRules(), LoopRepo, paths)
+	if !slices.ContainsFunc(hits, func(h HoldMatch) bool { return h.Rule == "trusted-file" }) {
+		t.Fatalf("verify.go matched %v", hits)
+	}
+	if !IsBuiltInHoldRuleSet(defaultHoldRules(loopRules(), true, true)) {
+		t.Fatal("the list before 2026-12-18 is not recognised as built in")
 	}
 }

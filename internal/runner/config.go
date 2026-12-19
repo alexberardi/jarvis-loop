@@ -138,6 +138,10 @@ type RepoConfig struct {
 	// DenyWrite are worktree-relative paths no tool may change. Verify does not run on a change
 	// that touches one (it would run the agent's version of a file the runner trusts).
 	DenyWrite []string `json:"deny_write,omitempty"`
+	// TrustBaseFirst: a change to deny_write files nobody OK'd is verified with the base's version
+	// of them first; when that passes, the change's version runs too, and no OK is needed
+	// (docs/decisions/2026-12-18-trusted-files-second-check.md). Off: verify refuses it for the user.
+	TrustBaseFirst bool `json:"trust_base_first,omitempty"`
 	// Generated are deny_write files a generator writes: the build may write them, and verify
 	// trusts a change to them alone once Run, at the head, reproduces them byte for byte (#593).
 	Generated *GeneratedFiles `json:"generated,omitempty"`

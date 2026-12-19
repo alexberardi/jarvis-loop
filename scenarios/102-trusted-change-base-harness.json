@@ -1,0 +1,22 @@
+{
+  "name": "trusted-change-base-harness",
+  "about": "Phase 10 piece 2, trusted files' second check: with trust_base_first on, a build that changes tools/shoot (a file the mobile runner trusts) is not refused for the user. Verify runs every step first with the base's tools/shoot on the change, then with the change's own; both pass, so the PR opens with both runs in its Verification footer and goes to review. No needs_you, no trust OK (docs/decisions/2026-12-18-trusted-files-second-check.md).",
+  "stages": ["build", "review"],
+  "steps": [
+    {"do": "add", "item": "a", "via": "slack", "title": "shoot dark mode too", "text": "[mobile] shoot dark mode too"},
+    {"do": "triage", "item": "a"},
+    {"do": "reload_runner", "trust_base_first": true},
+    {"do": "script", "item": "a", "play": "trusted_change", "file": "tools/shoot"},
+    {"do": "runner", "claims": "a"},
+    {"do": "runner_idle"}
+  ],
+  "expect": {
+    "stage": {"a": "review"},
+    "pr": {"a": {"body": "base harness: unit tests(.|\\n)*base harness: mobile shots(.|\\n)*unit tests"}},
+    "events": [{"item": "a", "kind": "advanced", "outcome": "pr_opened", "count": 1}],
+    "no_events": [
+      {"item": "a", "kind": "advanced", "outcome": "failed"},
+      {"item": "a", "kind": "advanced", "outcome": "question"}
+    ]
+  }
+}

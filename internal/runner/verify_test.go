@@ -1,6 +1,7 @@
 package runner
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -643,5 +644,60 @@ func TestVerifyRetriesAnEnvironmentFailureOnce(t *testing.T) {
 				t.Fatalf("event %s %+v", ev.Outcome, ev.Data)
 			}
 		})
+	}
+}
+
+// useBaseFiles puts the base's version of the trusted files in the worktree (removing one the base
+// lacks) and puts the head's back; it refuses trusted files that already differ from the head.
+func TestUseBaseFiles(t *testing.T) {
+	wt := t.TempDir()
+	gitT(t, wt, "init", "-q", "-b", "main")
+	write := func(p, s string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(wt, p)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(wt, p), []byte(s), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	read := func(p string) string {
+		b, err := os.ReadFile(filepath.Join(wt, p))
+		if err != nil {
+			return "<none>"
+		}
+		return string(b)
+	}
+	write("tools/shoot", "old\n")
+	write("app.txt", "v1\n")
+	gitT(t, wt, "add", "-A")
+	gitT(t, wt, "commit", "-qm", "base")
+	gitT(t, wt, "update-ref", "refs/remotes/origin/main", "HEAD")
+	write("tools/shoot", "new\n")
+	write("tools/extra", "added\n")
+	write("app.txt", "v2\n")
+	gitT(t, wt, "add", "-A")
+	gitT(t, wt, "commit", "-qm", "head")
+	head := gitT(t, wt, "rev-parse", "HEAD")
+
+	r := &Runner{}
+	ru := &run{wt: wt, repo: RepoConfig{Base: "main"}}
+	paths := []string{"tools/shoot", "tools/extra"}
+	restore, err := r.useBaseFiles(context.Background(), ru, head, paths)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if read("tools/shoot") != "old\n" || read("tools/extra") != "<none>" || read("app.txt") != "v2\n" {
+		t.Fatalf("base files: shoot %q extra %q app %q", read("tools/shoot"), read("tools/extra"), read("app.txt"))
+	}
+	if err := restore(); err != nil {
+		t.Fatal(err)
+	}
+	if read("tools/shoot") != "new\n" || read("tools/extra") != "added\n" || gitT(t, wt, "status", "--porcelain") != "" {
+		t.Fatalf("after restore: shoot %q extra %q status %q", read("tools/shoot"), read("tools/extra"), gitT(t, wt, "status", "--porcelain"))
+	}
+	write("tools/shoot", "edited after the commit\n")
+	if _, err := r.useBaseFiles(context.Background(), ru, head, paths); err == nil {
+		t.Fatal("a trusted file that differs from the head was swapped")
 	}
 }

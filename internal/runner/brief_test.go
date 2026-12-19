@@ -193,3 +193,18 @@ func TestBriefHarnessInAnotherRepo(t *testing.T) {
 		t.Error("a harness in the worktree is told to write evidence somewhere else")
 	}
 }
+
+// A review of a PR that changes trusted files is told it is their second check, and what to bounce.
+func TestReviewBriefTrustedChanged(t *testing.T) {
+	it := Item{ID: 7, Title: "shoot dark mode", Ask: "dark mode shots too"}
+	plain := Brief(StageReview, it, RunInfo{Slug: "o/r", Base: "main", PR: 3, HeadSHA: "abc1234"})
+	if strings.Contains(plain, "files the runner trusts") {
+		t.Fatalf("a PR without trusted files got the second-check line:\n%s", plain)
+	}
+	b := Brief(StageReview, it, RunInfo{Slug: "o/r", Base: "main", PR: 3, HeadSHA: "abc1234", TrustedChanged: []string{"tools/shoot"}})
+	for _, want := range []string{"It changes files the runner trusts", "`tools/shoot`", "second check", "Bounce the PR if the change weakens what verify checks"} {
+		if !strings.Contains(b, want) {
+			t.Errorf("brief lacks %q:\n%s", want, b)
+		}
+	}
+}
