@@ -9,13 +9,19 @@ it from the Claude app or claude.ai/code through Remote Control
 ## Start it, once per boot
 
 ```sh
-cd ~/jarvis/jarvis-loop/orchestrator && screen -S loop-orchestrator claude remote-control --name "Jarvis loop"
+cd ~/jarvis/jarvis-loop/orchestrator && screen -S loop-orchestrator claude remote-control --name "Jarvis loop" --permission-mode auto
 ```
+
+- **`--permission-mode auto`:** without it, each command the session runs (`loop brief`, a git
+  read, `gh pr view`) waits for you to allow it. In auto mode, a check reviews each tool call
+  instead: reads and loop commands go through, and risky actions are still stopped. The mode
+  applies to sessions started after Remote Control starts, so restart it (Ctrl-c in the screen)
+  to change the mode.
 
 - **The first run asks two y/n questions:** whether to enable Remote Control, and whether to trust
   this directory. Answer them, then detach with Ctrl-a d, and it keeps running. Reattach with
   `screen -r loop-orchestrator`. (The dev box has `screen`, not `tmux`.)
-- **To reconnect after a restart,** with the conversations from the last 4 hours, add `--continue`.
+- **To reconnect after a restart,** with the conversations from the last 4 hours, add `--continue` (keep `--permission-mode auto`).
 - **If the network drops for more than about 10 minutes,** the server exits, so start it again.
 
 ## Use it
