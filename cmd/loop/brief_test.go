@@ -17,6 +17,9 @@ func TestWriteBrief(t *testing.T) {
 		{ID: 5, Title: "after 4", Priority: "P3", Stage: "build", WaitingOn: []int64{4}},
 		{ID: 6, Title: "needs a mac", Priority: "P3", Stage: "build", Unservable: []string{"macos"}},
 		{ID: 7, Title: "trusted file", Priority: "P2", Stage: "needs_you"},
+		{ID: 8, Title: "flaky build", Priority: "P2", Stage: "build", Stuck: &briefStuck{Level: 2, Since: now.Add(-3 * time.Hour),
+			Tried: "4 runs, 2 automatic retries", LastError: "could not push\nmore"}},
+		{ID: 10, Title: "slow review", Priority: "P3", Stage: "review", Stuck: &briefStuck{Level: 1, Since: now.Add(-40 * time.Minute)}},
 	}
 	s.Escalations = []briefEvent{
 		{ItemID: 3, At: now.Add(-2 * time.Hour), Data: map[string]any{"recommendation": "old"}},
@@ -51,10 +54,16 @@ func TestWriteBrief(t *testing.T) {
 		"first, by hand: plug it in", `→ loop answer 3 "use the USB mic"`,
 		"BLOCKED (2)", "after #4", "no runner offers macos",
 		"devbox: up", "mini: OFFLINE",
+		// Only level 2 is the user's; level 1 is the orchestrator's.
+		"STUCK (1)", "#8 P2 (no repo), 3h in build: flaky build", "tried: 4 runs, 2 automatic retries",
+		"last error: could not push …", "→ loop show 8",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("brief lacks %q:\n%s", want, out)
 		}
+	}
+	if strings.Contains(out, "slow review") {
+		t.Errorf("a level-1 stuck item is in the brief:\n%s", out)
 	}
 	if strings.Contains(out, `"old"`) {
 		t.Errorf("an older escalation's recommendation shown:\n%s", out)

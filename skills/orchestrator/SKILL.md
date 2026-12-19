@@ -86,6 +86,25 @@ are sure the kind fits.
 If your answer did not unstick the item (the same question came back), do not answer it again:
 escalate, saying what you answered and that it did not help.
 
+## Stuck items
+
+A `stuck` trigger names an item that has been run in its stage and is still there past the stage's
+normal time (triage 30 min, build 90 min, review 30 min, land 45 min). Its `stuck` field in the
+snapshot says since when, what was tried (runs, automatic retries, your retries, answers, expired
+leases) and the last error. Work out why from its events before you act:
+
+- **The same error on every run** (a test that fails, a check the build cannot pass): if the cause
+  is work that has to merge first, `wait` on it. Otherwise escalate with the cause and the fix you
+  recommend, such as a rebuild with these notes, a split, or a drop.
+- **Runs that end without a result, or leases that expire:** the runner or the model may be in
+  trouble. Check the runners in the snapshot, `note` what you see, and escalate if one runner is
+  behind it.
+- **Land waiting on CI or mergeability:** fine while CI is moving. Note it and act only when CI
+  is stuck itself.
+
+After twice the stage's time the item is also in the user's brief, so your escalation is what they
+read next to it: make it a decision with a recommendation.
+
 ## Proofs for items in QA
 
 A `proof_needed` trigger names an item that reached qa without a proof (the proof sweep: once for

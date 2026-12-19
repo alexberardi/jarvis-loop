@@ -1,0 +1,28 @@
+{
+  "name": "stuck-detector",
+  "about": "Phase 10 piece 2: an item run in its stage and still there past the stage's normal time (land: 45 minutes) is stuck. Here CI on the PR stays pending: land waits 30 minutes, requeues, is claimed again, and 45 minutes after the item entered land loopd records one `stuck` event (with what was tried) and queues an orchestrator turn. A later sweep in the same stage entry records no second one (docs/phases/10-goals.md section 7).",
+  "stages": ["build", "review", "land"],
+  "steps": [
+    {"do": "add", "item": "a", "title": "Fix the digest wording"},
+    {"do": "triage", "item": "a"},
+    {"do": "ci", "main": {"ci": "pass"}},
+    {"do": "runner", "claims": "a"},
+    {"do": "runner_idle"},
+    {"do": "ci", "item": "a", "checks": {"check": "pass", "upgrade (macos-14)": "pending"}},
+    {"do": "runner", "claims": "a"},
+    {"do": "runner_idle"},
+    {"do": "runner", "claims": "a"},
+    {"do": "clock", "advance": "30m30s"},
+    {"do": "runner_idle"},
+    {"do": "clock", "advance": "10m"},
+    {"do": "runner", "claims": "a"},
+    {"do": "expect", "no_events": [{"item": "a", "kind": "stuck"}]},
+    {"do": "clock", "advance": "5m"},
+    {"do": "expect", "events": [{"item": "a", "kind": "stuck", "actor": "loopd", "data": {"tried": "^2 runs$"}, "count": 1}]},
+    {"do": "clock", "advance": "15m"},
+    {"do": "expect", "events": [{"item": "a", "kind": "stuck", "count": 1}]}
+  ],
+  "expect": {
+    "stage": {"a": "land"}
+  }
+}

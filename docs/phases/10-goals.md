@@ -218,6 +218,7 @@ Each piece is usable on its own.
 2. **Unsticking (section 7).** *2026-12-18: land merges with `--admin` past a GitHub review the loop
    cannot give ([decision](../decisions/2026-12-18-land-bypasses-required-review.md)); transient
    failures retry in code ([decision](../decisions/2026-12-18-transient-failures-retry-in-code.md)).
+   The stuck detector, with stuck items in `loop brief` ([decision](../decisions/2026-12-18-stuck-detector.md)).
    Most of land's CI handling (update a behind branch, re-run failed jobs once, a red main freezes
    the repo) and the `gh` Projects warning (#274) were already built in October.* Transient-failure retries and the land CI rules come first, because
    they remove about 290 of the 474 stops; then the orchestrator's new tools and the stuck detector.
