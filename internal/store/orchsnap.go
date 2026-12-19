@@ -39,6 +39,8 @@ type OrchSnapItem struct {
 	ReopenedDeps []ReopenedDependency `json:"reopened_deps,omitempty"`
 	// A waiting item's: what it waits on (items and PRs not merged yet), the stage it goes back
 	// to, and its PRs.
+	// Stuck is set when it stayed in its work stage past pipeline.StuckAfter.
+	Stuck       *Stuck            `json:"stuck,omitempty"`
 	WaitsOn     string            `json:"waits_on,omitempty"`
 	ReturnStage string            `json:"return_stage,omitempty"`
 	WaitPRs     []pipeline.WaitPR `json:"wait_prs,omitempty"`
@@ -168,6 +170,13 @@ func (s *Store) OrchSnapshot(ctx context.Context) (OrchSnapshot, error) {
 			Leased: leased[it.ID], DependsOn: it.DependsOn, WaitingOn: waitingOn(it, deps), BounceCount: it.BounceCount,
 			AgeInStage: int64(now.Sub(it.UpdatedAt) / time.Second), Question: it.Question, HoldReason: it.HoldReason, PR: it.PR, HeadSHA: it.HeadSHA, Resources: it.Resources,
 			Unservable: flagged[it.ID], ReopenedDeps: reopened[it.ID]})
+		if len(waitingOn(it, deps)) == 0 && flagged[it.ID] == nil {
+			st, err := stuckInfo(s.r, it, now)
+			if err != nil {
+				return snap, err
+			}
+			snap.Items[len(snap.Items)-1].Stuck = st
+		}
 		if it.Stage == pipeline.Waiting {
 			last := &snap.Items[len(snap.Items)-1]
 			last.WaitsOn, last.ReturnStage, last.WaitPRs = pipeline.WaitsOn(it, deps), string(it.ReturnStage), it.WaitPRs

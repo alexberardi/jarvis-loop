@@ -509,6 +509,9 @@ func (s *Store) OrchTick(ctx context.Context) error {
 		if err := s.orchIdle(tx, now); err != nil {
 			return err
 		}
+		if err := s.orchStuck(tx, now); err != nil {
+			return err
+		}
 		if err := s.runwayCheck(tx, now); err != nil {
 			return err
 		}

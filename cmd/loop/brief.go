@@ -14,21 +14,29 @@ import (
 // turns see, so the user and the orchestrator never disagree about what is waiting.
 
 type briefItem struct {
-	ID          int64    `json:"id"`
-	Title       string   `json:"title"`
-	Repo        string   `json:"repo"`
-	Priority    string   `json:"priority"`
-	Stage       string   `json:"stage"`
-	Leased      bool     `json:"leased"`
-	WaitingOn   []int64  `json:"waiting_on"`
-	BounceCount int      `json:"bounce_count"`
-	AgeInStage  int64    `json:"age_in_stage_seconds"`
-	Question    string   `json:"question"`
-	HoldReason  string   `json:"hold_reason"`
-	PR          int      `json:"pr"`
-	HeadSHA     string   `json:"head_sha"`
-	Unservable  []string `json:"unservable"`
-	WaitsOn     string   `json:"waits_on"`
+	ID          int64       `json:"id"`
+	Title       string      `json:"title"`
+	Repo        string      `json:"repo"`
+	Priority    string      `json:"priority"`
+	Stage       string      `json:"stage"`
+	Leased      bool        `json:"leased"`
+	WaitingOn   []int64     `json:"waiting_on"`
+	BounceCount int         `json:"bounce_count"`
+	AgeInStage  int64       `json:"age_in_stage_seconds"`
+	Question    string      `json:"question"`
+	HoldReason  string      `json:"hold_reason"`
+	PR          int         `json:"pr"`
+	HeadSHA     string      `json:"head_sha"`
+	Unservable  []string    `json:"unservable"`
+	WaitsOn     string      `json:"waits_on"`
+	Stuck       *briefStuck `json:"stuck"`
+}
+
+type briefStuck struct {
+	Level     int       `json:"level"`
+	Since     time.Time `json:"since"`
+	LastError string    `json:"last_error"`
+	Tried     string    `json:"tried"`
 }
 
 type briefRunner struct {
@@ -158,6 +166,29 @@ func writeBrief(w io.Writer, s briefSnap, fz []freeze) {
 			continue
 		}
 		fmt.Fprintf(w, "   → loop answer %d \"<your answer>\"\n", id)
+	}
+
+	// Stuck: run in its stage and still there past twice the stage's normal time (level 2).
+	var stuck []briefItem
+	for _, it := range s.Items {
+		if it.Stuck != nil && it.Stuck.Level >= 2 {
+			stuck = append(stuck, it)
+		}
+	}
+	fmt.Fprintf(w, "\nSTUCK (%d)\n", len(stuck))
+	if len(stuck) == 0 {
+		fmt.Fprintln(w, "  nothing")
+	}
+	for _, it := range stuck {
+		fmt.Fprintf(w, "  #%d %s %s, %s in %s: %s\n", it.ID, it.Priority, repoName(it.Repo),
+			age(int64(s.At.Sub(it.Stuck.Since)/time.Second)), it.Stage, it.Title)
+		if it.Stuck.Tried != "" {
+			fmt.Fprintf(w, "    tried: %s\n", it.Stuck.Tried)
+		}
+		if it.Stuck.LastError != "" {
+			fmt.Fprintf(w, "    last error: %s\n", oneLine(it.Stuck.LastError))
+		}
+		fmt.Fprintf(w, "    → loop show %d (the cause, then a rebuild with notes or a drop)\n", it.ID)
 	}
 
 	// Blocked: open work that cannot move, and why.
