@@ -9,14 +9,17 @@ it from the Claude app or claude.ai/code through Remote Control
 ## Start it, once per boot
 
 ```sh
-cd ~/jarvis/jarvis-loop/orchestrator && screen -S loop-orchestrator claude remote-control --name "Jarvis loop" --permission-mode auto
+set -a; . ~/.config/jarvis-loop/cli.env; set +a; cd ~/jarvis/jarvis-loop/orchestrator && screen -S loop-orchestrator claude remote-control --name "Jarvis loop" --permission-mode auto
 ```
 
 - **`--permission-mode auto`:** without it, each command the session runs (`loop brief`, a git
   read, `gh pr view`) waits for you to allow it. In auto mode, a check reviews each tool call
   instead: reads and loop commands go through, and risky actions are still stopped. The mode
   applies to sessions started after Remote Control starts, so restart it (Ctrl-c in the screen)
-  to change the mode.
+  to change the mode. [.claude/settings.json](.claude/settings.json) also sets auto as the
+  default and allows `loop`, read-only `gh`/`git` and file reads outright, so they never ask.
+- **The `cli.env` part** puts `LOOP_URL` and `LOOP_TOKEN` in the server's environment, which its
+  sessions inherit, so `loop` runs as a plain command that the allow rule matches.
 
 - **The first run asks two y/n questions:** whether to enable Remote Control, and whether to trust
   this directory. Answer them, then detach with Ctrl-a d, and it keeps running. Reattach with
