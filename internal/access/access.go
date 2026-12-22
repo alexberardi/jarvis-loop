@@ -50,6 +50,9 @@ const Leeway = 30 * time.Second
 // RefetchEvery is how often an unknown key id may fetch the team's keys again.
 const RefetchEvery = time.Minute
 
+// FetchTimeout bounds one fetch of the team's keys.
+const FetchTimeout = 10 * time.Second
+
 // ErrNoToken is a request with no Access assertion at all.
 var ErrNoToken = errors.New("no access token")
 
@@ -124,7 +127,7 @@ type Config struct {
 	AUD    string
 	People People
 	Clock  clock.Clock
-	// Client fetches the keys (default: a client with a 10 s timeout).
+	// Client fetches the keys (default: http.DefaultClient; each fetch has FetchTimeout).
 	Client *http.Client
 	// CertsURL overrides the team's key URL (tests).
 	CertsURL string
@@ -158,7 +161,7 @@ func New(cfg Config) (*Verifier, error) {
 		cfg.CertsURL = issuer + "/cdn-cgi/access/certs"
 	}
 	if cfg.Client == nil {
-		cfg.Client = &http.Client{Timeout: 10 * time.Second}
+		cfg.Client = http.DefaultClient
 	}
 	return &Verifier{cfg: cfg, issuer: issuer}, nil
 }
@@ -277,20 +280,28 @@ func hasAud(raw json.RawMessage, want string) bool {
 // rotates them), at most once per RefetchEvery.
 func (v *Verifier) key(ctx context.Context, kid string) (*rsa.PublicKey, error) {
 	v.mu.Lock()
-	defer v.mu.Unlock()
 	if k, ok := v.keys[kid]; ok {
+		v.mu.Unlock()
 		return k, nil
 	}
 	now := v.cfg.Clock.Now()
 	if !v.fetched.IsZero() && now.Sub(v.fetched) < RefetchEvery {
+		v.mu.Unlock()
 		return nil, errors.New("token signed with an unknown key")
 	}
 	v.fetched = now
-	keys, err := v.fetch(ctx)
+	v.mu.Unlock()
+	// Not under the lock, and not on the request's context: a client that hangs up must not
+	// leave the fetch marked done but never finished, blocking the next one for a minute.
+	fctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), FetchTimeout)
+	defer cancel()
+	keys, err := v.fetch(fctx)
 	if err != nil {
 		return nil, fmt.Errorf("fetching the team's keys: %w", err)
 	}
+	v.mu.Lock()
 	v.keys = keys
+	v.mu.Unlock()
 	if k, ok := keys[kid]; ok {
 		return k, nil
 	}

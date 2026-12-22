@@ -10,7 +10,7 @@ func TestRequestRoutes(t *testing.T) {
 	e := newEnv(t)
 	var r store.Request
 	e.do(userTok, "POST", "/requests", map[string]any{"text": "a dark mode"}, 201, &r)
-	if r.By != "user:alex" || r.Status != store.RequestHeard {
+	if r.Name != "alex" || r.Status != store.RequestHeard {
 		t.Fatalf("%+v", r)
 	}
 	e.refused(userTok, "POST", "/requests", map[string]any{"text": ""}, 400, "missing_field")

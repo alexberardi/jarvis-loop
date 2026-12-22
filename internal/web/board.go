@@ -99,7 +99,7 @@ func (p *boardPage) auth(next http.HandlerFunc) http.Handler {
 		h.Set("Referrer-Policy", "no-referrer")
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Content-Security-Policy", boardCSP)
-		if pr, ok := p.cfg.Site.identify(w, r, p.log); ok {
+		if pr, r, ok := p.cfg.Site.identify(w, r, p.log); ok {
 			if pr.Kind == KindCollaborator {
 				http.Error(w, "the board is not open to you; see /requests and /progress", http.StatusForbidden)
 				return

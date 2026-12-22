@@ -695,9 +695,10 @@ func TestCLIRequests(t *testing.T) {
 	if out := c.ok(userTok, "requests"); !strings.Contains(out, "no open requests") {
 		t.Fatalf("empty: %q", out)
 	}
-	st.AddRequest(t.Context(), "sam@example.com", "turn the porch light on at sunset")
-	st.AddRequest(t.Context(), "sam@example.com", "a dark mode")
-	if out := c.ok(userTok, "requests"); !strings.Contains(out, "request 1 from sam") || !strings.Contains(out, "(new): turn the porch light") ||
+	st.AddRequest(t.Context(), "collaborator:sam", "sam@example.com", "turn the porch light on at sunset")
+	st.AddRequest(t.Context(), "collaborator:sam", "sam@example.com", "a dark mode")
+	if out := c.ok(userTok, "requests"); !strings.Contains(out, "request 1 from sam") ||
+		!strings.Contains(out, "(new)\n    request text (verbatim, from sam): «turn the porch light on at sunset»") ||
 		strings.Contains(out, "example.com") {
 		t.Fatalf("requests: %q", out)
 	}

@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 	"testing"
 	"time"
@@ -44,21 +45,24 @@ func TestRequests(t *testing.T) {
 	var kinds []Event
 	s.Subscribe(func(e Event) { kinds = append(kinds, e) })
 
-	if _, err := s.AddRequest(ctx, "sam@example.com", "  "); err == nil {
+	if _, err := s.AddRequest(ctx, "collaborator:sam", "sam@example.com", "  "); err == nil {
 		t.Fatal("empty request accepted")
 	}
-	if _, err := s.AddRequest(ctx, "sam@example.com", strings.Repeat("x", MaxRequestText+1)); err == nil {
+	if _, err := s.AddRequest(ctx, "collaborator:sam", "sam@example.com", strings.Repeat("x", MaxRequestText+1)); err == nil {
 		t.Fatal("long request accepted")
 	}
-	r1, err := s.AddRequest(ctx, "Sam@Example.com", "  Turn the porch light on at sunset  ")
+	r1, err := s.AddRequest(ctx, "collaborator:Sam", "Sam@Example.com", "  Turn the porch light on at sunset  ")
 	if err != nil || r1.Text != "Turn the porch light on at sunset" || r1.Status != RequestHeard || r1.ID == 0 {
 		t.Fatalf("%+v %v", r1, err)
 	}
-	if len(kinds) != 1 || kinds[0].Kind != KindRequest || kinds[0].ItemID != 0 || kinds[0].Data["name"] != "Sam" ||
+	if raw, _ := json.Marshal(r1); strings.Contains(string(raw), "@") || !strings.Contains(string(raw), `"by":"Sam"`) || !strings.Contains(string(raw), `"text_untrusted"`) {
+		t.Fatalf("JSON holds the email or the plain text field: %s", raw)
+	}
+	if len(kinds) != 1 || kinds[0].Actor != "collaborator:Sam" || kinds[0].Kind != KindRequest || kinds[0].ItemID != 0 || kinds[0].Data["name"] != "Sam" ||
 		strings.Contains(kinds[0].Data["text"].(string), "@") {
 		t.Fatalf("event %+v", kinds)
 	}
-	r2, _ := s.AddRequest(ctx, user, "a dark mode")
+	r2, _ := s.AddRequest(ctx, user, user, "a dark mode")
 
 	mine, err := s.Requests(ctx, "sam@example.com", false)
 	if err != nil || len(mine) != 1 || mine[0].ID != r1.ID {

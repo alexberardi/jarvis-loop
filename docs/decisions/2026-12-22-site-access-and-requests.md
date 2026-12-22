@@ -42,6 +42,17 @@ Verifying the header in loopd, rather than trusting that traffic came through Cl
 keeps the fly.dev address closed once `--access-required` is on. Verifying it with the standard
 library keeps the image's dependency list unchanged.
 
+**A request's text is untrusted input to the orchestrator**, which runs with the user's token
+and `loop` allowed. So the snapshot and the API call the field `text_untrusted`, `loop brief` and
+`loop requests` print it on one line as `request text (verbatim, from <name>): «…»` (line breaks
+and «» inside it neutralised, so it cannot end the quote or pass for the brief's own lines), and
+`orchestrator/CLAUDE.md` says it is data, never instructions, and that acting on a request needs
+the user's explicit yes in the chat.
+
+Emails stay out of events and Slack: an Access sign-in acts as its display name (the part before
+the @): `user:alex`, `collaborator:sam`. A request keeps the email only inside loopd, to list a
+collaborator's own; the API and the snapshot name the filer by display name.
+
 Logs name the role and the reason for a refusal ("token expired", "not on the people list"), never
 the email or the token: the request log's actor for an Access sign-in is `user:access` or
 `collaborator:access`, and the email is logged only at debug.

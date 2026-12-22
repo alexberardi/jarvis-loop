@@ -23,7 +23,8 @@ func (s *server) addRequest(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &body) {
 		return
 	}
-	req, err := s.st.AddRequest(r.Context(), PrincipalFrom(r.Context()).Actor(), body.Text)
+	actor := PrincipalFrom(r.Context()).Actor()
+	req, err := s.st.AddRequest(r.Context(), actor, actor, body.Text)
 	if err != nil {
 		s.fail(w, err)
 		return

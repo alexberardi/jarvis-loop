@@ -8,7 +8,7 @@ import (
 func TestNewRequestIsALineInLoop(t *testing.T) {
 	e, _, _ := heldSetup(t)
 	e.calls()
-	if _, err := e.st.AddRequest(e.ctx, "sam@example.com", "turn the porch light on at <sunset>"); err != nil {
+	if _, err := e.st.AddRequest(e.ctx, "collaborator:sam", "sam@example.com", "turn the porch light on at <sunset>"); err != nil {
 		t.Fatal(err)
 	}
 	cs := only(t, e.calls(), "chat.postMessage")

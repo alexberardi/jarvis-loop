@@ -46,7 +46,7 @@ func (p *page) auth(collab bool, next http.HandlerFunc) http.Handler {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Frame-Options", "DENY")
 		w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'")
-		pr, ok := p.site.identify(w, r, p.log)
+		pr, r, ok := p.site.identify(w, r, p.log)
 		if !ok {
 			if p.site.Required {
 				http.Error(w, refuseNoAccess, http.StatusUnauthorized)

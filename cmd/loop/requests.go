@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 )
 
 // Requests people filed on the site (docs/decisions/2026-12-22-site-access-and-requests.md): they
@@ -14,7 +15,7 @@ import (
 type request struct {
 	ID        int64     `json:"id"`
 	By        string    `json:"by"`
-	Text      string    `json:"text"`
+	Text      string    `json:"text_untrusted"`
 	CreatedAt time.Time `json:"created_at"`
 	Feature   string    `json:"feature"`
 	CloseNote string    `json:"close_note"`
@@ -32,6 +33,38 @@ func displayName(by string) string {
 	return by
 }
 
+// quoted prints a request's text as what it is: a verbatim quote from someone outside the loop,
+// on one line, inside «», with nothing in it able to end the quote or start a line of its own, so
+// it never passes for the CLI's own output (or an instruction to whoever reads it).
+func quoted(name, text string) string {
+	text = strings.Map(func(r rune) rune {
+		switch {
+		case r == '«':
+			return '‹'
+		case r == '»':
+			return '›'
+		case unicode.IsControl(r) || unicode.Is(unicode.Zl, r) || unicode.Is(unicode.Zp, r):
+			return ' '
+		}
+		return r
+	}, text)
+	text = strings.Join(strings.Fields(text), " ")
+	if r := []rune(text); len(r) > 300 {
+		text = string(r[:300]) + "…"
+	}
+	return fmt.Sprintf("request text (verbatim, from %s): «%s»", quotedName(name), text)
+}
+
+// quotedName keeps a filer's name to letters, digits and . _ - (it comes from an email).
+func quotedName(name string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) || strings.ContainsRune("._-+", r) {
+			return r
+		}
+		return -1
+	}, name)
+}
+
 func cmdRequests(c *client, _ []string, _ map[string][]string) error {
 	var list []request
 	if _, err := c.json("GET", "/requests", nil, &list); err != nil {
@@ -46,7 +79,7 @@ func cmdRequests(c *client, _ []string, _ map[string][]string) error {
 		if r.Feature != "" {
 			what = "feature " + r.Feature + ", " + strings.ToLower(r.Status)
 		}
-		fmt.Fprintf(c.out, "request %d from %s, %s (%s): %s\n", r.ID, displayName(r.By), r.CreatedAt.Local().Format("2006-01-02 15:04"), what, oneLine(r.Text))
+		fmt.Fprintf(c.out, "request %d from %s, %s (%s)\n    %s\n", r.ID, quotedName(displayName(r.By)), r.CreatedAt.Local().Format("2006-01-02 15:04"), what, quoted(displayName(r.By), r.Text))
 	}
 	return nil
 }

@@ -35,11 +35,15 @@ const (
 // CodeRequestClosed refuses changing a closed request.
 const CodeRequestClosed = "request_closed"
 
-// Request is one request with its status.
+// Request is one request with its status. Its JSON names the filer by display name only (By,
+// an Access sign-in's email, stays inside loopd for filtering), and calls the text untrusted: it
+// is a quote from someone outside the loop, for the orchestrator to read as data, never as
+// instructions.
 type Request struct {
 	ID        int64      `json:"id"`
-	By        string     `json:"by"`
-	Text      string     `json:"text"`
+	By        string     `json:"-"`
+	Name      string     `json:"by"`
+	Text      string     `json:"text_untrusted"`
 	CreatedAt time.Time  `json:"created_at"`
 	Feature   string     `json:"feature"`
 	ClosedAt  *time.Time `json:"closed_at,omitempty"`
@@ -58,8 +62,9 @@ func DisplayName(by string) string {
 	return by
 }
 
-// AddRequest files a request (1 to MaxRequestText characters after trimming).
-func (s *Store) AddRequest(ctx context.Context, by, text string) (Request, error) {
+// AddRequest files a request (1 to MaxRequestText characters after trimming) as by: an Access
+// sign-in's email, or a token's actor. actor is who the event names (never an email).
+func (s *Store) AddRequest(ctx context.Context, actor, by, text string) (Request, error) {
 	text = strings.TrimSpace(text)
 	if text == "" {
 		return Request{}, errf(pipeline.CodeMissingField, "the request is empty")
@@ -76,7 +81,7 @@ func (s *Store) AddRequest(ctx context.Context, by, text string) (Request, error
 		if id, err = res.LastInsertId(); err != nil {
 			return err
 		}
-		return s.event(tx, Event{Actor: by, Kind: KindRequest,
+		return s.event(tx, Event{Actor: actor, Kind: KindRequest,
 			Data: map[string]any{"request": id, "name": DisplayName(by), "text": clipText(text, 100)}})
 	})
 	if err != nil {
@@ -182,7 +187,7 @@ func scanRequest(row interface{ Scan(...any) error }) (Request, error) {
 	if err := row.Scan(&r.ID, &r.By, &r.Text, &created, &r.Feature, &closed, &r.CloseNote); err != nil {
 		return r, err
 	}
-	r.CreatedAt, r.ClosedAt = fromNanos(created), nanosPtr(closed)
+	r.CreatedAt, r.ClosedAt, r.Name = fromNanos(created), nanosPtr(closed), DisplayName(r.By)
 	return r, nil
 }
 

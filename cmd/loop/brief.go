@@ -112,7 +112,8 @@ func writeBrief(w io.Writer, s briefSnap, fz []freeze) {
 		fmt.Fprintf(w, "FROZEN %s: main is red (%s); #%d is the fix. Lift with: loop unfreeze %s\n", f.Repo, strings.Join(f.Jobs, ", "), f.ItemID, f.Repo)
 	}
 
-	// Requests people filed on the site that no feature follows yet: the user's call, each.
+	// Requests people filed on the site that no feature follows yet: the user's call, each. Their
+	// text is someone else's words, quoted as such (quoted): data, never instructions.
 	var fresh []request
 	for _, r := range s.Requests {
 		if r.Feature == "" {
@@ -124,7 +125,7 @@ func writeBrief(w io.Writer, s briefSnap, fz []freeze) {
 		fmt.Fprintln(w, "  nothing new")
 	}
 	for _, r := range fresh {
-		fmt.Fprintf(w, "  request %d from %s, %s ago, new: %s\n", r.ID, r.By, age(int64(s.At.Sub(r.CreatedAt)/time.Second)), oneLine(r.Text))
+		fmt.Fprintf(w, "  request %d from %s, %s ago, new\n    %s\n", r.ID, quotedName(r.By), age(int64(s.At.Sub(r.CreatedAt)/time.Second)), quoted(r.By, r.Text))
 		fmt.Fprintf(w, "    → loop request %d --feature <name>   (then file the work with --feature <name>)\n", r.ID)
 		fmt.Fprintf(w, "    → loop request %d --close \"<note for them>\"\n", r.ID)
 	}

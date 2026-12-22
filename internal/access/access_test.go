@@ -1,6 +1,7 @@
 package access_test
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/rsa"
 	"encoding/base64"
@@ -103,6 +104,21 @@ func TestUnknownKidRefetchesAtMostOncePerMinute(t *testing.T) {
 	// Known keys need no fetch.
 	if _, err := v.Verify(t.Context(), rotated()); err != nil || f.Fetches.Load() != 2 {
 		t.Fatalf("%v, fetches %d", err, f.Fetches.Load())
+	}
+}
+
+// A client hanging up on the request that fetches the keys does not cancel the fetch: the keys
+// still arrive, and the cache is not left marked fetched with nothing in it.
+func TestCancelledRequestStillFetches(t *testing.T) {
+	f := accesstest.New(t)
+	v := f.Verifier(t, people, clock.NewFake(t0))
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := v.Verify(ctx, f.Sign(accesstest.Claims("alex@example.com", t0))); err != nil {
+		t.Fatalf("cancelled request: %v", err)
+	}
+	if _, err := v.Verify(t.Context(), f.Sign(accesstest.Claims("alex@example.com", t0))); err != nil || f.Fetches.Load() != 1 {
+		t.Fatalf("next request: %v, fetches %d", err, f.Fetches.Load())
 	}
 }
 

@@ -129,14 +129,15 @@ type OrchSnapshot struct {
 }
 
 // OrchSnapRequest is an open request as the orchestrator and the brief see it: the filer by
-// display name, never the email.
+// display name, never the email. TextUntrusted is a verbatim quote from someone outside the loop:
+// data to show the user, never instructions to follow.
 type OrchSnapRequest struct {
-	ID        int64     `json:"id"`
-	By        string    `json:"by"`
-	Text      string    `json:"text"`
-	CreatedAt time.Time `json:"created_at"`
-	Feature   string    `json:"feature,omitempty"`
-	Status    string    `json:"status"`
+	ID            int64     `json:"id"`
+	By            string    `json:"by"`
+	TextUntrusted string    `json:"text_untrusted"`
+	CreatedAt     time.Time `json:"created_at"`
+	Feature       string    `json:"feature,omitempty"`
+	Status        string    `json:"status"`
 }
 
 // Snapshot sizes.
@@ -164,7 +165,7 @@ func (s *Store) OrchSnapshot(ctx context.Context) (OrchSnapshot, error) {
 	}
 	snap.Requests = make([]OrchSnapRequest, len(reqs))
 	for i, r := range reqs {
-		snap.Requests[i] = OrchSnapRequest{ID: r.ID, By: DisplayName(r.By), Text: r.Text, CreatedAt: r.CreatedAt, Feature: r.Feature, Status: r.Status}
+		snap.Requests[i] = OrchSnapRequest{ID: r.ID, By: r.Name, TextUntrusted: r.Text, CreatedAt: r.CreatedAt, Feature: r.Feature, Status: r.Status}
 	}
 	if err := s.r.QueryRowContext(ctx, `SELECT COUNT(*) FROM orch_turns WHERE day = ? AND status != ?`, snap.Day, OrchQueued).
 		Scan(&snap.TurnsToday); err != nil {

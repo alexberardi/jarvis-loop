@@ -3,6 +3,7 @@ package loopd
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -255,3 +256,26 @@ func TestSiteRequestsPages(t *testing.T) {
 }
 
 func itoa(n int64) string { return strconv.FormatInt(n, 10) }
+
+// An Access sign-in acts as its display name: events (and so Slack) never carry the email.
+func TestSiteEventsNameNoEmail(t *testing.T) {
+	e := newSite(t, true, false)
+	var evs []store.Event
+	e.st.Subscribe(func(ev store.Event) { evs = append(evs, ev) })
+	e.send("sam", "POST", "/requests", url.Values{"text": {"water the plants"}})
+	e.send("alex", "POST", "/ui/control", url.Values{"active_agents": {"2"}, "action": {"set"}})
+	actors := map[string]bool{}
+	for _, ev := range evs {
+		actors[ev.Actor] = true
+		if strings.Contains(fmt.Sprint(ev), "@") {
+			t.Errorf("event holds an email: %+v", ev)
+		}
+	}
+	if !actors["collaborator:sam"] || !actors["user:alex"] {
+		t.Fatalf("actors %v", actors)
+	}
+	// The collaborator's own list still finds the request by the email it was filed under.
+	if _, body := e.send("sam", "GET", "/progress", nil); !strings.Contains(body, "water the plants") {
+		t.Fatalf("sam's progress:\n%s", body)
+	}
+}

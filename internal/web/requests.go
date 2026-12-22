@@ -7,7 +7,6 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/alexberardi/jarvis-loop/internal/api"
 	"github.com/alexberardi/jarvis-loop/internal/pipeline"
 	"github.com/alexberardi/jarvis-loop/internal/store"
 )
@@ -18,25 +17,25 @@ import (
 
 // filer is who a request is filed as and whose requests the pages list: an Access person's email,
 // a token's actor. A collaborator sees their own; the user sees everyone's ("" lists all).
-func filer(pr api.Principal) (by, list string) {
+func filer(r *http.Request) (by, list string) {
+	pr, email := principalOf(r), emailOf(r)
+	by = pr.Actor()
+	if email != "" {
+		by = email
+	}
 	if pr.Kind == KindCollaborator {
-		return pr.Name, pr.Name
+		return by, by
 	}
-	if strings.Contains(pr.Name, "@") {
-		return pr.Name, ""
-	}
-	return pr.Actor(), ""
+	return by, ""
 }
 
 type requestRow struct {
 	store.Request
-	Name string
 	When string
 }
 
 func (p *page) requestRows(r *http.Request) ([]requestRow, bool, error) {
-	pr := principalOf(r)
-	_, list := filer(pr)
+	_, list := filer(r)
 	reqs, err := p.st.Requests(r.Context(), list, false)
 	if err != nil {
 		return nil, false, err
@@ -44,7 +43,7 @@ func (p *page) requestRows(r *http.Request) ([]requestRow, bool, error) {
 	rows := make([]requestRow, len(reqs))
 	// Newest first.
 	for i, q := range reqs {
-		rows[len(reqs)-1-i] = requestRow{Request: q, Name: store.DisplayName(q.By), When: q.CreatedAt.Format("Jan 2, 2006")}
+		rows[len(reqs)-1-i] = requestRow{Request: q, When: q.CreatedAt.Format("Jan 2, 2006")}
 	}
 	return rows, list == "", nil
 }
@@ -81,8 +80,8 @@ func (p *page) fileRequest(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "a request is 1 to 4000 characters", http.StatusBadRequest)
 		return
 	}
-	by, _ := filer(principalOf(r))
-	if _, err := p.st.AddRequest(r.Context(), by, text); err != nil {
+	by, _ := filer(r)
+	if _, err := p.st.AddRequest(r.Context(), principalOf(r).Actor(), by, text); err != nil {
 		if pe := (*pipeline.Error)(nil); errors.As(err, &pe) {
 			http.Error(w, pe.Message, http.StatusBadRequest)
 			return
