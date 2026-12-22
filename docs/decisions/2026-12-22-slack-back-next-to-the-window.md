@@ -21,4 +21,5 @@ what to do next; the window now answers that, so the two cover each other.
 - fly secret `LOOP_SLACK_ENV` holds the bot's two tokens (the dev box's
   `~/.config/jarvis-harness/slack.env`); `LOOP_ORCHESTRATOR_SLACK_ENV` stays unset.
 - `fly.toml` passes `--slack-workspace` so the board links to item threads.
+- The `fly.toml` flag needs a `fly deploy`; the secret alone only restarts the machine.
 - To turn Slack off again: `fly secrets unset LOOP_SLACK_ENV --app jarvis-loopd`.
