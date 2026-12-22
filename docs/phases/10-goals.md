@@ -63,7 +63,8 @@ This phase turns that pattern into the loop's pipeline.
 - **The user reaches the window from anywhere** through Claude Code's Remote Control: the Claude
   app on the phone, or claude.ai/code. The session runs on the dev box. There is no chat to build or
   secure.
-- **Slack carries only pings.** Item threads, buttons, the two-press accept and the digest are
+- **Slack carries only pings.** *(Reversed 2026-12-22: the loop bot's threads, buttons and
+  notifications are back, see D2.)* Item threads, buttons, the two-press accept and the digest are
   retired. The existing bot sends the user a one-line DM ("Goal *x* done: 9/9 proven", "#N needs
   you") with a link to the page it is about. All conversation happens in the window.
 - **A view-only site.** loopd's `/board`, the goal reports (galleries) and the scenario lists for
@@ -213,8 +214,8 @@ Each piece is usable on its own.
    restore tested), and the memory repo created. Still to do: point the dev box and Mac mini
    runners at it.
 1. **`loop brief` + the orchestrator window** (`orchestrator/CLAUDE.md`; built 2026-12-18). Usable
-   at once with today's pipeline. Slack's ping-only mode comes with the site (piece 6); until then
-   Slack stays off.
+   at once with today's pipeline. *2026-12-22: Slack is back on next to the window (D2 amended,
+   [decision](../decisions/2026-12-22-slack-back-next-to-the-window.md)).*
 2. **Unsticking (section 7).** *2026-12-18: land merges with `--admin` past a GitHub review the loop
    cannot give ([decision](../decisions/2026-12-18-land-bypasses-required-review.md)); transient
    failures retry in code ([decision](../decisions/2026-12-18-transient-failures-retry-in-code.md)).
@@ -244,7 +245,10 @@ Each piece is usable on its own.
   failed was verification and the interface.
 - **D2. The front door is a Claude Code window, and Slack threads are retired.** The user left the
   Slack-versus-window call to the agent. The window wins because questions, "why is this stuck"
-  and "what do I do" are conversation, which buttons don't handle well.
+  and "what do I do" are conversation, which buttons don't handle well. *Amended 2026-12-22 by the
+  user: the window stays the place to talk, and the loop's Slack bot is back for its threads,
+  buttons and notifications. The @orchestrator Slack app stays off
+  ([decision](../decisions/2026-12-22-slack-back-next-to-the-window.md)).*
 - **D6. The chat runs in the Claude app, and the site doesn't act on the loop (Q2).** (D8 later gave the site one
   write: filing a request, which only lands in the user's inbox.) The user proposed a public
   site with an orchestrator chat in it. A public chat that controls agents able to push and merge
