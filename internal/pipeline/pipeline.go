@@ -575,6 +575,14 @@ func ApplyAdvance(it Item, a Advance, now time.Time) (Transition, error) {
 		if err != nil {
 			return Transition{}, err
 		}
+		// A held item's independent review (the runner left out the builder's summary and PR
+		// body) approves the merge in the user's place, unless the reviewer itself wants a person
+		// (docs/decisions/2026-12-22-independent-review-approves-holds.md).
+		if strings.TrimSpace(a.Fields["independent"]) == "true" && it.Risk == RiskHold && !nr &&
+			(it.Approval == nil || it.Approval.HeadSHA != it.HeadSHA) {
+			it.Approval = &Approval{By: "agent:" + a.Agent, Words: "independent review approved", HeadSHA: it.HeadSHA, At: now}
+			data["independent_approval"] = true
+		}
 		it.NeedsQA = it.NeedsQA || qa
 		it.Summary = summary
 		it.Stage = Land

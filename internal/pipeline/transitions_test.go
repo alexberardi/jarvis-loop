@@ -883,3 +883,44 @@ func TestQwenBuilderStrikes(t *testing.T) {
 		t.Fatalf("a claude run's session was stored: %q", tr2.Item.BuildSession)
 	}
 }
+
+// A held item's independent review approves the merge for the reviewed head; without the
+// runner's independent field, on an item not held, or with the reviewer's own needs_review, it
+// does not (docs/decisions/2026-12-22-independent-review-approves-holds.md).
+func TestIndependentReviewApprovesHold(t *testing.T) {
+	for _, c := range []struct {
+		name        string
+		independent string
+		held        bool
+		needsReview string
+		want        bool
+	}{
+		{"held, independent", "true", true, "", true},
+		{"held, plain review", "", true, "", false},
+		{"not held", "true", false, "", false},
+		{"reviewer wants a person", "true", true, "true", false},
+	} {
+		it := item(Review)
+		if c.held {
+			it.Risk, it.HoldReason = RiskHold, "auth: M internal/modules/auth/x.go"
+		}
+		f := map[string]string{"summary": "ok", "head_sha": sha1, "independent": c.independent, "needs_review": c.needsReview}
+		tr, err := ApplyAdvance(it, Advance{Outcome: Approved, Fields: f, Agent: "reviewer"}, t0)
+		wantCode(t, err, "")
+		got := tr.Item.Approval != nil
+		if got != c.want || tr.Item.Stage != Land {
+			t.Fatalf("%s: approval %+v stage %s", c.name, tr.Item.Approval, tr.Item.Stage)
+		}
+		if got && (tr.Item.Approval.HeadSHA != sha1 || tr.Item.Approval.By != "agent:reviewer" || tr.Data["independent_approval"] != true) {
+			t.Fatalf("%s: approval %+v data %v", c.name, tr.Item.Approval, tr.Data)
+		}
+		if got {
+			if err := checkMerge(&tr.Item, sha1, nil); err != nil {
+				t.Fatalf("%s: merge gate refuses the approved head: %v", c.name, err)
+			}
+			if err := checkMerge(&tr.Item, sha2, nil); err == nil {
+				t.Fatalf("%s: merge gate lets another head through", c.name)
+			}
+		}
+	}
+}

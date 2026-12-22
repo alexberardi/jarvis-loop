@@ -105,6 +105,10 @@ type Config struct {
 	// Gemini is the Gemini second opinion on approved reviews (gemini.go, secondopinion.go);
 	// nil: none.
 	Gemini *GeminiConfig `json:"gemini,omitempty"`
+	// IndependentHoldReview: a held item (hold rules, triage risk) gets an independent review,
+	// without the builder's summary and PR body, whose approval lets it merge with no user
+	// approval (docs/decisions/2026-12-22-independent-review-approves-holds.md).
+	IndependentHoldReview bool `json:"independent_hold_review,omitempty"`
 	// Regression is the end-to-end regression a runner with stage regression runs (regression.go,
 	// docs/decisions/2026-10-18-regression-trigger.md).
 	Regression *RegressionConfig `json:"regression,omitempty"`
