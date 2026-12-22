@@ -63,9 +63,11 @@ fly secrets set --app jarvis-loopd --stage \
   LOOP_TOKENS="$(cat ~/.config/jarvis-loop/tokens)"
 fly secrets set --app jarvis-loopd --stage \
   LOOP_SLACK_ENV="$(cat ~/.config/jarvis-harness/slack.env)"
-fly secrets set --app jarvis-loopd --stage \
-  LOOP_ORCHESTRATOR_SLACK_ENV="$(cat ~/.config/jarvis-harness/orchestrator-slack.env)"
 ```
+
+Leave `LOOP_ORCHESTRATOR_SLACK_ENV` unset: the @orchestrator Slack app stays off and the
+orchestrator lives in the Claude window
+([decision](../decisions/2026-12-22-slack-back-next-to-the-window.md)).
 
 - `--stage` holds them until the first deploy, so no machine restarts now.
 - **The tokens file is tab-separated** (`token<TAB>kind<TAB>name`). `"$(cat …)"` keeps the tabs;
@@ -73,7 +75,7 @@ fly secrets set --app jarvis-loopd --stage \
   `tokens line 1: want token<TAB>kind<TAB>name` and refuses to start — that error means the tabs,
   not the tokens.
 - `fly secrets list` shows names and digests, never values. Never put any of these in `[env]`.
-- Skip the two Slack lines to bring loopd up without Slack (useful for a first smoke test); set them
+- Skip the Slack line to bring loopd up without Slack (useful for a first smoke test); set it
   and redeploy when you want the threads.
 
 ## 4. Deploy and smoke-test, with prod still running
