@@ -208,3 +208,17 @@ func TestReviewBriefTrustedChanged(t *testing.T) {
 		}
 	}
 }
+
+// An independent review of a held item is told its approval merges the change, and is not given
+// the builder's summary.
+func TestReviewBriefIndependent(t *testing.T) {
+	it := Item{ID: 7, Title: "session timeout", Ask: "shorter", Risk: "hold", HoldReason: "auth: M a.go", Summary: "I made it perfect"}
+	plain := Brief(StageReview, it, RunInfo{Slug: "o/r", Base: "main", PR: 3, HeadSHA: "abc1234"})
+	if !strings.Contains(plain, "I made it perfect") || !strings.Contains(plain, "the user approves the merge after you") {
+		t.Fatalf("plain review brief:\n%s", plain)
+	}
+	b := Brief(StageReview, it, RunInfo{Slug: "o/r", Base: "main", PR: 3, HeadSHA: "abc1234", Independent: true})
+	if strings.Contains(b, "I made it perfect") || !strings.Contains(b, "your approval merges it") {
+		t.Fatalf("independent review brief:\n%s", b)
+	}
+}

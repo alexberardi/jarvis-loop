@@ -25,7 +25,7 @@ linked at its top; when the design changes, update both.
   tokens, the land script, the trusted files, the guard and sandbox, CI, removed tests or scenarios;
   the rest of `internal/pipeline`, `internal/api` and `internal/store` lands on review and CI, so
   keep approval, auth and token code in its own held files:
-  [decision](docs/decisions/2026-10-18-narrow-loop-holds.md)). A held PR merges after the user's approval in its Slack thread. A PR made by
+  [decision](docs/decisions/2026-10-18-narrow-loop-holds.md)). A held PR merges after an independent review approves it (`independent_hold_review`, on in the live runners: [decision](docs/decisions/2026-12-22-independent-review-approves-holds.md)), or after the user's approval. A PR made by
   hand outside the loop: squash-merge your own once every CI check passed (wait explicitly; never
   `gh pr merge --auto`), then check main's CI, and hold for the user under the same rules or when it
   touches the prod box. Never edit the hold rules to get a PR through; that change is itself held.

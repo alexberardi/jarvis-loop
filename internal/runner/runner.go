@@ -354,6 +354,8 @@ type run struct {
 	// carry is a review's delta from the head the user approved, when that is not the head
 	// reviewed (carry.go).
 	carry *ApprovalDelta
+	// independent: this review is a held item's independent review (IndependentHoldReview).
+	independent bool
 	// trustCarried is the head verify carried the OK to (its trusted files' diff is the one the
 	// approver OK'd, digest trustDiffSHA), reported with the outcome for loopd to check.
 	trustCarried string

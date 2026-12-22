@@ -1,0 +1,27 @@
+{
+  "name": "independent-review-approves-hold",
+  "about": "With independent_hold_review on, an auth-path PR (on the hold list) gets an independent review: its brief leaves out the builder's summary and the PR body and says its approval merges the change. The review approves, loopd records the approval for that head as the reviewer's, and land merges it with no held stop and no user (docs/decisions/2026-12-22-independent-review-approves-holds.md).",
+  "stages": ["build", "review", "land"],
+  "steps": [
+    {"do": "reload_runner", "independent_hold_review": true},
+    {"do": "add", "item": "a", "title": "Shorten the session timeout"},
+    {"do": "triage", "item": "a"},
+    {"do": "script", "item": "a", "play": "good", "file": "internal/modules/auth/session.go"},
+    {"do": "ci", "main": {"ci": "pass"}},
+    {"do": "runner", "claims": "a"},
+    {"do": "runner_idle"},
+    {"do": "ci", "item": "a", "checks": {"check": "pass"}},
+    {"do": "runner", "claims": "a"},
+    {"do": "runner_idle"},
+    {"do": "expect", "stage": {"a": "land"},
+     "events": [{"item": "a", "kind": "advanced", "outcome": "approved", "actor": "runner", "data": {"independent_approval": "^true$"}, "count": 1}]},
+    {"do": "runner", "claims": "a"},
+    {"do": "runner_idle"}
+  ],
+  "expect": {
+    "stage": {"a": "done"},
+    "agent_runs": {"build": 1, "review": 1, "land": 0},
+    "pr": {"a": {"state": "MERGED", "merge_calls": 1}},
+    "no_events": [{"item": "a", "kind": "advanced", "outcome": "hold"}]
+  }
+}

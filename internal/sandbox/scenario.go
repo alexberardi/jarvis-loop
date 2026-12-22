@@ -216,6 +216,8 @@ type Step struct {
 	Invalid bool   `json:"invalid,omitempty"`
 	// reload_runner: TrustBaseFirst turns the mobile repo's trust_base_first on
 	TrustBaseFirst bool `json:"trust_base_first,omitempty"`
+	// reload_runner: IndependentHoldReview turns the runner's independent_hold_review on
+	IndependentHoldReview bool `json:"independent_hold_review,omitempty"`
 
 	// orchestrator: the orchestrator's token calls loopd: Action is "METHOD /path" ({item} is the
 	// item's id), Body its JSON (a value "{head}" is the item's head sha, "{id}" its id,
@@ -733,7 +735,7 @@ func (p *player) step(st Step) error {
 	case "runner_idle":
 		return s.WaitRuns(60 * time.Second)
 	case "reload_runner":
-		return refusedAs(st.Refused, s.ReloadRunner(st.Slots, st.AddRepo, st.Invalid, st.TrustBaseFirst))
+		return refusedAs(st.Refused, s.ReloadRunner(st.Slots, st.AddRepo, st.Invalid, st.TrustBaseFirst, st.IndependentHoldReview))
 	case "reload_loopd":
 		return refusedAs(st.Refused, s.ReloadLoopd(st.Text))
 	case "drain":

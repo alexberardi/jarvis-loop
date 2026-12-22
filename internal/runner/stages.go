@@ -284,6 +284,9 @@ func (r *Runner) prepareReview(ctx context.Context, ru *run, info *RunInfo) erro
 	}
 	ru.repoDir = ru.wt
 	info.PR, info.HeadSHA = it.PR, it.HeadSHA
+	ru.independent = ru.cfg.IndependentHoldReview && it.Risk == "hold" && ru.carry == nil &&
+		(it.Approval == nil || it.Approval.HeadSHA != it.HeadSHA)
+	info.Independent = ru.independent
 	if len(ru.repo.DenyWrite) > 0 {
 		if lines, err := r.Git.DiffPaths(ctx, ru.mirror, ru.repo.Base, it.HeadSHA, it.PR); err == nil {
 			info.TrustedChanged = trustedPaths(ru.repo.DenyWrite, lines)
@@ -297,7 +300,10 @@ func (r *Runner) prepareReview(ctx context.Context, ru *run, info *RunInfo) erro
 	} else {
 		var b strings.Builder
 		title, body := oneLine(v.Title), strings.TrimSpace(v.Body)
-		if !ru.cfg.Trusted(ru.repo.Slug, v.Author.Login) {
+		if ru.independent {
+			// The builder's own account of its work would anchor an independent review.
+			title, body = "(left out: independent review)", "Left out: an independent review judges the diff against the ask, not the builder's description."
+		} else if !ru.cfg.Trusted(ru.repo.Slug, v.Author.Login) {
 			title = "(left out)"
 			by := v.Author.Login
 			if by == "" {
@@ -690,6 +696,9 @@ func (r *Runner) reportReview(ctx context.Context, ru *run, out outcome, raw []b
 		fields["summary"], fields["head_sha"] = clip(v.Summary, 2000), it.HeadSHA
 		if v.NeedsReview {
 			fields["needs_review"] = "true"
+		}
+		if ru.independent {
+			fields["independent"] = "true"
 		}
 		if v.NeedsQA {
 			fields["needs_qa"] = "true"

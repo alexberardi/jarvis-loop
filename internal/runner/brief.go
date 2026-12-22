@@ -154,6 +154,8 @@ type RunInfo struct {
 	// TrustedChanged are the files the runner trusts (deny_write: the harness verify runs) that the
 	// reviewed PR changes: the review is their second check.
 	TrustedChanged []string
+	// Independent: the review is a held item's independent review, whose approval merges it.
+	Independent bool
 }
 
 // TriageFile is one file the runner gives the agent, and what it is.
@@ -294,7 +296,14 @@ func Brief(stage string, it Item, r RunInfo) string {
 		if it.Area != "" || it.Size != "" {
 			fmt.Fprintf(&b, "- Triage: area %s, size %s, risk %s\n", orDash(it.Area), orDash(it.Size), orDash(it.Risk))
 		}
-		if it.HoldReason != "" {
+		switch {
+		case r.Independent:
+			fmt.Fprintf(&b, "- **Independent review of a held change** (%s). No person reviews it after you: your approval merges it. "+
+				"You are not given the builder's summary or PR description on purpose; judge the diff against the ask yourself. "+
+				"Approve only when it is correct, complete and safe: check auth and permission paths, secrets, input from outside, "+
+				"what a mistake here would break for users, and that tests cover the change. Request changes for anything wrong or "+
+				"unproven; set needs_review only if a person must decide something you cannot.\n", orDash(it.HoldReason))
+		case it.HoldReason != "":
 			fmt.Fprintf(&b, "- On the hold list: %s (the user approves the merge after you)\n", it.HoldReason)
 		}
 		if it.BounceCount > 0 {
@@ -306,7 +315,7 @@ func Brief(stage string, it Item, r RunInfo) string {
 				"a timeout or retry that hides a failure, a fixture that makes a failing case pass, or output that claims a pass it did not see. "+
 				"A change that adds or extends checks for this item's work is fine. Say in your result which of these you checked.\n", codeList(r.TrustedChanged))
 		}
-		if it.Summary != "" {
+		if it.Summary != "" && !r.Independent {
 			fmt.Fprintf(&b, "- The build's summary: %s\n", it.Summary)
 		}
 		b.WriteString(followedByLine(r.FollowedBy))
@@ -316,7 +325,7 @@ func Brief(stage string, it Item, r RunInfo) string {
 			fmt.Fprintf(&b, "- Triage: area %s, size %s, risk %s\n", orDash(it.Area), orDash(it.Size), orDash(it.Risk))
 		}
 		if it.HoldReason != "" {
-			fmt.Fprintf(&b, "- On the hold list: %s (the user approves the merge; build it as asked)\n", it.HoldReason)
+			fmt.Fprintf(&b, "- On the hold list: %s (an independent review or the user approves the merge; build it as asked)\n", it.HoldReason)
 		}
 		switch {
 		case it.BounceCount > 0 && it.PR > 0:
