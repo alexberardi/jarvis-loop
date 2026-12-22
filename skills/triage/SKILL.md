@@ -71,8 +71,13 @@ repos or none.
    (several areas, or a design question: say so in the notes). Risk `hold` when the change will
    touch something on the repo's hold list (auth or access, signing, prod, weakening a test or a
    CI check), else `normal`; loopd still computes the hold from the PR's paths later. Resources
-   are what verifying it needs: `gpu` (the shared model), `voice` (speech), `emulator` (Android),
-   `macos`; usually none.
+   are what verifying it needs: `gpu` (the shared model), `voice` (speech), `emulator` (running it
+   on the Android emulator), `macos` (a Mac: Xcode, the iOS simulator, an iOS- or macOS-only
+   check); usually none. Only one runner that offers **every** listed resource can take the item,
+   and today none offers both `emulator` and `macos`: list the fewest. A mobile change you can
+   check on Android is `emulator` alone; shipping to TestFlight is not a reason for `macos` (CI
+   and land do that). When both platforms truly matter, pick the one that covers the risk and say
+   in the notes what the other leaves unchecked, or return `question`.
    `change_kind` is `docs` or `test` when the change touches only docs or only tests, else
    `code`: a P2 size-S docs or test change may build with the Qwen builder, which saves Claude.
    `builder` is optional: `claude` when the build needs judgment (a design call left open, several
