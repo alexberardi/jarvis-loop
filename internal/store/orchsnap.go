@@ -123,6 +123,20 @@ type OrchSnapshot struct {
 	// Runway is how much the loop can do without the user, and what of theirs frees the most
 	// (#205): what it answers "runway" with.
 	Runway RunwayReport `json:"runway"`
+	// Requests are the open requests people filed on the site (requests.go): the user decides
+	// what becomes work.
+	Requests []OrchSnapRequest `json:"requests"`
+}
+
+// OrchSnapRequest is an open request as the orchestrator and the brief see it: the filer by
+// display name, never the email.
+type OrchSnapRequest struct {
+	ID        int64     `json:"id"`
+	By        string    `json:"by"`
+	Text      string    `json:"text"`
+	CreatedAt time.Time `json:"created_at"`
+	Feature   string    `json:"feature,omitempty"`
+	Status    string    `json:"status"`
 }
 
 // Snapshot sizes.
@@ -143,6 +157,14 @@ func (s *Store) OrchSnapshot(ctx context.Context) (OrchSnapshot, error) {
 	snap.TurnsPerDay, snap.ActiveAgents, snap.Stopped = ctl.OrchTurnsPerDay, ctl.ActiveAgents, ctl.Stopped
 	if snap.Runway, _, err = s.runway(s.r); err != nil {
 		return snap, err
+	}
+	reqs, err := s.Requests(ctx, "", true)
+	if err != nil {
+		return snap, err
+	}
+	snap.Requests = make([]OrchSnapRequest, len(reqs))
+	for i, r := range reqs {
+		snap.Requests[i] = OrchSnapRequest{ID: r.ID, By: DisplayName(r.By), Text: r.Text, CreatedAt: r.CreatedAt, Feature: r.Feature, Status: r.Status}
 	}
 	if err := s.r.QueryRowContext(ctx, `SELECT COUNT(*) FROM orch_turns WHERE day = ? AND status != ?`, snap.Day, OrchQueued).
 		Scan(&snap.TurnsToday); err != nil {

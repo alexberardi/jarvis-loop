@@ -71,6 +71,7 @@ type briefSnap struct {
 	Working      []briefWorking `json:"working"`
 	Runners      []briefRunner  `json:"runners"`
 	Escalations  []briefEvent   `json:"escalations"`
+	Requests     []request      `json:"requests"`
 	Runway       struct {
 		Hours      float64 `json:"hours"`
 		Runnable   int     `json:"runnable"`
@@ -109,6 +110,23 @@ func writeBrief(w io.Writer, s briefSnap, fz []freeze) {
 		s.At.Local().Format("2006-01-02 15:04"), s.ActiveAgents, state, s.Runway.Hours, s.Runway.Runnable)
 	for _, f := range fz {
 		fmt.Fprintf(w, "FROZEN %s: main is red (%s); #%d is the fix. Lift with: loop unfreeze %s\n", f.Repo, strings.Join(f.Jobs, ", "), f.ItemID, f.Repo)
+	}
+
+	// Requests people filed on the site that no feature follows yet: the user's call, each.
+	var fresh []request
+	for _, r := range s.Requests {
+		if r.Feature == "" {
+			fresh = append(fresh, r)
+		}
+	}
+	fmt.Fprintf(w, "\nREQUESTS (%d)\n", len(fresh))
+	if len(fresh) == 0 {
+		fmt.Fprintln(w, "  nothing new")
+	}
+	for _, r := range fresh {
+		fmt.Fprintf(w, "  request %d from %s, %s ago, new: %s\n", r.ID, r.By, age(int64(s.At.Sub(r.CreatedAt)/time.Second)), oneLine(r.Text))
+		fmt.Fprintf(w, "    → loop request %d --feature <name>   (then file the work with --feature <name>)\n", r.ID)
+		fmt.Fprintf(w, "    → loop request %d --close \"<note for them>\"\n", r.ID)
 	}
 
 	items := map[int64]briefItem{}

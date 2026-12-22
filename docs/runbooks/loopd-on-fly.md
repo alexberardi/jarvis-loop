@@ -277,6 +277,56 @@ systemctl --user disable loopd      # do NOT uninstall, do NOT delete ~/.local/s
 Put the date in a calendar reminder. After the week, if nothing has needed it:
 `systemctl --user disable --now loopd` and archive the data directory somewhere cold.
 
+## 10. Cloudflare Access (the site)
+
+The site (`/`, `/board…`, `/requests`, `/progress`) is reached at `loop.jarvisautomation.io` behind
+Cloudflare Access, which emails each person a one-time code. loopd verifies Cloudflare's signed
+header on the browser routes; the API, the runners and the CLI keep their bearer tokens and never
+see Access ([decision](../decisions/2026-12-22-site-access-and-requests.md)). Until these steps are
+done the access flags stay off and the site takes tokens as before.
+
+1. **Zero Trust team.** In the Cloudflare dashboard, open Zero Trust and create the team (its name
+   is the `<team>` of `<team>.cloudflareaccess.com`). Under the login methods, add **One-time PIN**.
+2. **The Access application.** Add a self-hosted application for `loop.jarvisautomation.io` (the
+   whole host, every path). Give it one **Allow** policy whose rule is *Emails* with the people's
+   addresses (the user's and each collaborator's). Note the application's **AUD tag** (its
+   overview page shows it).
+3. **DNS and the certificate.** In the `jarvisautomation.io` zone add a CNAME `loop` →
+   `jarvis-loopd.fly.dev`, **proxied** (orange cloud: Access only works on proxied traffic). Then:
+
+   ```sh
+   fly certs add loop.jarvisautomation.io --app jarvis-loopd
+   fly certs show loop.jarvisautomation.io --app jarvis-loopd
+   ```
+
+   Add the `_acme-challenge` CNAME that `fly certs show` asks for (DNS only, grey cloud), and wait
+   until it says the certificate is issued.
+4. **The people file.** On the dev box, write `~/.config/jarvis-loop/access-people` at 0600, one
+   `email<TAB>role` line per person: `user` for the user, `collaborator` for someone who only files
+   requests and follows them. Everyone on the Access policy must be in it, or loopd refuses them.
+   Hand it to fly on stdin, never on the command line:
+
+   ```sh
+   { printf 'LOOP_ACCESS_PEOPLE="""\n'; cat ~/.config/jarvis-loop/access-people; printf '"""\n'; } \
+     | fly secrets import --app jarvis-loopd --stage
+   ```
+
+   The entrypoint writes it to `/run/loop/access-people` and passes `--access-people`.
+5. **The flags.** Add `--access-team <team> --access-aud <AUD tag>` to the `app` line in
+   `fly.toml` (neither is secret), through the loop like any change, and deploy. `fly logs` shows
+   `cloudflare access on`.
+6. **Test.** Open `https://loop.jarvisautomation.io/requests` in a private window: Access asks for
+   the email, mails the code, and the page opens. Sign in as a collaborator: `/requests` and
+   `/progress` open, `/board` is 403. A refused sign-in is logged as `access refused` with the
+   reason (never the email or the token).
+7. **Require it.** Once that works, add `--access-required` to the `app` line and deploy. Now the
+   browser routes refuse token cookies, basic auth and `?t=`, so the bare `jarvis-loopd.fly.dev`
+   address gets nobody into the site. Check: `curl -is https://jarvis-loopd.fly.dev/board?t=…`
+   is 401, and `loop brief` (bearer token) still works.
+
+To add a person later: add them to the Access policy **and** to the people file, re-import
+`LOOP_ACCESS_PEOPLE` (step 4, without `--stage`, which restarts the machine).
+
 ## Rollback
 
 Any time in that week, if fly's loopd is wrong or down:

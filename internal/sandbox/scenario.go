@@ -1072,6 +1072,9 @@ func (p *player) step(st Step) error {
 			patch["regression_nightly"] = *st.RegressionNightly
 		}
 		return s.user.do("PUT", "/control", patch, nil)
+	case "request":
+		// A request filed through the API, as the site's form files one (store.AddRequest).
+		return s.user.do("POST", "/requests", map[string]string{"text": st.Text}, nil)
 	case "unfreeze":
 		slug := RepoSlug
 		if st.Slug != "" {

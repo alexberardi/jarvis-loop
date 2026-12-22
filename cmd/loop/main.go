@@ -70,6 +70,10 @@ const usage = `usage: loop <command> [args]
                               6h) or, with reset, the next limit hit; a limit hit still pauses
   pace auto                   pacing back on (budgets and warnings)
   unfreeze <repo>             lift the freeze on a repo whose main went red (owner/name or bare name)
+  requests                    the open requests people filed on the site (never work by themselves)
+  request <id> --feature NAME | --close "<note>"
+                              link it to the feature its work is filed under (its progress follows
+                              that feature's items), or close it with a note the person sees
 
   for moving items by hand, as a runner:
   claim [--runner R] --agent A [--cap gpu,voice,...]
@@ -259,6 +263,8 @@ var commands = map[string]command{
 	"budget":    {0, 1, []string{"per-5h", "per-week", "pace-at", "warnings"}, cmdBudget},
 	"pace":      {1, 1, []string{"until"}, cmdPace},
 	"unfreeze":  {1, 1, nil, cmdUnfreeze},
+	"requests":  {0, 0, nil, cmdRequests},
+	"request":   {1, 1, []string{"feature", "close"}, cmdRequest},
 	"stop":      {0, 0, nil, cmdStop(true)},
 	"resume":    {0, 0, nil, cmdStop(false)},
 	"claim":     {0, 0, []string{"runner", "agent", "cap"}, cmdClaim},

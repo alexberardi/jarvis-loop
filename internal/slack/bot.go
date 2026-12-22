@@ -246,6 +246,10 @@ func (b *Bot) handleEvent(ctx context.Context, e store.Event) {
 			b.post(ctx, "runway", b.runwayMessage(ctx, e))
 			return
 		}
+		if e.Kind == store.KindRequest {
+			b.post(ctx, "request", requestMessage(e))
+			return
+		}
 		if e.Kind == "control" {
 			if err := b.updateControl(ctx); err != nil {
 				b.c.Log.Error("slack: control message", "err", err.Error())

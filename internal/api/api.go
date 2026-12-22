@@ -127,6 +127,11 @@ func (s *server) routes() *http.ServeMux {
 	route("POST /regressions/{id}/files", runner, s.uploadRegressionFile)
 	route("POST /regressions/{id}/result", runner, s.regressionResult)
 	route("POST /regressions/{id}/tests/{n}/file", user, s.fileRegressionTest)
+	// Requests people filed on the site (requests.go): the user's to settle.
+	route("GET /requests", []string{KindUser, KindOrchestrator}, s.listRequests)
+	route("POST /requests", user, s.addRequest)
+	route("POST /requests/{id}/feature", user, s.requestFeature)
+	route("POST /requests/{id}/close", user, s.closeRequest)
 	return mux
 }
 
@@ -174,6 +179,7 @@ func writeErr(w http.ResponseWriter, status int, code, msg string) {
 
 var statusByCode = map[string]int{
 	store.CodeNotFound:            http.StatusNotFound,
+	store.CodeRequestClosed:       http.StatusConflict,
 	store.CodeNotYourLease:        http.StatusForbidden,
 	store.CodeNoLease:             http.StatusConflict,
 	store.CodeTooLarge:            http.StatusRequestEntityTooLarge,

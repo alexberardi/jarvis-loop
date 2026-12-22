@@ -39,6 +39,8 @@ type BoardConfig struct {
 	SlackWorkspace string
 	// Clock decides which done items are recent (default: the real clock).
 	Clock clock.Clock
+	// Site is the Cloudflare Access sign-in of every browser route (site.go); off by default.
+	Site Site
 }
 
 type boardPage struct {
@@ -97,6 +99,22 @@ func (p *boardPage) auth(next http.HandlerFunc) http.Handler {
 		h.Set("Referrer-Policy", "no-referrer")
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Content-Security-Policy", boardCSP)
+		if pr, ok := p.cfg.Site.identify(w, r, p.log); ok {
+			if pr.Kind == KindCollaborator {
+				http.Error(w, "the board is not open to you; see /requests and /progress", http.StatusForbidden)
+				return
+			}
+			if err := p.st.Sweep(r.Context()); err != nil {
+				p.fail(w, err)
+				return
+			}
+			next(w, withPrincipal(r, pr))
+			return
+		}
+		if p.cfg.Site.Required {
+			http.Error(w, refuseNoAccess, http.StatusUnauthorized)
+			return
+		}
 		q := r.URL.Query()
 		if q.Has("t") {
 			// The link with the token is opened once: keep the token in a cookie and drop it
@@ -147,7 +165,7 @@ func (p *boardPage) auth(next http.HandlerFunc) http.Handler {
 			p.fail(w, err)
 			return
 		}
-		next(w, r)
+		next(w, withPrincipal(r, pr))
 	})
 }
 
