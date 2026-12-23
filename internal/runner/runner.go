@@ -1851,6 +1851,9 @@ func (r *Runner) reportBuild(ctx context.Context, ru *run, out outcome, raw []by
 	if v.NeedsReview {
 		fields["needs_review"] = "true"
 	}
+	for k, val := range failsOnMainFields(vres) {
+		fields[k] = val
+	}
 	if v.ProofChecks != nil {
 		fields["proof"] = string(v.Proof)
 	}

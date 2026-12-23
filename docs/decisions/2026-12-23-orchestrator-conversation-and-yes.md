@@ -19,6 +19,6 @@ earlier: the session rotates daily (or is lost), and a message turn carried only
 - **The reply lists each call and its result.** The model writes its reply before the calls run,
   so the runner adds one line per `for_user` call (`` `POST /items/1/drop`: done `` or
   `refused (…)`) to the next reply in that message's channel.
-- **User-asked adds are outside the add cap.** The cap counts the orchestrator's own `add`
-  results; an add the approver asked for goes as `for_user` `POST /items`, which is theirs and not
-  counted (a test pins it). The skill says so.
+- **User-asked adds are the user's.** An add the approver asked for goes as `for_user`
+  `POST /items`: its actor is the approver, via the orchestrator (a test pins it). The add cap
+  this item first had to step around is gone (#33, `2026-12-23-no-add-cap.md`).

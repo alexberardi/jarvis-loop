@@ -154,7 +154,8 @@ func TestVerifyFailsBackToBuild(t *testing.T) {
 // instead of a tail of ok lines (#531).
 func TestVerifyFailKeepsFailWindow(t *testing.T) {
 	g := newRig(t, fakeclaude.Good)
-	g.verifyRepo(VerifyStep{Name: "race tests", Run: `echo "--- FAIL: TestSIPBind (0.01s)"
+	g.verifyRepo(VerifyStep{Name: "race tests", Run: `test -f feature.txt || exit 0 # passes on the base: the change's failure
+echo "--- FAIL: TestSIPBind (0.01s)"
 echo "    sip_test.go:42: bind 127.0.0.66: operation not permitted"
 i=1; while [ $i -le 120 ]; do printf 'ok  \tgithub.com/alexberardi/jarvis-server/internal/modules/longish/package/path/number%03d\t(cached) with some extra -race flags making the line long\n' $i; i=$((i+1)); done
 exit 1`})
@@ -199,7 +200,7 @@ exit 1`})
 // What verify.md holds: each failure's step, result, commit and output.
 func TestVerifyNotesForTheNextBuild(t *testing.T) {
 	g := newRig(t, fakeclaude.Good)
-	g.verifyRepo(VerifyStep{Name: "lint", Run: `echo "src/x.ts:3 unused import"; exit 1`})
+	g.verifyRepo(VerifyStep{Name: "lint", Run: `test -f feature.txt || exit 0; echo "src/x.ts:3 unused import"; exit 1`})
 	id := g.toBuild("Add a feature")
 	g.runOnce()
 	cl, err := g.r.Client.Claim(g.ctx, "a", nil, []string{StageBuild})
@@ -616,8 +617,8 @@ func TestVerifyRetriesAnEnvironmentFailureOnce(t *testing.T) {
 			pipeline.Build, "down loop-1\ndown loop-1-verify\ntry\ndown loop-1\ndown loop-1-verify\ntry\n", ""},
 		"setup failed twice": {`echo try >> "$L"; echo "FAIL x [setup failed]"; exit 1`,
 			pipeline.Build, "down loop-1\ndown loop-1-verify\ntry\ndown loop-1\ndown loop-1-verify\ntry\n", ""},
-		"real failure": {`echo try >> "$L"; echo "FAIL: TestHome"; exit 1`,
-			pipeline.Build, "down loop-1\ndown loop-1-verify\ntry\n", ""},
+		"real failure": {`echo try >> "$L"; test -f feature.txt || exit 0; echo "FAIL: TestHome"; exit 1`,
+			pipeline.Build, "down loop-1\ndown loop-1-verify\ntry\ndown loop-1\ndown loop-1-verify\ntry\n", ""}, // the second: on the base, which passes
 	} {
 		t.Run(name, func(t *testing.T) {
 			g := newRig(t, fakeclaude.Good)
@@ -699,5 +700,179 @@ func TestUseBaseFiles(t *testing.T) {
 	write("tools/shoot", "edited after the commit\n")
 	if _, err := r.useBaseFiles(context.Background(), ru, head, paths); err == nil {
 		t.Fatal("a trusted file that differs from the head was swapped")
+	}
+}
+
+// redMainStep is a race-suite step that fails TestCameraHLS on main (and so on every change), and
+// TestNew too on a change when extra is set; each run appends its directory's name to runs.
+func (g *rig) redMainStep(extra bool) (runs string) {
+	g.t.Helper()
+	// Not under the work root: the fence keeps it read-only for steps (only the shim lets it through).
+	dir := g.t.TempDir()
+	g.r.Cfg.VerifyWritable = append(g.r.Cfg.VerifyWritable, dir)
+	runs = filepath.Join(dir, "runs.txt")
+	more := ""
+	if extra {
+		more = `test -f feature.txt && echo "--- FAIL: TestNew (0.01s)"; `
+	}
+	g.verifyRepo(VerifyStep{Name: "race tests", Run: `basename "$PWD" >> ` + shellQuote(runs) + `; ` + more +
+		`echo "--- FAIL: TestCameraHLS (0.50s)"; printf 'FAIL\tex/camera\t0.6s\n'; exit 1`})
+	return runs
+}
+
+// A verify step that fails on the change and the same way on its merge base is main's failure:
+// the item goes on to its PR with the step "passed (fails on main too: …)", the base's log as
+// evidence, and loopd files one P1 finding. A second item on the same base takes the runner's
+// cached base result (no second base run) and reuses the finding; nothing goes to the user (#24).
+func TestVerifyFailsOnMainTooGoesOnToItsPR(t *testing.T) {
+	g := newRig(t, fakeclaude.Good)
+	runs := g.redMainStep(false)
+	id := g.toBuild("Add a feature")
+	g.runOnce()
+	d := g.item(id)
+	if d.Item.Stage != pipeline.Review || d.Item.BounceCount != 0 || d.Item.PR != 7 {
+		t.Fatalf("stage %s bounces %d pr %d (question %q); log:\n%s", d.Item.Stage, d.Item.BounceCount, d.Item.PR, d.Item.Question, g.logs.String())
+	}
+	if got := g.read(runs); got != "1-build\n1-verify-base\n" {
+		t.Fatalf("runs:\n%s", got)
+	}
+	status := "passed (fails on main too: TestCameraHLS, ex/camera; exit 1, 0s)"
+	if body := g.prs.bodies[7]; !strings.Contains(body, "- race tests: "+status+"; `verify-1-race-tests.log`, `verify-1-race-tests-base.log`") {
+		t.Errorf("PR body:\n%s", body)
+	}
+	ev := g.advanced(id)
+	red, _ := ev.Data["red_main_item"].(float64)
+	if ev.Outcome != "pr_opened" || ev.Data[pipeline.FieldFailsOnMain] != "TestCameraHLS, ex/camera" || ev.Data[pipeline.FieldFailsOnMainSteps] != `"race tests"` ||
+		ev.Data[pipeline.FieldFailsOnMainLog] != "verify-1-race-tests-base.log" || len(fmt.Sprint(ev.Data[pipeline.FieldFailsOnMainSHA])) != 40 || red == 0 {
+		t.Fatalf("event %s %+v", ev.Outcome, ev.Data)
+	}
+	f := g.item(int64(red))
+	if f.Item.Priority != "P1" || f.Item.Source != "finding" || !strings.HasPrefix(f.Item.Title, "main red on runner ") ||
+		!strings.HasSuffix(f.Item.Title, " in alex/demo: TestCameraHLS, ex/camera") {
+		t.Fatalf("finding %+v", f.Item)
+	}
+	var base string
+	for _, e := range d.Evidence {
+		if e.Name == "verify-1-race-tests-base.log" {
+			base = e.Label
+		}
+	}
+	if base == "" {
+		t.Fatalf("no base log in the evidence: %+v", d.Evidence)
+	}
+	if _, err := os.Stat(filepath.Join(g.r.Cfg.WorkRoot, "1-verify-base")); err == nil {
+		t.Error("the base checkout is left behind")
+	}
+
+	// The finding (P1) would be triaged first: park it, still open, with a question.
+	c, err := g.st.Claim(g.ctx, "devbox", pipeline.ClaimRequest{Runner: "devbox", Agent: "triager", Stages: []pipeline.Stage{pipeline.Triage}})
+	if err != nil || c == nil || c.Item.ID != int64(red) {
+		t.Fatalf("finding's triage claim %v %v", c, err)
+	}
+	if _, err := g.st.Advance(g.ctx, "devbox", c.Item.ID, pipeline.Question, map[string]string{"question": "parked"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	// The second item: the same merge base, so the cached result, and the same finding.
+	id2 := g.toBuild("Add another feature")
+	g.runOnce()
+	if d := g.item(id2); d.Item.Stage != pipeline.Review {
+		t.Fatalf("second item: %s (question %q); log:\n%s", d.Item.Stage, d.Item.Question, g.logs.String())
+	}
+	if got := g.read(runs); got != fmt.Sprintf("1-build\n1-verify-base\n%d-build\n", id2) {
+		t.Fatalf("runs after the second item (want no second base run):\n%s", got)
+	}
+	ev2 := g.advanced(id2)
+	if ev2.Data["red_main_item"] != red || ev2.Data["red_main_reused"] != true {
+		t.Fatalf("second item's event %+v (finding %v)", ev2.Data, red)
+	}
+}
+
+// A change that fails more than main does is the change's: verify fails as before.
+func TestVerifyFailsMoreThanMainIsTheChanges(t *testing.T) {
+	g := newRig(t, fakeclaude.Good)
+	runs := g.redMainStep(true)
+	id := g.toBuild("Add a feature")
+	g.runOnce()
+	d := g.item(id)
+	if d.Item.Stage != pipeline.Build || d.Item.BounceCount != 1 || d.Item.PR != 0 {
+		t.Fatalf("stage %s bounces %d pr %d; log:\n%s", d.Item.Stage, d.Item.BounceCount, d.Item.PR, g.logs.String())
+	}
+	if got := g.read(runs); got != "1-build\n1-verify-base\n" {
+		t.Fatalf("runs:\n%s", got)
+	}
+	ev := g.advanced(id)
+	if ev.Outcome != "verify_failed" || ev.Data["reason"] != `Runner verify "race tests" failed (exit 1, 0s); nothing was pushed` {
+		t.Fatalf("event %s %+v", ev.Outcome, ev.Data)
+	}
+}
+
+// What a failed step's output says failed, and the status of one that fails on main too.
+func TestFailingNamesAndFailsOnMainStatus(t *testing.T) {
+	for log, want := range map[string]string{
+		"--- FAIL: TestA (0.1s)\n    --- FAIL: TestA/sub (0.0s)\nFAIL\tex/a\t0.2s\nok  \tex/b\t0.1s\n": "TestA, TestA/sub, ex/a",
+		// go test's -timeout: the hung test and its package.
+		"ok  \tex/b\t0.1s\npanic: test timed out after 10m0s\nrunning tests:\n\tTestOpenSoundNear (10m0s)\n\ngoroutine 1 [running]:\nFAIL\tex/desktop\t600.1s\n": "TestOpenSoundNear, ex/desktop",
+		"FAIL\tex/c [build failed]\n": "ex/c",
+		// Nothing named (a plain exit, the step's own timeout): the step.
+		"lint: 3 problems\n": "race tests",
+	} {
+		if got := strings.Join(failingNames(log, "race tests"), ", "); got != want {
+			t.Errorf("failingNames(%q) = %q, want %q", log, got, want)
+		}
+	}
+	v := VerifyResult{Name: "race tests", TimedOut: true, Seconds: 600, FailsOnBase: []string{"race tests"}}
+	if !v.Passed() || v.Status() != "passed (fails on main too: race tests; timed out after 10m 00s)" {
+		t.Errorf("timed out on both sides: passed %v, %q", v.Passed(), v.Status())
+	}
+}
+
+// A change failure that names nothing matches the base only when it is the same kind of failure
+// (#24 review): a lint error on the change is not main's step timeout.
+func TestSameFailure(t *testing.T) {
+	step := "race tests"
+	timedOut := baseRun{Failing: []string{step}, TimedOut: true}
+	exit1 := baseRun{Failing: []string{step}, ExitCode: 1}
+	named := baseRun{Failing: []string{"TestCameraHLS", "ex/camera"}, ExitCode: 1}
+	for _, c := range []struct {
+		name string
+		b    baseRun
+		res  VerifyResult
+		log  string
+		want bool
+	}{
+		{"timed out on both sides", timedOut, VerifyResult{TimedOut: true}, "", true},
+		{"base timed out, change lint exit 1", timedOut, VerifyResult{ExitCode: 1}, "lint: 3 problems\n", false},
+		{"base exit 1, change timed out", exit1, VerifyResult{TimedOut: true}, "", false},
+		{"same exit, nothing named", exit1, VerifyResult{ExitCode: 1}, "lint: 3 problems\n", true},
+		{"other exit, nothing named", exit1, VerifyResult{ExitCode: 2}, "vet: x.go:3: unused\n", false},
+		{"cached before the kind was stored", baseRun{Failing: []string{step}}, VerifyResult{ExitCode: 1}, "", false},
+		{"same tests named", named, VerifyResult{ExitCode: 1}, "--- FAIL: TestCameraHLS (0.5s)\n", true},
+		{"a test main passes", named, VerifyResult{ExitCode: 1}, "--- FAIL: TestNew (0.5s)\n", false},
+		{"base passed", baseRun{Passed: true}, VerifyResult{ExitCode: 1}, "", false},
+	} {
+		if got := sameFailure(c.b, c.res, failingNames(c.log, step), step); got != c.want {
+			t.Errorf("%s: sameFailure = %v, want %v", c.name, got, c.want)
+		}
+	}
+}
+
+// The base run gets the step's full timeout, so it runs only when that much of the run's cap is
+// left after the head (#24 review); otherwise the step stays failed.
+func TestBaseRunFits(t *testing.T) {
+	now := time.Date(2026, 12, 22, 10, 0, 0, 0, time.UTC)
+	for _, c := range []struct {
+		name     string
+		deadline time.Time
+		want     bool
+	}{
+		{"no cap", time.Time{}, true},
+		{"35m left for a 30m step", now.Add(35 * time.Minute), true},
+		{"exactly 30m left", now.Add(30 * time.Minute), true},
+		{"5m left after a 30m head timeout", now.Add(5 * time.Minute), false},
+		{"past the deadline", now.Add(-time.Minute), false},
+	} {
+		if got := baseRunFits(c.deadline, now, 30*time.Minute); got != c.want {
+			t.Errorf("%s: baseRunFits = %v, want %v", c.name, got, c.want)
+		}
 	}
 }

@@ -12,7 +12,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/alexberardi/jarvis-loop/internal/pipeline"
 	"github.com/alexberardi/jarvis-loop/internal/slack"
 	"github.com/alexberardi/jarvis-loop/internal/store"
 )
@@ -364,9 +363,9 @@ func TestOrchestratorNightClass(t *testing.T) {
 	e := newEnv(t)
 	b := e.addItem("b")
 	e.refused(orchTok, "POST", "/orchestrator/escalations", map[string]any{"item_id": b, "text": "scope", "recommendation": "doc-only",
-		"reason": "r", "class": "ticket_limit"}, 400, "invalid_field")
+		"reason": "r", "class": "merge"}, 400, "invalid_field")
 	e.refused(userTok, "PUT", "/control", map[string]any{"night_shift": "sometimes"}, 400, "invalid_field")
-	e.do(userTok, "PUT", "/control", map[string]any{"night_shift": "auto", "night_classes_off": []string{"ticket_limit"}}, 200, nil)
+	e.do(userTok, "PUT", "/control", map[string]any{"night_shift": "auto", "night_classes_off": []string{"bounce_limit"}}, 200, nil)
 	e.do(orchTok, "POST", "/orchestrator/escalations", map[string]any{"item_id": b, "text": "scope", "recommendation": "doc-only",
 		"reason": "r", "class": "scope_choice", "deferred": "the code"}, 201, nil)
 	if _, _, data := e.newest(b); data["class"] != "scope_choice" || data["deferred"] != "the code" {
@@ -378,21 +377,16 @@ func TestOrchestratorNightClass(t *testing.T) {
 		On         *bool    `json:"on"`
 	}
 	e.do(orchTok, "GET", "/night", nil, 200, &n)
-	if n.Mode != "auto" || len(n.ClassesOff) != 1 || n.ClassesOff[0] != "ticket_limit" || n.On == nil {
+	if n.Mode != "auto" || len(n.ClassesOff) != 1 || n.ClassesOff[0] != "bounce_limit" || n.On == nil {
 		t.Fatalf("night %+v", n)
 	}
 }
 
-// The orchestrator's daily add cap is for its own filings: an add the approver asked for in Slack
-// goes to POST /items on behalf of their message, as theirs, and the cap does not count or stop it.
-func TestUserAskedAddOutsideOrchCap(t *testing.T) {
+// An add the approver asked for in Slack goes to POST /items on behalf of their message: it is
+// theirs (actor the approver, via the orchestrator), not one of the orchestrator's own filings.
+func TestUserAskedAddIsTheUsers(t *testing.T) {
 	e := newEnv(t)
 	ctx := context.Background()
-	for i := range pipeline.OrchAddsPerDay {
-		e.do(orchTok, "POST", "/orchestrator/items", map[string]any{"title": fmt.Sprintf("finding %d", i), "repo": "jarvis-server",
-			"signature": "sig " + strings.Repeat("x", i+1), "reason": "r"}, 201, nil)
-	}
-	e.refused(orchTok, "POST", "/orchestrator/items", map[string]any{"title": "one more", "repo": "jarvis-server", "signature": "sig y", "reason": "r"}, 409, "limit")
 	if err := e.store.RecordSlackMessage(ctx, "DORCH", "200.1", slack.Approver, "yes, file it"); err != nil {
 		t.Fatal(err)
 	}
@@ -411,7 +405,7 @@ func TestUserAskedAddOutsideOrchCap(t *testing.T) {
 	defer resp.Body.Close()
 	if resp.StatusCode != 201 {
 		raw, _ := io.ReadAll(resp.Body)
-		t.Fatalf("user-asked add over the cap: %d %s", resp.StatusCode, raw)
+		t.Fatalf("user-asked add: %d %s", resp.StatusCode, raw)
 	}
 	json.NewDecoder(resp.Body).Decode(&it)
 	d := e.get(it.ID)
