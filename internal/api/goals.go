@@ -8,7 +8,8 @@ import (
 )
 
 // Goals (store/goals.go): anyone who reads the board reads them; every change is the user's
-// token's alone (the routes below, and store/goalauth.go again in the store).
+// token's alone (the routes below, and store/goalauth.go again in the store). Approving, editing
+// and removing by number name the list the user saw (sha256, at least pipeline.ShortSHA of it).
 
 func (s *server) listGoals(w http.ResponseWriter, r *http.Request) {
 	list, err := s.st.Goals(r.Context(), r.URL.Query().Get("all") != "1")
@@ -30,12 +31,13 @@ func (s *server) getGoal(w http.ResponseWriter, r *http.Request) {
 
 func (s *server) approveGoal(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		Manual []int `json:"manual"`
+		SHA256 string `json:"sha256"`
+		Manual []int  `json:"manual"`
 	}
 	if !decode(w, r, &body) {
 		return
 	}
-	g, err := s.st.ApproveGoal(r.Context(), PrincipalFrom(r.Context()).Actor(), r.PathValue("feature"), body.Manual)
+	g, err := s.st.ApproveGoal(r.Context(), PrincipalFrom(r.Context()).Actor(), r.PathValue("feature"), body.SHA256, body.Manual)
 	if err != nil {
 		s.fail(w, err)
 		return
@@ -70,11 +72,14 @@ func (s *server) editScenario(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	var e pipeline.ScenarioEdit
-	if !decode(w, r, &e) {
+	var body struct {
+		pipeline.ScenarioEdit
+		SHA256 string `json:"sha256"`
+	}
+	if !decode(w, r, &body) {
 		return
 	}
-	g, err := s.st.EditScenario(r.Context(), PrincipalFrom(r.Context()).Actor(), r.PathValue("feature"), n, e)
+	g, err := s.st.EditScenario(r.Context(), PrincipalFrom(r.Context()).Actor(), r.PathValue("feature"), body.SHA256, n, body.ScenarioEdit)
 	if err != nil {
 		s.fail(w, err)
 		return
@@ -87,7 +92,7 @@ func (s *server) removeScenario(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	g, err := s.st.RemoveScenario(r.Context(), PrincipalFrom(r.Context()).Actor(), r.PathValue("feature"), n)
+	g, err := s.st.RemoveScenario(r.Context(), PrincipalFrom(r.Context()).Actor(), r.PathValue("feature"), r.URL.Query().Get("sha256"), n)
 	if err != nil {
 		s.fail(w, err)
 		return

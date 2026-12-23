@@ -308,3 +308,19 @@ func TestPlanTurnFailures(t *testing.T) {
 		t.Fatalf("turn %+v\n%s", last, g.logs.String())
 	}
 }
+
+// A plan persona is told whether a new scenario list would apply.
+func TestPlanGoalLabel(t *testing.T) {
+	for _, c := range []struct {
+		g    pipeline.Goal
+		want string
+	}{
+		{pipeline.Goal{Feature: "f", Status: pipeline.GoalAwaiting}, "send `scenarios` again only to change it"},
+		{pipeline.Goal{Feature: "f", Status: pipeline.GoalApproved}, "approved: only the user changes its scenarios, so leave `scenarios` out"},
+		{pipeline.Goal{Feature: "f", Status: pipeline.GoalAwaiting, UserEdited: true}, "changed by the user by hand"},
+	} {
+		if got := planGoalLabel(c.g); !strings.Contains(got, c.want) {
+			t.Errorf("%+v: %q", c.g, got)
+		}
+	}
+}

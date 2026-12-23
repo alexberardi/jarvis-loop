@@ -559,18 +559,27 @@ func (s *Store) PlanTurnResult(ctx context.Context, runnerName string, planID, t
 		}
 		now := s.clock.Now()
 		o := pipeline.ApplyTurnResult(p, t, r, latest, s.Repos(), now)
-		o.Plan.UpdatedAt = now
-		// The scenarios draft the feature's goal; once the user approved it, the turn is refused
-		// with why (only the user changes an approved goal's scenarios).
+		// The scenarios draft the feature's goal. Once the user approved it or changed it by hand,
+		// they are ignored with a note (the turn's documents still count); any other refusal fails
+		// the turn and leaves the plan as it was, but for the session.
+		ignoredScenarios := ""
 		if o.Failed == "" && len(o.Scenarios) > 0 {
 			if err := s.draftGoal(tx, actor, p, o.Scenarios, now); err != nil {
 				var pe *pipeline.Error
-				if !errors.As(err, &pe) {
+				switch {
+				case !errors.As(err, &pe):
 					return err
+				case pe.Code == pipeline.CodeGoalLocked:
+					ignoredScenarios = pe.Message
+					o.Ignored = append(o.Ignored, "scenarios")
+				default:
+					sess := o.Plan
+					o = pipeline.TurnOutcome{Plan: p, Failed: "scenarios: " + pe.Message}
+					o.Plan.ProductSession, o.Plan.EngineeringSession = sess.ProductSession, sess.EngineeringSession
 				}
-				o.Failed = "scenarios: " + pe.Message
 			}
 		}
+		o.Plan.UpdatedAt = now
 		if err := savePlan(tx, o.Plan); err != nil {
 			return err
 		}
@@ -599,6 +608,9 @@ func (s *Store) PlanTurnResult(ctx context.Context, runnerName string, planID, t
 			}
 		}
 		t.Status, t.Reply, t.Ready = pipeline.TurnDone, strings.TrimSpace(r.Reply), o.Ready
+		if ignoredScenarios != "" {
+			t.Reply += "\n\n(The scenarios in this turn were not applied: " + ignoredScenarios + ".)"
+		}
 		if err := endPlanLease(tx, l.ID, now, "done"); err != nil {
 			return err
 		}
@@ -606,6 +618,9 @@ func (s *Store) PlanTurnResult(ctx context.Context, runnerName string, planID, t
 			return err
 		}
 		data["ready"] = o.Ready
+		if ignoredScenarios != "" {
+			data["scenarios_ignored"] = ignoredScenarios
+		}
 		if len(o.Ignored) > 0 {
 			data["ignored"] = o.Ignored
 		}

@@ -9,6 +9,8 @@ import (
 	"github.com/alexberardi/jarvis-loop/internal/pipeline"
 )
 
+const goalBlueprint = "# Blueprint v3\n\n## Pieces\n\n### 1. Table\n- repo: " + planRepo + "\n\nThe table.\n"
+
 func scenario(title, surface string) pipeline.Scenario {
 	return pipeline.Scenario{Title: title, Actors: "Sam", Steps: "Sam opens it", Expect: "it is there", Surface: surface}
 }
@@ -46,21 +48,43 @@ func TestGoalFromPlanTurnLocksOnApproval(t *testing.T) {
 		t.Fatal("redraft announced again")
 	}
 
-	if g, err = s.ApproveGoal(ctx, user, "pantry-list", []int{3}); err != nil || g.Status != pipeline.GoalApproved || g.Scenarios[2].Surface != pipeline.SurfaceManual || g.ApprovedBy != user {
+	if g, err = s.ApproveGoal(ctx, user, "pantry-list", g.ScenariosSHA[:pipeline.ShortSHA], []int{3}); err != nil || g.Status != pipeline.GoalApproved || g.Scenarios[2].Surface != pipeline.SurfaceManual || g.ApprovedBy != user {
 		t.Fatalf("approve %+v %v", g, err)
 	}
 
-	// After approval an agent's draft fails its turn, and the list is unchanged.
+	// After approval an agent's scenarios are ignored with a note; the turn's blueprint still counts.
 	if _, err := s.PlanMessage(ctx, user, p.ID, "again"); err != nil {
 		t.Fatal(err)
 	}
 	c = claimTurn(t, s, "agent-1")
-	turn := result(t, s, c, pipeline.TurnResult{Reply: "draft 3", Scenarios: []pipeline.Scenario{scenario("only one", "web")}})
-	if turn.Status != pipeline.TurnFailed || !strings.Contains(turn.Error, "goal pantry-list is approved: only the user changes its scenarios") {
+	turn := result(t, s, c, pipeline.TurnResult{Reply: "draft 3", Blueprint: goalBlueprint, Scenarios: []pipeline.Scenario{scenario("only one", "web")}})
+	if turn.Status != pipeline.TurnDone || !strings.Contains(turn.Reply, "draft 3\n\n(The scenarios in this turn were not applied: goal pantry-list is approved: only the user changes its scenarios.)") {
 		t.Fatalf("turn after approval %+v", turn)
 	}
 	if g, _ = s.Goal(ctx, "pantry-list"); len(g.Scenarios) != 3 || g.Status != pipeline.GoalApproved {
 		t.Fatalf("approved goal changed: %+v", g)
+	}
+	if d, _ := s.GetPlanDoc(ctx, p.ID, pipeline.DocBlueprint, 0); d.Markdown != goalBlueprint {
+		t.Fatalf("the blueprint of the turn was lost: %+v", d)
+	}
+	last := evs[len(evs)-1]
+	if last.Kind != "plan_turn_done" || last.Data["scenarios_ignored"] != "goal pantry-list is approved: only the user changes its scenarios" {
+		t.Fatalf("event %+v", last)
+	}
+}
+
+// A failed draft leaves the plan as it was, but for the session.
+func TestGoalDraftWithNoFeatureFailsCleanly(t *testing.T) {
+	s, _ := openPlans(t)
+	p := newPlan(t, s, "!!!", "")
+	c := claimTurn(t, s, "agent-1")
+	turn := result(t, s, c, pipeline.TurnResult{Reply: "x", Brief: "a brief", Repos: []string{"alexberardi/jarvis-server"}, SessionID: "sess-p", Scenarios: []pipeline.Scenario{scenario("a", "web")}})
+	if turn.Status != pipeline.TurnFailed || !strings.Contains(turn.Error, "no feature name") {
+		t.Fatalf("turn %+v", turn)
+	}
+	d, _ := s.GetPlan(context.Background(), p.ID)
+	if d.Plan.ProductSession != "sess-p" || !slices.Equal(d.Plan.Repos, p.Repos) || len(d.Docs) != 0 {
+		t.Fatalf("plan after the failed turn %+v docs %+v", d.Plan, d.Docs)
 	}
 }
 
@@ -85,13 +109,13 @@ func TestGoalChangesAreTheUsersAlone(t *testing.T) {
 		{"orchestrator acting for the user", via, user},
 	} {
 		for name, f := range map[string]func() error{
-			"approve": func() error { _, err := s.ApproveGoal(who.ctx, who.actor, "alarms", nil); return err },
+			"approve": func() error { _, err := s.ApproveGoal(who.ctx, who.actor, "alarms", g.ScenariosSHA, nil); return err },
 			"edit": func() error {
-				_, err := s.EditScenario(who.ctx, who.actor, "alarms", 1, pipeline.ScenarioEdit{Steps: &steps})
+				_, err := s.EditScenario(who.ctx, who.actor, "alarms", g.ScenariosSHA, 1, pipeline.ScenarioEdit{Steps: &steps})
 				return err
 			},
 			"add":    func() error { _, err := s.AddScenario(who.ctx, who.actor, "alarms", scenario("x", "web")); return err },
-			"remove": func() error { _, err := s.RemoveScenario(who.ctx, who.actor, "alarms", 1); return err },
+			"remove": func() error { _, err := s.RemoveScenario(who.ctx, who.actor, "alarms", g.ScenariosSHA, 1); return err },
 			"drop":   func() error { _, err := s.DropGoal(who.ctx, who.actor, "alarms"); return err },
 		} {
 			if err := f(); code(err) != CodeNotUser {
@@ -104,16 +128,19 @@ func TestGoalChangesAreTheUsersAlone(t *testing.T) {
 	}
 
 	// The user's own changes, before and after approval; then the counts of the feature's items.
-	if g, err = s.ApproveGoal(ctx, user, "alarms", nil); err != nil || g.Status != pipeline.GoalApproved {
+	if _, err := s.ApproveGoal(ctx, user, "alarms", "000000000000", nil); code(err) != pipeline.CodeSHAMismatch {
+		t.Fatalf("approve with another list's hash: %v", err)
+	}
+	if g, err = s.ApproveGoal(ctx, user, "alarms", g.ScenariosSHA, nil); err != nil || g.Status != pipeline.GoalApproved {
 		t.Fatalf("approve %+v %v", g, err)
 	}
-	if g, err = s.EditScenario(ctx, user, "alarms", 1, pipeline.ScenarioEdit{Steps: &steps}); err != nil || g.Scenarios[0].Steps != "x" || g.Status != pipeline.GoalApproved {
+	if g, err = s.EditScenario(ctx, user, "alarms", g.ScenariosSHA, 1, pipeline.ScenarioEdit{Steps: &steps}); err != nil || g.Scenarios[0].Steps != "x" || g.Status != pipeline.GoalApproved {
 		t.Fatalf("edit %+v %v", g, err)
 	}
 	if g, err = s.AddScenario(ctx, user, "alarms", scenario("snooze", "mobile")); err != nil || len(g.Scenarios) != 2 {
 		t.Fatalf("add %+v %v", g, err)
 	}
-	if g, err = s.RemoveScenario(ctx, user, "alarms", 1); err != nil || len(g.Scenarios) != 1 || g.Scenarios[0].Title != "snooze" {
+	if g, err = s.RemoveScenario(ctx, user, "alarms", g.ScenariosSHA, 1); err != nil || len(g.Scenarios) != 1 || g.Scenarios[0].Title != "snooze" {
 		t.Fatalf("remove %+v %v", g, err)
 	}
 	for _, f := range []string{"alarms", "other"} {
@@ -128,7 +155,7 @@ func TestGoalChangesAreTheUsersAlone(t *testing.T) {
 	if err != nil || len(snap.Goals) != 1 || snap.Goals[0] != (OrchSnapGoal{Feature: "alarms", Title: "alarms", Status: "approved", Scenarios: 1, ItemsTotal: 1}) {
 		t.Fatalf("snapshot goals %+v %v", snap.Goals, err)
 	}
-	if _, err := s.EditScenario(ctx, user, "nope", 1, pipeline.ScenarioEdit{Steps: &steps}); code(err) != CodeNotFound {
+	if _, err := s.EditScenario(ctx, user, "nope", g.ScenariosSHA, 1, pipeline.ScenarioEdit{Steps: &steps}); code(err) != CodeNotFound {
 		t.Fatalf("edit of no goal: %v", err)
 	}
 	if g, err = s.DropGoal(ctx, user, "alarms"); err != nil || g.Status != pipeline.GoalDropped {

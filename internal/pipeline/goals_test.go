@@ -68,42 +68,61 @@ func TestGoalDraftAndLock(t *testing.T) {
 func TestGoalUserChanges(t *testing.T) {
 	now := time.Unix(100, 0)
 	g, _, _ := ApplyGoalDraft(nil, "alarms", "Alarms", 0, []Scenario{sc("a", "web"), sc("b", "mobile"), sc("c", "node")}, now)
+	sha := ScenariosSHA(g.Scenarios)
+	short := sha[:ShortSHA]
 
-	if _, err := ApplyGoalApprove(g, []int{4}, "user:alex", now); err == nil {
+	// The approval names the list the user saw.
+	for _, bad := range []struct{ sha, code string }{{"", CodeMissingField}, {sha[:ShortSHA-1], CodeSHAMismatch}, {ScenariosSHA(nil)[:ShortSHA], CodeSHAMismatch}} {
+		if _, err := ApplyGoalApprove(g, bad.sha, nil, "user:alex", now); err == nil || err.(*Error).Code != bad.code {
+			t.Errorf("approve with %q: %v", bad.sha, err)
+		}
+	}
+	redrafted, _, _ := ApplyGoalDraft(&g, "alarms", "Alarms", 0, []Scenario{sc("x", "web")}, now)
+	if _, err := ApplyGoalApprove(redrafted, short, nil, "user:alex", now); err == nil || !strings.Contains(err.Error(), "changed since you saw them") {
+		t.Fatalf("approved a redrafted list with the old hash: %v", err)
+	}
+	if _, err := ApplyGoalApprove(g, short, []int{4}, "user:alex", now); err == nil {
 		t.Fatal("manual 4 of 3 accepted")
 	}
-	a, err := ApplyGoalApprove(g, []int{2}, "user:alex", now)
-	if err != nil || a.Status != GoalApproved || a.ApprovedBy != "user:alex" || a.ApprovedAt == nil || a.Scenarios[1].Surface != SurfaceManual || g.Scenarios[1].Surface != "mobile" {
+	a, err := ApplyGoalApprove(g, strings.ToUpper(short), []int{2}, "user:alex", now)
+	if err != nil || a.Status != GoalApproved || a.ApprovedBy != "user:alex" || a.ApprovedAt == nil || a.Scenarios[1].Surface != SurfaceManual || g.Scenarios[1].Surface != "mobile" || a.UserEdited {
 		t.Fatalf("approve: %+v %v", a, err)
 	}
+	as := ScenariosSHA(a.Scenarios)
 	// A manual scenario keeps manual through an edit of its text, loses it on a surface change, and
-	// no edit makes one manual.
+	// no edit makes one manual. Edits name the list too.
 	steps := "new steps"
-	e, err := ApplyGoalEdit(a, 2, ScenarioEdit{Steps: &steps}, now)
-	if err != nil || e.Scenarios[1].Surface != SurfaceManual || e.Scenarios[1].Steps != "new steps" {
-		t.Fatalf("edit keeps manual: %+v %v", e.Scenarios[1], err)
+	if _, err := ApplyGoalEdit(a, sha, 2, ScenarioEdit{Steps: &steps}, now); err == nil || err.(*Error).Code != CodeSHAMismatch {
+		t.Fatalf("edit with the pre-approval hash: %v", err)
+	}
+	e, err := ApplyGoalEdit(a, as, 2, ScenarioEdit{Steps: &steps}, now)
+	if err != nil || e.Scenarios[1].Surface != SurfaceManual || e.Scenarios[1].Steps != "new steps" || !e.UserEdited {
+		t.Fatalf("edit keeps manual: %+v %v", e, err)
 	}
 	man, web := "manual", "web"
-	if _, err := ApplyGoalEdit(a, 1, ScenarioEdit{Surface: &man}, now); err == nil {
+	if _, err := ApplyGoalEdit(a, as, 1, ScenarioEdit{Surface: &man}, now); err == nil {
 		t.Fatal("an edit made a scenario manual")
 	}
-	if _, err := ApplyGoalEdit(a, 2, ScenarioEdit{Surface: &man}, now); err == nil {
+	if _, err := ApplyGoalEdit(a, as, 2, ScenarioEdit{Surface: &man}, now); err == nil {
 		t.Fatal("an edit set manual again (only approval does)")
 	}
-	if e, err = ApplyGoalEdit(a, 2, ScenarioEdit{Surface: &web}, now); err != nil || e.Scenarios[1].Surface != "web" {
+	if e, err = ApplyGoalEdit(a, as, 2, ScenarioEdit{Surface: &web}, now); err != nil || e.Scenarios[1].Surface != "web" {
 		t.Fatalf("surface change: %+v %v", e.Scenarios[1], err)
 	}
-	if _, err := ApplyGoalEdit(a, 9, ScenarioEdit{Steps: &steps}, now); err == nil {
+	if _, err := ApplyGoalEdit(a, as, 9, ScenarioEdit{Steps: &steps}, now); err == nil {
 		t.Fatal("edit of scenario 9 accepted")
 	}
 	if _, err := ApplyGoalAdd(a, sc("d", "manual"), now); err == nil {
 		t.Fatal("a manual scenario added")
 	}
 	ad, err := ApplyGoalAdd(a, sc("d", "voice"), now)
-	if err != nil || len(ad.Scenarios) != 4 || ad.Scenarios[3].N != 4 {
-		t.Fatalf("add: %+v %v", ad.Scenarios, err)
+	if err != nil || len(ad.Scenarios) != 4 || ad.Scenarios[3].N != 4 || !ad.UserEdited {
+		t.Fatalf("add: %+v %v", ad, err)
 	}
-	r, err := ApplyGoalRemove(ad, 1, now)
+	if _, err := ApplyGoalRemove(ad, as, 1, now); err == nil {
+		t.Fatal("removed by number from a list the user did not see")
+	}
+	r, err := ApplyGoalRemove(ad, ScenariosSHA(ad.Scenarios), 1, now)
 	if err != nil || len(r.Scenarios) != 3 || r.Scenarios[0].Title != "b" || r.Scenarios[0].N != 1 || len(ad.Scenarios) != 4 {
 		t.Fatalf("remove: %+v %v", r.Scenarios, err)
 	}
@@ -111,19 +130,33 @@ func TestGoalUserChanges(t *testing.T) {
 	if err != nil || d.Status != GoalDropped {
 		t.Fatalf("drop: %+v %v", d, err)
 	}
+	ds := ScenariosSHA(d.Scenarios)
 	for name, f := range map[string]func() error{
-		"approve": func() error { _, err := ApplyGoalApprove(d, nil, "user:alex", now); return err },
-		"edit":    func() error { _, err := ApplyGoalEdit(d, 1, ScenarioEdit{Steps: &steps}, now); return err },
+		"approve": func() error { _, err := ApplyGoalApprove(d, ds, nil, "user:alex", now); return err },
+		"edit":    func() error { _, err := ApplyGoalEdit(d, ds, 1, ScenarioEdit{Steps: &steps}, now); return err },
 		"add":     func() error { _, err := ApplyGoalAdd(d, sc("e", "web"), now); return err },
-		"remove":  func() error { _, err := ApplyGoalRemove(d, 1, now); return err },
+		"remove":  func() error { _, err := ApplyGoalRemove(d, ds, 1, now); return err },
 		"drop":    func() error { _, err := ApplyGoalDrop(d, now); return err },
 	} {
 		if err := f(); err == nil || err.(*Error).Code != CodeGoalLocked {
 			t.Errorf("%s on a dropped goal: %v", name, err)
 		}
 	}
-	if _, err := ApplyGoalApprove(Goal{Feature: "x", Status: GoalDrafting}, nil, "user:alex", now); err == nil {
+	if _, err := ApplyGoalApprove(Goal{Feature: "x", Status: GoalDrafting}, "", nil, "user:alex", now); err == nil {
 		t.Fatal("approved a goal with no scenarios")
+	}
+}
+
+// A list the user changed by hand is no longer the agents' to replace, approved or not.
+func TestGoalDraftKeepsTheUsersList(t *testing.T) {
+	now := time.Unix(100, 0)
+	g, _, _ := ApplyGoalDraft(nil, "alarms", "Alarms", 0, []Scenario{sc("a", "web")}, now)
+	g, _ = ApplyGoalAdd(g, sc("mine", "web"), now)
+	if g.Status != GoalAwaiting {
+		t.Fatalf("%+v", g)
+	}
+	if _, _, err := ApplyGoalDraft(&g, "alarms", "Alarms", 0, []Scenario{sc("b", "web")}, now); err == nil || err.(*Error).Code != CodeGoalLocked || !strings.Contains(err.Error(), "by hand") {
+		t.Fatalf("redraft over the user's list: %v", err)
 	}
 }
 

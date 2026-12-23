@@ -36,15 +36,17 @@ type GoalView struct {
 	Items []GoalItem `json:"items"`
 	Done  int        `json:"items_done"`
 	Total int        `json:"items_total"`
+	// ScenariosSHA names the list (pipeline.ScenariosSHA): the user's approval and edits give it.
+	ScenariosSHA string `json:"scenarios_sha256"`
 }
 
-const goalCols = `feature, title, status, plan_id, scenarios, created_at, updated_at, COALESCE(approved_at, 0), approved_by`
+const goalCols = `feature, title, status, plan_id, scenarios, created_at, updated_at, COALESCE(approved_at, 0), approved_by, user_edited`
 
 func scanGoal(row scanner) (pipeline.Goal, error) {
 	var g pipeline.Goal
 	var sc string
 	var created, updated, approved int64
-	if err := row.Scan(&g.Feature, &g.Title, &g.Status, &g.PlanID, &sc, &created, &updated, &approved, &g.ApprovedBy); err != nil {
+	if err := row.Scan(&g.Feature, &g.Title, &g.Status, &g.PlanID, &sc, &created, &updated, &approved, &g.ApprovedBy, &g.UserEdited); err != nil {
 		return g, err
 	}
 	if err := json.Unmarshal([]byte(sc), &g.Scenarios); err != nil {
@@ -77,16 +79,18 @@ func saveGoal(tx *sql.Tx, g pipeline.Goal) error {
 	if g.ApprovedAt != nil {
 		approved = g.ApprovedAt.UnixNano()
 	}
-	_, err = tx.Exec(`INSERT INTO goals (feature, title, status, plan_id, scenarios, created_at, updated_at, approved_at, approved_by)
-		VALUES (?,?,?,?,?,?,?,?,?)
+	_, err = tx.Exec(`INSERT INTO goals (feature, title, status, plan_id, scenarios, created_at, updated_at, approved_at, approved_by, user_edited)
+		VALUES (?,?,?,?,?,?,?,?,?,?)
 		ON CONFLICT(feature) DO UPDATE SET title = excluded.title, status = excluded.status, plan_id = excluded.plan_id,
-		scenarios = excluded.scenarios, updated_at = excluded.updated_at, approved_at = excluded.approved_at, approved_by = excluded.approved_by`,
-		g.Feature, g.Title, string(g.Status), g.PlanID, string(sc), g.CreatedAt.UnixNano(), g.UpdatedAt.UnixNano(), approved, g.ApprovedBy)
+		scenarios = excluded.scenarios, updated_at = excluded.updated_at, approved_at = excluded.approved_at, approved_by = excluded.approved_by,
+		user_edited = excluded.user_edited`,
+		g.Feature, g.Title, string(g.Status), g.PlanID, string(sc), g.CreatedAt.UnixNano(), g.UpdatedAt.UnixNano(), approved, g.ApprovedBy, g.UserEdited)
 	return err
 }
 
 // draftGoal applies a plan turn's scenarios to the plan's feature's goal (pipeline.ApplyGoalDraft:
-// refused once the user approved it), as actor (the runner).
+// refused, code goal_locked, once the user approved it or changed it by hand), as actor (the
+// runner).
 func (s *Store) draftGoal(tx *sql.Tx, actor string, p pipeline.Plan, list []pipeline.Scenario, now time.Time) error {
 	feature := pipeline.FeatureSlug(p.Title)
 	have, err := loadGoal(tx, feature)
@@ -160,7 +164,7 @@ func (s *Store) Goal(ctx context.Context, feature string) (GoalView, error) {
 }
 
 func (s *Store) goalView(ctx context.Context, g pipeline.Goal) (GoalView, error) {
-	v := GoalView{Goal: g, Items: []GoalItem{}}
+	v := GoalView{Goal: g, Items: []GoalItem{}, ScenariosSHA: pipeline.ScenariosSHA(g.Scenarios)}
 	rows, err := s.r.QueryContext(ctx, `SELECT id, title, stage FROM items WHERE feature = ? AND stage != ? ORDER BY id`, g.Feature, string(pipeline.Closed))
 	if err != nil {
 		return v, err
@@ -222,17 +226,18 @@ func (s *Store) changeGoal(ctx context.Context, actor, feature, kind string, cre
 	return s.Goal(ctx, f)
 }
 
-// ApproveGoal approves the goal's scenarios, making the numbers in manual manual.
-func (s *Store) ApproveGoal(ctx context.Context, actor, feature string, manual []int) (GoalView, error) {
+// ApproveGoal approves the goal's scenarios, the list named by sha, making the numbers in manual
+// manual.
+func (s *Store) ApproveGoal(ctx context.Context, actor, feature, sha string, manual []int) (GoalView, error) {
 	return s.changeGoal(ctx, actor, feature, KindGoalApproved, false, func(g pipeline.Goal, now time.Time) (pipeline.Goal, error) {
-		return pipeline.ApplyGoalApprove(g, manual, actor, now)
+		return pipeline.ApplyGoalApprove(g, sha, manual, actor, now)
 	})
 }
 
-// EditScenario changes scenario n of the goal.
-func (s *Store) EditScenario(ctx context.Context, actor, feature string, n int, e pipeline.ScenarioEdit) (GoalView, error) {
+// EditScenario changes scenario n of the goal's list named by sha.
+func (s *Store) EditScenario(ctx context.Context, actor, feature, sha string, n int, e pipeline.ScenarioEdit) (GoalView, error) {
 	return s.changeGoal(ctx, actor, feature, KindGoalChanged, false, func(g pipeline.Goal, now time.Time) (pipeline.Goal, error) {
-		return pipeline.ApplyGoalEdit(g, n, e, now)
+		return pipeline.ApplyGoalEdit(g, sha, n, e, now)
 	})
 }
 
@@ -244,10 +249,10 @@ func (s *Store) AddScenario(ctx context.Context, actor, feature string, sc pipel
 	})
 }
 
-// RemoveScenario removes scenario n of the goal.
-func (s *Store) RemoveScenario(ctx context.Context, actor, feature string, n int) (GoalView, error) {
+// RemoveScenario removes scenario n of the goal's list named by sha.
+func (s *Store) RemoveScenario(ctx context.Context, actor, feature, sha string, n int) (GoalView, error) {
 	return s.changeGoal(ctx, actor, feature, KindGoalChanged, false, func(g pipeline.Goal, now time.Time) (pipeline.Goal, error) {
-		return pipeline.ApplyGoalRemove(g, n, now)
+		return pipeline.ApplyGoalRemove(g, sha, n, now)
 	})
 }
 

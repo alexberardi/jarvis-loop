@@ -1,6 +1,9 @@
 package pipeline
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
@@ -74,6 +77,37 @@ type Goal struct {
 	UpdatedAt  time.Time  `json:"updated_at"`
 	ApprovedAt *time.Time `json:"approved_at,omitempty"`
 	ApprovedBy string     `json:"approved_by,omitempty"`
+	// UserEdited: the user changed the list by hand (edit, add, remove); agents' drafts no longer
+	// replace it, so a redraft never wipes the user's own scenarios.
+	UserEdited bool `json:"user_edited,omitempty"`
+}
+
+// ShortSHA is how many hex characters of ScenariosSHA the CLI shows and the user's approval and
+// edits must give at least.
+const ShortSHA = 12
+
+// ScenariosSHA is the sha256 of the scenario list as stored: the user approves (and edits by
+// number) the list they saw, named by this, as a plan's documents are approved by theirs.
+func ScenariosSHA(list []Scenario) string {
+	if list == nil {
+		list = []Scenario{}
+	}
+	b, _ := json.Marshal(list)
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:])
+}
+
+// checkListSHA refuses a change by number to a list other than the one the user saw: sha is at
+// least ShortSHA characters of the list's ScenariosSHA.
+func checkListSHA(g Goal, sha string) error {
+	sha = strings.ToLower(strings.TrimSpace(sha))
+	if sha == "" {
+		return errf(CodeMissingField, "name the list you saw: its hash, as loop goal %s prints it", g.Feature)
+	}
+	if len(sha) < ShortSHA || !strings.HasPrefix(ScenariosSHA(g.Scenarios), sha) {
+		return errf(CodeSHAMismatch, "goal %s's scenarios changed since you saw them (hash %s, now %s): run loop goal %s again", g.Feature, sha, ScenariosSHA(g.Scenarios)[:ShortSHA], g.Feature)
+	}
+	return nil
 }
 
 // CheckScenario trims sc's fields and checks them: title (one line), actors, steps and expect
@@ -149,6 +183,9 @@ func ApplyGoalDraft(g *Goal, feature, title string, planID int64, list []Scenari
 	if g.Status.Locked() {
 		return Goal{}, false, errf(CodeGoalLocked, "goal %s is %s: only the user changes its scenarios", g.Feature, g.Status)
 	}
+	if g.UserEdited {
+		return Goal{}, false, errf(CodeGoalLocked, "the user changed goal %s's scenarios by hand: only the user changes them now", g.Feature)
+	}
 	out = *g
 	awaiting = out.Status != GoalAwaiting
 	out.Status, out.Scenarios, out.UpdatedAt = GoalAwaiting, list, now
@@ -175,15 +212,18 @@ func scenarioAt(g Goal, n int) error {
 	return nil
 }
 
-// ApplyGoalApprove approves the goal's scenarios as they are, making the ones in manual (their
-// numbers) manual: the only way a scenario becomes manual. An approved goal may be approved again
-// (to change which are manual).
-func ApplyGoalApprove(g Goal, manual []int, by string, now time.Time) (Goal, error) {
+// ApplyGoalApprove approves the goal's scenarios, the list named by sha (what the user saw),
+// making the ones in manual (their numbers) manual: the only way a scenario becomes manual. An
+// approved goal may be approved again (to change which are manual).
+func ApplyGoalApprove(g Goal, sha string, manual []int, by string, now time.Time) (Goal, error) {
 	if err := userEditable(g); err != nil {
 		return g, err
 	}
 	if len(g.Scenarios) == 0 {
 		return g, errf(CodeMissingField, "goal %s has no scenarios to approve", g.Feature)
+	}
+	if err := checkListSHA(g, sha); err != nil {
+		return g, err
 	}
 	for _, n := range manual {
 		if err := scenarioAt(g, n); err != nil {
@@ -208,10 +248,13 @@ type ScenarioEdit struct {
 	Surface *string `json:"surface,omitempty"`
 }
 
-// ApplyGoalEdit changes scenario n. A manual scenario stays manual unless the surface changes;
-// none becomes manual here.
-func ApplyGoalEdit(g Goal, n int, e ScenarioEdit, now time.Time) (Goal, error) {
+// ApplyGoalEdit changes scenario n of the list named by sha. A manual scenario stays manual
+// unless the surface changes; none becomes manual here.
+func ApplyGoalEdit(g Goal, sha string, n int, e ScenarioEdit, now time.Time) (Goal, error) {
 	if err := userEditable(g); err != nil {
+		return g, err
+	}
+	if err := checkListSHA(g, sha); err != nil {
 		return g, err
 	}
 	if err := scenarioAt(g, n); err != nil {
@@ -232,7 +275,7 @@ func ApplyGoalEdit(g Goal, n int, e ScenarioEdit, now time.Time) (Goal, error) {
 		return g, err
 	}
 	g.Scenarios = slices.Clone(g.Scenarios)
-	g.Scenarios[n-1], g.UpdatedAt = sc, now
+	g.Scenarios[n-1], g.UpdatedAt, g.UserEdited = sc, now, true
 	return g, nil
 }
 
@@ -249,20 +292,23 @@ func ApplyGoalAdd(g Goal, sc Scenario, now time.Time) (Goal, error) {
 		return g, err
 	}
 	g.Scenarios = numbered(append(slices.Clone(g.Scenarios), sc))
-	g.UpdatedAt = now
+	g.UpdatedAt, g.UserEdited = now, true
 	return g, nil
 }
 
-// ApplyGoalRemove removes scenario n; the ones after it move up.
-func ApplyGoalRemove(g Goal, n int, now time.Time) (Goal, error) {
+// ApplyGoalRemove removes scenario n of the list named by sha; the ones after it move up.
+func ApplyGoalRemove(g Goal, sha string, n int, now time.Time) (Goal, error) {
 	if err := userEditable(g); err != nil {
+		return g, err
+	}
+	if err := checkListSHA(g, sha); err != nil {
 		return g, err
 	}
 	if err := scenarioAt(g, n); err != nil {
 		return g, err
 	}
 	g.Scenarios = numbered(slices.Delete(slices.Clone(g.Scenarios), n-1, n))
-	g.UpdatedAt = now
+	g.UpdatedAt, g.UserEdited = now, true
 	return g, nil
 }
 

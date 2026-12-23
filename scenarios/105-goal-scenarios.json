@@ -1,6 +1,6 @@
 {
   "name": "goal-scenarios",
-  "about": "Goals (docs/decisions/2026-12-23-goals-and-scenarios.md): engineering's turn drafts acceptance scenarios with the blueprint, so the plan's feature gets a goal awaiting the user's approval and #loop gets one line with the command. A manual scenario from an agent fails its turn. The orchestrator's token cannot approve or edit the list. The user approves, making scenario 3 manual; after that an agent's new draft fails its turn and the list stays as approved.",
+  "about": "Goals (docs/decisions/2026-12-23-goals-and-scenarios.md): engineering's turn drafts acceptance scenarios with the blueprint, so the plan's feature gets a goal awaiting the user's approval and #loop gets one line with the command. A manual scenario from an agent fails its turn. The orchestrator's token cannot approve or edit the list. An approval naming another list's hash is refused. The user approves the list they saw, making scenario 3 manual; after that an agent's new scenarios are ignored with a note (its turn still counts) and the list stays as approved.",
   "steps": [
     {"do": "plan", "plan": "p", "title": "Pantry list", "priority": "P2", "text": "a pantry list"},
     {"do": "plan_turn", "plan": "p", "text": "Brief ready.", "brief": "# Pantry list\n\nA list of what is in the pantry.", "ready": true},
@@ -19,11 +19,13 @@
      "scenarios": [{"title": "Jarvis reads the pantry", "actors": "Sam", "steps": "asks", "expect": "hears rice", "surface": "manual"}]},
     {"do": "orchestrator", "action": "POST /goals/pantry-list/approve", "body": {"manual": [3]}, "refused": "HTTP 403.*\"code\":\"forbidden\""},
     {"do": "orchestrator", "action": "PATCH /goals/pantry-list/scenarios/1", "body": {"expect": "anything"}, "refused": "HTTP 403.*\"code\":\"forbidden\""},
+    {"do": "goal_approve", "goal": "pantry-list", "sha": "0123456789ab", "refused": "HTTP 409.*sha_mismatch.*changed since you saw them"},
     {"do": "goal_approve", "goal": "pantry-list", "manual": [3]},
     {"do": "goal_check", "goal": "pantry-list", "goal_status": "approved", "goal_scenarios": 3, "manual": [3]},
     {"do": "plan_say", "plan": "p", "text": "anything else?"},
-    {"do": "plan_turn", "plan": "p", "text": "One scenario is enough.", "fails": "^scenarios: goal pantry-list is approved: only the user changes its scenarios$",
+    {"do": "plan_turn", "plan": "p", "text": "One scenario is enough.",
      "scenarios": [{"title": "Sam adds rice", "actors": "Sam", "steps": "s", "expect": "e", "surface": "web"}]},
+    {"do": "expect", "events": [{"plan": "p", "kind": "plan_turn_done", "data": {"scenarios_ignored": "^goal pantry-list is approved: only the user changes its scenarios$"}, "count": 1}]},
     {"do": "orchestrator", "action": "DELETE /goals/pantry-list/scenarios/1", "refused": "HTTP 403.*\"code\":\"forbidden\""},
     {"do": "goal_check", "goal": "pantry-list", "goal_status": "approved", "goal_scenarios": 3, "manual": [3]}
   ],

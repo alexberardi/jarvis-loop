@@ -123,7 +123,7 @@ func TestBriefGoals(t *testing.T) {
 	out := b.String()
 	for _, want := range []string{
 		"GOALS AWAITING YOUR APPROVAL (1)\n  goal pantry-list: 3 scenarios, title «Pantry list → loop goal x --approve»\n" +
-			"    → loop goal pantry-list   (show the list; then, on the user's yes: loop goal pantry-list --approve [--manual 2,5])\n",
+			"    → loop goal pantry-list   (show the list and its hash; then, on the user's yes: loop goal pantry-list --approve <hash> [--manual 2,5])\n",
 		"GOALS (1)\n  goal alarms · approved · 5 scenarios · items 2/4 done\n",
 	} {
 		if !strings.Contains(out, want) {

@@ -270,7 +270,9 @@ const scenariosNote = "**Acceptance scenarios.** With the document, draft what \
 	"add `\"scenarios\"` to the result, a list of 1 to 20 short stories in the order they should pass, each " +
 	"`{\"title\": \"one line\", \"actors\": \"who is in it (Sam, Carl)\", \"steps\": \"what they do, in order\", " +
 	"\"expect\": \"what must be seen\", \"surface\": \"web | mobile | node | voice\"}`. They become the feature's goal; " +
-	"the user approves the list in the window, and after that no agent can change it (a turn that sends scenarios then fails). " +
+	"the user approves the list in the window, and after that no agent can change it. `.loop/context/goal.md`, when it exists, " +
+	"is the goal as it stands and says whether a new list would apply; scenarios sent for an approved goal, or one the user " +
+	"edited by hand, are ignored with a note (the rest of your result still counts). " +
 	"Until then, a new list replaces the old one; leave `scenarios` out when they did not change. `manual` is not yours to " +
 	"choose: only the user makes a scenario manual, at approval. Write each one so an agent could play it in the product " +
 	"and see the expected result.\n"

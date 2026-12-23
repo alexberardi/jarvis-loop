@@ -27,12 +27,19 @@ func TestGoalRoutes(t *testing.T) {
 	e.refused(userTok, "POST", "/goals/alarms/scenarios", map[string]any{"title": "x", "actors": "a", "steps": "s", "expect": "e", "surface": "manual"}, 400, pipeline.CodeInvalidField)
 	e.refused(userTok, "PATCH", "/goals/alarms/scenarios/x", map[string]any{}, 400, "bad_request")
 	e.refused(userTok, "GET", "/goals/nope", nil, 404, store.CodeNotFound)
-	e.do(userTok, "POST", "/goals/alarms/approve", map[string]any{"manual": []int{1}}, 200, &g)
+	e.refused(userTok, "POST", "/goals/alarms/approve", map[string]any{"manual": []int{1}}, 400, pipeline.CodeMissingField)
+	e.refused(userTok, "POST", "/goals/alarms/approve", map[string]any{"sha256": "0123456789ab"}, 409, pipeline.CodeSHAMismatch)
+	e.do(userTok, "POST", "/goals/alarms/approve", map[string]any{"sha256": g.ScenariosSHA[:12], "manual": []int{1}}, 200, &g)
 	if g.Status != pipeline.GoalApproved || g.Scenarios[0].Surface != "manual" {
 		t.Fatalf("%+v", g)
 	}
-	e.do(userTok, "PATCH", "/goals/alarms/scenarios/1", map[string]any{"surface": "mobile"}, 200, &g)
-	e.do(userTok, "DELETE", "/goals/alarms/scenarios/1", nil, 200, &g)
+	e.refused(userTok, "PATCH", "/goals/alarms/scenarios/1", map[string]any{"surface": "mobile"}, 400, pipeline.CodeMissingField)
+	e.do(userTok, "PATCH", "/goals/alarms/scenarios/1", map[string]any{"surface": "mobile", "sha256": g.ScenariosSHA}, 200, &g)
+	if g.Scenarios[0].Surface != "mobile" {
+		t.Fatalf("%+v", g)
+	}
+	e.refused(userTok, "DELETE", "/goals/alarms/scenarios/1?sha256=0123456789ab", nil, 409, pipeline.CodeSHAMismatch)
+	e.do(userTok, "DELETE", "/goals/alarms/scenarios/1?sha256="+g.ScenariosSHA, nil, 200, &g)
 	e.do(userTok, "POST", "/goals/alarms/drop", map[string]any{}, 200, &g)
 	e.refused(userTok, "POST", "/goals/alarms/drop", map[string]any{}, 409, pipeline.CodeGoalLocked)
 	var list []store.GoalView

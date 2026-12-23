@@ -134,7 +134,7 @@ func writeBrief(w io.Writer, s briefSnap, fz []freeze) {
 		fmt.Fprintf(w, "\nGOALS AWAITING YOUR APPROVAL (%d)\n", len(awaiting))
 		for _, g := range awaiting {
 			fmt.Fprintf(w, "  goal %s: %d scenarios, title %s\n", g.Feature, g.Scenarios, asData(g.Title, 120))
-			fmt.Fprintf(w, "    → loop goal %s   (show the list; then, on the user's yes: loop goal %s --approve [--manual 2,5])\n", g.Feature, g.Feature)
+			fmt.Fprintf(w, "    → loop goal %s   (show the list and its hash; then, on the user's yes: loop goal %s --approve <hash> [--manual 2,5])\n", g.Feature, g.Feature)
 		}
 	}
 
