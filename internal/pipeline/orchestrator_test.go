@@ -103,6 +103,7 @@ func TestCheckRetryOptions(t *testing.T) {
 		{"only the avoided runner has macos", mac, "mini", 0, CodeLimit},
 		{"a runner not seen for days does not count", mac, "mini", 0, CodeLimit},
 		{"the other runner lacks the stage", Item{ID: 3, Stage: NeedsYou, ReturnStage: Land}, "devbox", 0, CodeLimit},
+		{"a QA retry needs another runner that names qa", Item{ID: 4, Stage: QA}, "mini", 0, CodeLimit},
 	}
 	for _, c := range cases {
 		err := CheckRetryOptions(c.it, c.avoid, c.park, []RunnerSeen{devbox, mini, old}, now)

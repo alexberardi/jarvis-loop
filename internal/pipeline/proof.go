@@ -223,6 +223,9 @@ func ParseProof(raw, by string) (*Proof, error) {
 			if look == "" || strings.ContainsAny(look, "\r\n") || utf8.RuneCountInString(look) > maxProofLook {
 				return bad("check %d (manual): look must be one line of 1 to %d characters", n, maxProofLook)
 			}
+			if cat, _, ok := strings.Cut(look, ":"); !ok || !slices.Contains(QAUserCategories, strings.TrimSpace(cat)) {
+				return bad("check %d (manual): look must start with why only a person can check it: one of %s and a colon (\"by_ear: the reply sounds natural\"); a screen, a log or a test is the QA agent's to check", n, strings.Join(QAUserCategories, ", "))
+			}
 			c.Look, c.State = look, CheckManual
 		}
 		p.Checks = append(p.Checks, c)

@@ -203,7 +203,10 @@ func CheckRetryOptions(it Item, avoid string, park time.Duration, runners []Runn
 		return nil
 	}
 	stage := it.ReturnStage
-	if !stage.IsWork() {
+	switch {
+	case it.Stage == QA:
+		stage = QA // a QA retry: only a runner that names the qa stage takes it
+	case !stage.IsWork():
 		stage = Triage
 	}
 	known, other := false, false
@@ -215,7 +218,7 @@ func CheckRetryOptions(it Item, avoid string, park time.Duration, runners []Runn
 			known = true
 			continue
 		}
-		if subset(it.Needs(), r.Capabilities) && HasRepo(r.Repos, it.Repo) && (len(r.Stages) == 0 || slices.Contains(r.Stages, stage)) {
+		if subset(it.Needs(), r.Capabilities) && HasRepo(r.Repos, it.Repo) && (len(r.Stages) == 0 && stage != QA || slices.Contains(r.Stages, stage)) {
 			other = true
 		}
 	}

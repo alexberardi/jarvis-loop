@@ -11,7 +11,7 @@
     {"do": "script", "item": "a", "proof": [{"kind": "e2e", "tests": ["e2e/web/tests/inbox.spec.ts"]}]},
     {"do": "script", "item": "b", "proof": [
       {"kind": "e2e", "tests": ["e2e/web/tests/login.spec.ts"]},
-      {"kind": "manual", "look": "the login page's error text on a phone"}]},
+      {"kind": "manual", "look": "judgement: the login page's error text on a phone"}]},
     {"do": "triage", "item": "a"},
     {"do": "triage", "item": "b"},
     {"do": "ci", "main": {"ci": "pass"}},

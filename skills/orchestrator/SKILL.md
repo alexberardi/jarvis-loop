@@ -34,7 +34,7 @@ repeated trouble into tickets against the loop, and write down what you are watc
 | Action | When | loopd's limits |
 |---|---|---|
 | `answer` | a question of one of the kinds below | at most 2 per item per head sha; never the same text twice in a row; the bounce answer once per item |
-| `retry` | a run that failed on the runner or the environment; `not_on` a runner when the failure was that runner's (its emulator, its checkout); `park_minutes` when a resource is down and will come back | backoff 2, then 10 minutes (a park replaces the wait: 15 to 240 minutes); the third failure on one head is escalated by loopd; `not_on` only when another runner seen in the last day can take the item |
+| `retry` | a run that failed on the runner or the environment; `not_on` a runner when the failure was that runner's (its emulator, its checkout); `park_minutes` when a resource is down and will come back. Also a qa item whose QA gave up or went unclaimed (`qa_gave_up`, `qa_unclaimed`): one more QA run | backoff 2, then 10 minutes (a park replaces the wait: 15 to 240 minutes); the third failure on one head is escalated by loopd; `not_on` only when another runner seen in the last day can take the item. A QA retry: once per item, no park, claimable at once; its failure goes to the user |
 | `priority` | an item's urgency changed (a blocker of others, a process ticket) | P1 to P5 |
 | `link` | an item must wait for another open item | only to an existing open item, no cycles |
 | `wait` | an item in build, review or land (or on a question from one) cannot go on until other work merges: an open item (`on`) or a PR that is not a loop item (`prs`, owner/name#444), e.g. red verify until main's test fix lands | parks it in the waiting stage instead of escalating: loopd moves it back to its stage once they are all merged; a dropped one, or a cycle, goes to the user |
@@ -114,9 +114,21 @@ thread says `Unstuck: …` with your reason):
 - **A verify failure or red CI that is not the change's** (main was red and is fixed, a runner's
   setup failed): `rebuild` with the cause. A failure the change could cause is the user's.
 - **An expired lease** needs nothing: loopd puts the item back in its queue itself.
+- **A `qa_gave_up` trigger** (#41: the QA agent ran twice without a verdict) or **`qa_unclaimed`**
+  (no QA run took it in 6 hours: a process issue). The user is the last resort for QA, so look
+  before they are asked: read the QA runs' errors in the item's events and the runners in the
+  snapshot. If the cause was a runner's or the environment's and is gone (or another QA runner
+  can take it: `not_on`), `retry` it: one more QA run, once per item. If no runner offers the qa
+  stage with the item's resources, narrow its `resources` when the ask allows it (then `retry`),
+  and file the process ticket (`add`, below: "ready but unclaimed") for a missing QA runner. Only
+  when the check needs what an agent cannot replicate, or the cause will not clear, `escalate`:
+  the text says why the agent could not check it (its last error, or the runner that is missing),
+  and the user answers with the Verified and Reopen buttons in the item's thread. A failure after
+  your retry, or your retry unclaimed again, goes to the user by itself.
 
 An `unmoved` trigger is the watchdog: the item had no event for 2 hours (not a qa item awaiting a
-person; a waiting item only once its blocker is closed). Find why from its events and the
+person, but a qa item waiting for you after `qa_gave_up` or `qa_unclaimed` is one; a waiting item
+only once its blocker is closed). Find why from its events and the
 snapshot. Apply a fix above if one fits; otherwise **escalate once**, with the cause and the exact
 fix (the command, the config line, the decision), never a bare "stuck". You get one look per
 stall: loopd does not ask again until the item moves.
@@ -170,7 +182,11 @@ PR and its evidence: one `proof` action with `checks`, a list of these kinds:
 - `e2e`: tests of the E2E suite, for an app change (below): the next regression run that runs them
   decides it, passed (verified, with the report's link) or failed (reopened at once, with the
   assertion and the screenshot). `{"kind": "e2e", "tests": ["e2e/web/tests/admin/traces.spec.ts"]}`
-- `manual`: only the user can judge it (looks, feel, a product call): `{"kind": "manual", "look": "what to look at, one line"}`
+- `manual`: only what an agent cannot replicate, with why first: the look starts with
+  `physical_device:`, `by_ear:`, `real_account:`, `payment:` or `judgement:` (loopd refuses any
+  other): `{"kind": "manual", "look": "by_ear: the alarm's tone on the kitchen node, one line"}`.
+  A page, a screen or a log is never `manual`: the QA agent checks every merged item on screen
+  (screenshots, video, E2E, Maestro, the harness, logs), the manual looks first.
 
 **App items** (jarvis-server's web admin, `web/admin/`; jarvis-node-mobile): read
 `e2e/coverage.json` on jarvis-server's main. It maps each admin route (`"web"`, routes from
@@ -179,18 +195,19 @@ PR and its evidence: one `proof` action with `checks`, a list of these kinds:
 or to `manual` / `pending` with why. Map the PR's changed files to the routes and screens whose
 components they are, and put the specs and flows of the covered ones in one `e2e` check, with the
 paths exactly as coverage.json writes them. When the change touches no covered page or screen (only
-`manual` or `pending` entries, or none), add a `manual` check whose `look` says so and why, e.g.
-`"touches no covered page: CameraView is manual in coverage.json (a live camera stream); look at …"`.
+`manual` or `pending` entries, or none), the QA agent checks it on screen: add a `manual` check only
+for what it cannot replicate, e.g.
+`"physical_device: CameraView is manual in coverage.json (a live camera stream); look at …"`.
 
 A `proof_e2e` trigger names an item whose proof the sweep wrote with only manual checks before E2E
 results could pass one (asked once, #195). Read coverage.json as above: when tests cover its
 change, write its proof again (`proof`, it replaces the manual one) with the `e2e` check and the
-manual looks that still apply; when none do, write nothing (it stays the user's).
+manual looks that still apply; when none do, write nothing (the QA agent checks it).
 
 Prefer checks the loop can run: every automatic check passing verifies the item without the user,
 and a command failing twice in a row, or an E2E test failing in a regression run, reopens it. So a check must really show the change works
-(never `true`, never a test that passes without the change). Use `manual` only for what only the
-user can judge, with a precise "look at". One proof per item; a second is refused (except over
+(never `true`, never a test that passes without the change). Use `manual` only for what an agent
+cannot replicate, with its why and a precise "look at". One proof per item; a second is refused (except over
 the sweep's manual-only one).
 
 ## Proofs for done items
@@ -212,8 +229,9 @@ deployed now**:
   node or any prod node; they wait until the loop has a Pi runner.
 
 A test that existed before the change, or that the change did not touch, is no proof of it. If
-nothing can be checked but by eye, write one `manual` check with a precise "look at": it goes on
-the user's short list in the morning report. If the item needs no proof (docs, a revert), say so in
+nothing can be checked but by a person (one of the `manual` categories above), write one `manual`
+check with its why and a precise "look at": it goes on the user's short list in the morning
+report. A page or a screen is not that: write an `e2e` or `command` check that drives it. If the item needs no proof (docs, a revert), say so in
 a `note` and write none.
 
 **Everything else is the user's**: product or design choices, scope, a change on a hold list, a
@@ -255,7 +273,8 @@ After the items of the turn, look across the board, not at one item:
 - **the same failure on two or more items**: the same error once paths, shas and numbers are
   removed (`index.lock` in two worktrees is one signature);
 - **ready but unclaimed**: an item in a work stage for an hour, waiting on nothing, while no runner
-  claims it (no runner has the capability it needs, the slots are all taken, the limits are 0);
+  claims it (no runner has the capability it needs, the slots are all taken, the limits are 0),
+  and every `qa_unclaimed` trigger (a merged item no QA run took in 6 hours);
 - **the same kind of question twice** on one item, or the same question on several items;
 - **flaky**: a scenario or test failing, then passing on a rerun of the same head;
 - **slow**: a stage taking far longer than its usual time.

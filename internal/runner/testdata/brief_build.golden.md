@@ -61,15 +61,22 @@ unsure, stop and ask (outcome `question`) instead of guessing.
    failure sends the item back to you with their output. Dependencies the repo's setup installs
    (`node_modules`, `.venv`) are already in the worktree.
    State a **proof** in it (`proof`, contract below): how the loop can tell, once merged, that the
-   change works in real use (a loopd event, a command on main, the test Pi, E2E tests), and what
-   only the user can judge. An item that waits in qa is verified or reopened by it. For an app
-   change (jarvis-server's `web/admin/`, jarvis-node-mobile), read jarvis-server's
+   change works in real use (a loopd event, a command on main, the test Pi, E2E tests). An item
+   that waits in qa is verified or reopened by it, and an independent QA agent checks every merged
+   item on screen too (screenshots, video, the E2E suite, Maestro flows, the harness, logs). For an
+   app change (jarvis-server's `web/admin/`, jarvis-node-mobile), read jarvis-server's
    `e2e/coverage.json`: the specs and flows of the routes and screens you changed go in one `e2e`
    check, with the paths as coverage.json writes them (the next regression run decides it); a change
-   that touches no covered page or screen gets a `manual` check whose `look` says why.
+   that touches no covered page or screen is the QA agent's to check on screen: say in the PR body
+   what it should look at. **`manual` is only for what an agent cannot replicate**, and its `look`
+   starts with why: `physical_device:` (real hardware in a room), `by_ear:` (how it sounds),
+   `real_account:` (the user's own third-party account), `payment:` (real money) or `judgement:` (a
+   product taste call), e.g. `"by_ear: the reply's voice on the kitchen node sounds natural"`.
+   loopd refuses any other look: a page, a screen or a log is never `manual`.
    **When the ask describes something the user does** (install an MLX model from the Models page,
-   ask the node a question), the proof names that path: an `e2e` check of that flow, or a `manual`
-   check whose `look` is that path. Unit tests alone do not prove a user-visible ask.
+   ask the node a question), the proof names that path: an `e2e` check of that flow, or, when only
+   a person can do it, a `manual` check whose `look` is that path with its why. Unit tests alone do
+   not prove a user-visible ask.
 8. **Do the whole ask, or say what is left.** Go through the ask's numbered steps (or its
    sentences, if it has no numbers) before you finish: each is done in this PR or out of scope
    with a reason in the PR body. A PR that says "part N of M" (N<M) does not merge: land sends it
@@ -128,7 +135,7 @@ Commit your work on the item's branch (the runner pushes it and opens the PR; yo
  "pr_body": "markdown, at most 60,000 characters: what changed, the tests, what was not verified; name evidence files by file name",
  "summary": "one paragraph", "not_verified": ["…"], "evidence": [{"file": "evidence/after.png", "label": "after, phone"}],
  "needs_review": false,
- "proof": [{"kind": "command", "run": "go test ./internal/web -run TestBoardQA"}, {"kind": "manual", "look": "the QA column on a phone"}]}
+ "proof": [{"kind": "command", "run": "go test ./internal/web -run TestBoardQA"}, {"kind": "manual", "look": "judgement: the QA column reads well on a phone"}]}
 ```
 
 ```json
@@ -141,6 +148,6 @@ Commit your work on the item's branch (the runner pushes it and opens the PR; yo
 
 `ready_for_pr` means everything is committed: the runner refuses a worktree with uncommitted changes, and reports git's own HEAD and changed files. It adds a Verification footer (the evidence files, the run's numbers, your proof) to your `pr_body`. Set `needs_review` to true when the change touches something the user should look at before it merges. No other fields.
 
-`proof` (optional, at most 10 checks) is how the loop can tell, once merged, that the change works; an item that waits in qa is checked with it. Kinds: `usage` (`event`: a loopd event kind seen since the merge, with optional `actor` and `match` lists on its data fields: `{"kind": "usage", "event": "claimed", "actor": ["runner:mbp"]}`); `command` (`run`: one shell line the runner runs fenced in a checkout of main, exit 0 passes); `pi` (`run`, for the test Pi; it waits until the loop has one); `e2e` (`tests`: E2E specs or flows, as jarvis-server's e2e/coverage.json lists them for the pages and screens an app change touches; the next regression run that runs them decides it); `manual` (`look`: one line, what only the user can judge). Every automatic check passing verifies the item without the user; a command failing twice in a row, or an E2E test failing, reopens it. So make each check really show the change works, and use `manual` only for looks, feel or a product call.
+`proof` (optional, at most 10 checks) is how the loop can tell, once merged, that the change works; an item that waits in qa is checked with it. Kinds: `usage` (`event`: a loopd event kind seen since the merge, with optional `actor` and `match` lists on its data fields: `{"kind": "usage", "event": "claimed", "actor": ["runner:mbp"]}`); `command` (`run`: one shell line the runner runs fenced in a checkout of main, exit 0 passes); `pi` (`run`, for the test Pi; it waits until the loop has one); `e2e` (`tests`: E2E specs or flows, as jarvis-server's e2e/coverage.json lists them for the pages and screens an app change touches; the next regression run that runs them decides it); `manual` (`look`: one line, what only a person can judge, starting with why: `physical_device:`, `by_ear:`, `real_account:`, `payment:` or `judgement:`; loopd refuses any other). Every automatic check passing verifies the item without the user; a command failing twice in a row, or an E2E test failing, reopens it. So make each check really show the change works. An independent QA agent checks every merged item on screen as well (screenshots, video, E2E, Maestro, the harness, logs), the manual looks first: use `manual` only for what an agent cannot replicate (voice, a physical device, a real account or payment, a product call), never for a page, a screen or a log.
 
 `wait` parks the item instead of asking the user when its next step needs other work done first: `on` the loop items (ids) that must be merged, `prs` the PRs that are not loop items (owner/name#444) that must merge on GitHub, `reason` one line. loopd moves it back to this stage by itself once they are all merged; one that is dropped, or a wait that would make a cycle, goes to the user. Use it only when that work exists already (an open item or PR); otherwise ask. A build's work so far stays on the branch. No other fields.

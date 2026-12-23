@@ -37,11 +37,11 @@
                 {"item": "a", "kind": "proof_set", "actor": "orchestrator", "data": {"by": "^sweep$", "reason": "^from the item, its PR and evidence$"}, "count": 1},
                 {"item": "b", "kind": "proof_set", "actor": "orchestrator", "data": {"by": "^sweep$", "status": "^manual$"}, "count": 1}],
      "messages": [{"thread": "a", "from": "bot", "text": "^Orchestrator: wrote its proof \\(the proof sweep\\): command: `git merge-base --is-ancestor \"\\$LOOP_MERGE_SHA\" HEAD` \\(pending\\) — from the item, its PR and evidence\\.$"},
-                  {"thread": "b", "from": "bot", "text": "^Orchestrator: wrote its proof \\(the proof sweep\\): look at the change in use \\(manual\\) — from the item, its PR and evidence\\.$"}]},
+                  {"thread": "b", "from": "bot", "text": "^Orchestrator: wrote its proof \\(the proof sweep\\): look at judgement: the change in use \\(manual\\) — from the item, its PR and evidence\\.$"}]},
     {"do": "runner", "claims": "none"},
     {"do": "expect", "stage": {"a": "done", "b": "qa"},
      "events": [{"item": "a", "kind": "verified", "actor": "loop (proof)", "count": 1}],
-     "board": {"b": {"column": "QA", "card": "needs you</span>[\\s\\S]*look at the change in use", "page": "Proof · by sweep"}}},
+     "board": {"b": {"column": "QA", "card": "needs you</span>[\\s\\S]*look at judgement: the change in use", "page": "Proof · by sweep"}}},
     {"do": "clock", "advance": "1h"},
     {"do": "runner"},
     {"do": "runner_idle"}

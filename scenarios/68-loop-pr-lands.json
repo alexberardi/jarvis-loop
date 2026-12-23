@@ -28,7 +28,7 @@
       {"item": "a", "kind": "advanced", "outcome": "hold"}
     ],
     "messages": [
-      {"thread": "a", "from": "bot", "text": "#[0-9]+ change the claim rules: Merged; I'll ask for your check once it's deployed\\."}
+      {"thread": "a", "from": "bot", "text": "#[0-9]+ change the claim rules: Merged; the QA agent checks it once it's deployed\\."}
     ],
     "no_messages": [
       {"thread": "a", "text": "held for your approval"}

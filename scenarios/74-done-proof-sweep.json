@@ -46,9 +46,9 @@
                 {"item": "b", "kind": "proof_set", "actor": "orchestrator", "data": {"verify": "^needs-you$"}, "count": 1},
                 {"item": "c", "kind": "proof_set", "actor": "orchestrator", "data": {"verify": "^waiting$"}, "count": 1}],
      "messages": [{"thread": "a", "from": "bot", "text": "^Orchestrator: wrote its proof \\(the done sweep\\): command: `git merge-base --is-ancestor \"\\$LOOP_MERGE_SHA\" HEAD` \\(pending\\) — from the item, its PR and evidence\\.$"},
-                  {"thread": "b", "from": "bot", "text": "^Orchestrator: wrote its proof \\(the done sweep\\): look at the change in use \\(manual\\)"}],
+                  {"thread": "b", "from": "bot", "text": "^Orchestrator: wrote its proof \\(the done sweep\\): look at judgement: the change in use \\(manual\\)"}],
      "board": {"a": {"column": "Done", "card": "done · proving"},
-               "b": {"column": "Done", "card": "done · needs-you</span>[\\s\\S]*look at the change in use"},
+               "b": {"column": "Done", "card": "done · needs-you</span>[\\s\\S]*look at judgement: the change in use"},
                "c": {"column": "Done", "card": "done · waiting</span>[\\s\\S]*waits for: pi: `aplay"}}},
     {"do": "runner", "claims": "none"},
     {"do": "expect", "stage": {"a": "done"},
@@ -58,7 +58,7 @@
     {"do": "clock", "advance": "24h"},
     {"do": "expect",
      "messages": [{"channel": "digest", "from": "orchestrator",
-                   "text": "\\n\\*Done items\\* · 3 done: 1 verified, 1 needs-you, 1 waiting\\nYour checks \\(1\\):\\n• #2 Board colours — look at the change in use\\n"}]}
+                   "text": "\\n\\*Done items\\* · 3 done: 1 verified, 1 needs-you, 1 waiting\\nYour checks \\(1\\):\\n• #2 Board colours — look at judgement: the change in use\\n"}]}
   ],
   "expect": {
     "stage": {"a": "done", "b": "done", "c": "done"},

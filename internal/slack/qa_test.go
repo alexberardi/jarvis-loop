@@ -31,10 +31,14 @@ func TestQAMessage(t *testing.T) {
 	cs := only(t, e.calls(), "chat.postMessage")
 	msg := cs[len(cs)-1]
 	txt := allText(msg)
-	for _, want := range []string{"<@" + Approver + ">", "Merged — waiting for your check", "pull/142", "`ccccccc`"} {
+	for _, want := range []string{"Merged — waiting for the QA agent", "pull/142", "`ccccccc`", "the orchestrator looks at it before you are asked"} {
 		if !strings.Contains(txt, want) {
 			t.Errorf("qa message lacks %q: %s", want, txt)
 		}
+	}
+	// #41: no ping at merge, before any agent tried.
+	if strings.Contains(txt, "<@"+Approver+">") {
+		t.Errorf("the merge line mentions the approver: %s", txt)
 	}
 	if ids := actionIDs(msg); len(ids) != 2 || ids[0] != "qa_verified" || ids[1] != "qa_reopen" {
 		t.Fatalf("buttons %v", ids)
@@ -213,15 +217,15 @@ func TestQAAfterDeployMessages(t *testing.T) {
 	cs := only(t, e.calls(), "chat.postMessage")
 	msg := cs[len(cs)-1]
 	txt := allText(msg)
-	for _, want := range []string{"<@" + Approver + ">", "Merged; I'll ask for your check once it's deployed", "pull/142", "`ccccccc`"} {
+	for _, want := range []string{"Merged; the QA agent checks it once it's deployed", "pull/142", "`ccccccc`"} {
 		if !strings.Contains(txt, want) {
 			t.Errorf("merged message lacks %q: %s", want, txt)
 		}
 	}
-	if head := fmt.Sprintf("<@%s> #%d loop change: Merged; I'll ask for your check once it's deployed", Approver, id); fmt.Sprint(msg.Body["text"]) != head {
+	if head := fmt.Sprintf("#%d loop change: Merged; the QA agent checks it once it's deployed", id); fmt.Sprint(msg.Body["text"]) != head {
 		t.Errorf("merged Text = %q, want %q", msg.Body["text"], head)
 	}
-	if strings.Contains(txt, "Press Verified") {
+	if strings.Contains(txt, "Verified and Reopen") {
 		t.Errorf("merged message asks for the check before the deploy: %s", txt)
 	}
 	if ids := actionIDs(msg); len(ids) != 0 {
@@ -243,12 +247,12 @@ func TestQAAfterDeployMessages(t *testing.T) {
 	cs = only(t, e.calls(), "chat.postMessage")
 	msg = cs[len(cs)-1]
 	txt = allText(msg)
-	for _, want := range []string{"<@" + Approver + ">", "Deployed — waiting for your check", "`abcdef0`", "`ccccccc`", "Press Verified when it works"} {
+	for _, want := range []string{"Deployed — waiting for the QA agent", "`abcdef0`", "`ccccccc`", "Verified and Reopen still work by hand"} {
 		if !strings.Contains(txt, want) {
 			t.Errorf("deployed message lacks %q: %s", want, txt)
 		}
 	}
-	if head := fmt.Sprintf("<@%s> #%d loop change: Deployed — waiting for your check", Approver, id); fmt.Sprint(msg.Body["text"]) != head {
+	if head := fmt.Sprintf("#%d loop change: Deployed — waiting for the QA agent", id); fmt.Sprint(msg.Body["text"]) != head {
 		t.Errorf("deployed Text = %q, want %q", msg.Body["text"], head)
 	}
 	if ids := actionIDs(msg); len(ids) != 2 || ids[0] != "qa_verified" || ids[1] != "qa_reopen" {

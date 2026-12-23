@@ -1213,7 +1213,7 @@ func liveLeases(tx *sql.Tx) ([]Lease, error) {
 // qaCandidates are the qa items a QA run could take: not leased, not left to the user, with
 // attempts left (pipeline.QAClaimable decides the rest).
 func qaCandidates(tx *sql.Tx) ([]pipeline.Item, error) {
-	return queryItems(tx, `SELECT `+itemCols+` FROM items WHERE stage = 'qa' AND qa_user = '' AND qa_attempts < ? AND merge_sha != ''
+	return queryItems(tx, `SELECT `+itemCols+` FROM items WHERE stage = 'qa' AND qa_user = '' AND qa_attempts <= ? AND merge_sha != ''
 		AND awaiting_deploy = 0 AND id NOT IN (SELECT item_id FROM leases WHERE ended_at IS NULL) ORDER BY id`, pipeline.MaxQAAttempts)
 }
 

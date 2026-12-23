@@ -16,14 +16,14 @@ func TestParseProof(t *testing.T) {
 	}{
 		{"one of each kind", `[{"kind":"usage","event":"claimed","actor":["runner:mbp","runner:mini"]},
 			{"kind":"command","run":"scripts/check"},{"kind":"pi","run":"systemctl is-active jarvis"},
-			{"kind":"e2e","tests":["TestLogin"]},{"kind":"manual","look":"the board's QA column on a phone"}]`,
+			{"kind":"e2e","tests":["TestLogin"]},{"kind":"manual","look":"judgement: the board's QA column on a phone"}]`,
 			[]string{CheckPending, CheckPending, CheckWaiting, CheckWaiting, CheckManual}, ""},
 		{"usage with match", `[{"kind":"usage","event":"rebuild","match":{"source":["needs_you"]}}]`, []string{CheckPending}, ""},
-		{"not a list", `{"kind":"manual","look":"x"}`, nil, "JSON list"},
+		{"not a list", `{"kind":"manual","look":"judgement: x"}`, nil, "JSON list"},
 		{"empty", `[]`, nil, "1 to 10"},
-		{"too many", "[" + strings.Repeat(`{"kind":"manual","look":"x"},`, 10) + `{"kind":"manual","look":"x"}]`, nil, "1 to 10"},
+		{"too many", "[" + strings.Repeat(`{"kind":"manual","look":"judgement: x"},`, 10) + `{"kind":"manual","look":"judgement: x"}]`, nil, "1 to 10"},
 		{"unknown kind", `[{"kind":"vibes"}]`, nil, "kind must be one of"},
-		{"another kind's field", `[{"kind":"command","run":"true","look":"x"}]`, nil, `field "look"`},
+		{"another kind's field", `[{"kind":"command","run":"true","look":"judgement: x"}]`, nil, `field "look"`},
 		{"unknown field", `[{"kind":"command","run":"true","sql":"select 1"}]`, nil, "unknown field"},
 		{"a state is not the writer's", `[{"kind":"command","run":"true","state":"passed"}]`, nil, "unknown field"},
 		{"command without run", `[{"kind":"command"}]`, nil, "run is required"},
@@ -34,6 +34,8 @@ func TestParseProof(t *testing.T) {
 		{"usage match no values", `[{"kind":"usage","event":"claimed","match":{"runner":[]}}]`, nil, "at least one value"},
 		{"e2e without tests", `[{"kind":"e2e","tests":[]}]`, nil, "test names"},
 		{"manual without look", `[{"kind":"manual","look":"  "}]`, nil, "look must be"},
+		{"manual without why", `[{"kind":"manual","look":"the settings page"}]`, nil, "why only a person"},
+		{"manual, not a category", `[{"kind":"manual","look":"looks: the settings page"}]`, nil, "why only a person"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			p, err := ParseProof(c.raw, ProofByBuild)
@@ -111,7 +113,7 @@ func TestProofDue(t *testing.T) {
 	if ProofDue(deploy, now.Add(time.Hour)) {
 		t.Fatal("an item waiting for its deploy is not checked yet")
 	}
-	for _, raw := range []string{`[{"kind":"manual","look":"x"}]`, `[{"kind":"pi","run":"x"}]`, `[{"kind":"e2e","tests":["T"]},{"kind":"manual","look":"x"}]`} {
+	for _, raw := range []string{`[{"kind":"manual","look":"judgement: x"}]`, `[{"kind":"pi","run":"x"}]`, `[{"kind":"e2e","tests":["T"]},{"kind":"manual","look":"judgement: x"}]`} {
 		if ProofDue(proofItem(t, raw), now) {
 			t.Fatalf("%s: nothing to run, never due", raw)
 		}
@@ -159,7 +161,7 @@ func TestApplyProofChecked(t *testing.T) {
 		{name: "an environment error on a pending check: stays pending", raw: usageCmd,
 			results: []CheckResult{{Check: 1, State: CheckError, Evidence: "FAIL pkg [setup failed]"}}, usage: map[int]UsageSeen{0: {Count: 1}},
 			kind: "proof_checked", to: QA, status: CheckPending, evidence: "could not run: FAIL pkg [setup failed]"},
-		{name: "automatic passed, manual left: stays for the user", raw: `[{"kind":"command","run":"true"},{"kind":"manual","look":"the colours"}]`,
+		{name: "automatic passed, manual left: stays for the user", raw: `[{"kind":"command","run":"true"},{"kind":"manual","look":"judgement: the colours"}]`,
 			results: []CheckResult{{Check: 0, State: CheckPassed}},
 			kind:    "proof_checked", to: QA, status: CheckManual},
 		{name: "pi waits: never verified", raw: `[{"kind":"command","run":"true"},{"kind":"pi","run":"uptime"}]`,
@@ -237,7 +239,7 @@ func TestApplyProofCheckedRefusals(t *testing.T) {
 }
 
 func TestApplySetProof(t *testing.T) {
-	p, _ := ParseProof(`[{"kind":"manual","look":"x"}]`, ProofBySweep)
+	p, _ := ParseProof(`[{"kind":"manual","look":"judgement: x"}]`, ProofBySweep)
 	it := Item{Stage: QA}
 	tr, err := ApplySetProof(it, p)
 	if err != nil || tr.Item.Proof != p || tr.Kind != "proof_set" || tr.To != QA {
@@ -253,7 +255,7 @@ func TestApplySetProof(t *testing.T) {
 	if _, err := ApplySetProof(re.Item, p); err == nil {
 		t.Fatal("a proof with an automatic check is not replaced")
 	}
-	built, _ := ParseProof(`[{"kind":"manual","look":"x"}]`, ProofByBuild)
+	built, _ := ParseProof(`[{"kind":"manual","look":"judgement: x"}]`, ProofByBuild)
 	if _, err := ApplySetProof(Item{Stage: QA, Proof: built}, auto); err == nil {
 		t.Fatal("the build's proof is not replaced")
 	}
@@ -298,9 +300,9 @@ func TestQAGroup(t *testing.T) {
 		}
 		return p
 	}
-	failed := mk(`[{"kind":"command","run":"scripts/check"},{"kind":"manual","look":"x"}]`)
+	failed := mk(`[{"kind":"command","run":"scripts/check"},{"kind":"manual","look":"judgement: x"}]`)
 	failed.Checks[0].State, failed.Checks[0].Evidence = CheckFailed, "exit 1 after 2s: FAIL\nmore"
-	passedManual := mk(`[{"kind":"command","run":"true"},{"kind":"manual","look":"the QA column on a phone"}]`)
+	passedManual := mk(`[{"kind":"command","run":"true"},{"kind":"manual","look":"judgement: the QA column on a phone"}]`)
 	passedManual.Checks[0].State = CheckPassed
 	for _, c := range []struct {
 		name          string
@@ -314,7 +316,7 @@ func TestQAGroup(t *testing.T) {
 			QAWaiting, "waits for: usage: `claimed` by runner:mbp or runner:mini; e2e: TestA (waits for the next regression run)"},
 		{"before the deploy", mk(`[{"kind":"usage","event":"rebuild","match":{"source":["needs_you"]}}]`), true,
 			QAWaiting, "waits for the deploy, then: usage: `rebuild` source=needs_you"},
-		{"manual left", passedManual, false, QANeedsYou, "look at the QA column on a phone"},
+		{"manual left", passedManual, false, QANeedsYou, "look at judgement: the QA column on a phone"},
 		{"failed once", failed, false, QAFailed, "failed once, checked again before it reopens: command: `scripts/check`: exit 1 after 2s: FAIL"},
 	} {
 		g, d := QAGroup(c.p, c.deploy)
@@ -385,7 +387,7 @@ func TestApplyE2EResults(t *testing.T) {
 			tests: []E2ETest{{Name: "web: traces.spec.ts › lists", File: "tests/admin/traces.spec.ts", Status: "skipped"}}},
 		{name: "one of two names ran: still waiting", raw: `[{"kind":"e2e","tests":["e2e/web/tests/admin/traces.spec.ts","e2e/web/tests/chat.spec.ts"]}]`,
 			tests: []E2ETest{pass("web: traces.spec.ts › lists", "tests/admin/traces.spec.ts")}},
-		{name: "e2e passed, manual left: stays for the user", raw: `[{"kind":"e2e","tests":[".maestro/schedules.yaml"]},{"kind":"manual","look":"the colours"}]`,
+		{name: "e2e passed, manual left: stays for the user", raw: `[{"kind":"e2e","tests":[".maestro/schedules.yaml"]},{"kind":"manual","look":"judgement: the colours"}]`,
 			tests:   []E2ETest{pass("mobile: Schedules", ".maestro/schedules.yaml")},
 			decided: true, kind: "proof_checked", to: QA, status: CheckManual},
 		{name: "e2e passed, a command still pending: stays", raw: `[{"kind":"e2e","tests":[".maestro/schedules.yaml"]},{"kind":"command","run":"true"}]`,

@@ -119,7 +119,7 @@ func TestDoneSweepBatches(t *testing.T) {
 	for i, id := range asked[:len(asked)-1] {
 		checks := `[{"kind":"command","run":"go test ./x"}]`
 		if i == 0 {
-			checks = `[{"kind":"manual","look":"the board on a phone"}]`
+			checks = `[{"kind":"manual","look":"judgement: the board on a phone"}]`
 		}
 		got, err := s.OrchProof(ctx, "orchestrator:loop", id, json.RawMessage(checks), "from the PR")
 		if err != nil || got.Stage != pipeline.Done {
@@ -129,7 +129,7 @@ func TestDoneSweepBatches(t *testing.T) {
 	if it := item(t, s, asked[0]); it.Verify != pipeline.DoneNeedsYou {
 		t.Fatalf("manual proof: %s", it.Verify)
 	}
-	if _, err := s.OrchProof(ctx, "orchestrator:loop", red.ID, json.RawMessage(`[{"kind":"manual","look":"x"}]`), "again"); code(err) != pipeline.CodeWrongStage {
+	if _, err := s.OrchProof(ctx, "orchestrator:loop", red.ID, json.RawMessage(`[{"kind":"manual","look":"judgement: x"}]`), "again"); code(err) != pipeline.CodeWrongStage {
 		t.Fatalf("a proof for a verified item: %v", err)
 	}
 	// Proving items unchecked and one proof unwritten: no next batch yet.
@@ -234,11 +234,11 @@ func TestDoneVerifiedByTheUser(t *testing.T) {
 	s, _ := open(t)
 	ctx := context.Background()
 	it := toMerged(t, s, runner, nil, nil)
-	if _, err := s.OrchProof(ctx, "orchestrator:loop", it.ID, json.RawMessage(`[{"kind":"manual","look":"the colours"}]`), "r"); err != nil {
+	if _, err := s.OrchProof(ctx, "orchestrator:loop", it.ID, json.RawMessage(`[{"kind":"manual","look":"judgement: the colours"}]`), "r"); err != nil {
 		t.Fatal(err)
 	}
 	r, _ := s.DoneReport(ctx)
-	if len(r.NeedsYou) != 1 || !slices.Equal(r.NeedsYou[0].Looks, []string{"the colours"}) {
+	if len(r.NeedsYou) != 1 || !slices.Equal(r.NeedsYou[0].Looks, []string{"judgement: the colours"}) {
 		t.Fatalf("report %+v", r)
 	}
 	got, err := s.Verified(ctx, user, it.ID, "looks right")

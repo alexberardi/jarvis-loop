@@ -55,7 +55,7 @@ func TestE2EProofVerifiedByARegression(t *testing.T) {
 func TestE2EProofReopenedWithTheScreenshot(t *testing.T) {
 	s, clk := open(t)
 	ctx := context.Background()
-	it := proofQA(t, s, `[{"kind":"e2e","tests":["e2e/web/tests/login.spec.ts"]},{"kind":"manual","look":"the login page"}]`)
+	it := proofQA(t, s, `[{"kind":"e2e","tests":["e2e/web/tests/login.spec.ts"]},{"kind":"manual","look":"judgement: the login page"}]`)
 	clk.Advance(time.Minute)
 	r := queueReg(t, s, "web")
 	claimReg(t, s)

@@ -79,12 +79,12 @@ esac
 
 // The build's proof is in the footer, so review sees what the loop will check once merged.
 func TestPRBodyProof(t *testing.T) {
-	p, err := pipeline.ParseProof(`[{"kind":"usage","event":"claimed","actor":["runner:mbp"]},{"kind":"manual","look":"the board on a phone"}]`, pipeline.ProofByBuild)
+	p, err := pipeline.ParseProof(`[{"kind":"usage","event":"claimed","actor":["runner:mbp"]},{"kind":"manual","look":"judgement: the board on a phone"}]`, pipeline.ProofByBuild)
 	if err != nil {
 		t.Fatal(err)
 	}
 	b := PRBody("body", 4, nil, nil, RunStats{Seconds: 5}, nil, p)
-	want := "\n**Proof** (what the loop checks once this is merged and in qa):\n\n- usage: `claimed` by runner:mbp\n- look at the board on a phone\n\nRun: 5s"
+	want := "\n**Proof** (what the loop checks once this is merged and in qa):\n\n- usage: `claimed` by runner:mbp\n- look at judgement: the board on a phone\n\nRun: 5s"
 	if !strings.Contains(b, want) {
 		t.Fatalf("got:\n%s", b)
 	}
