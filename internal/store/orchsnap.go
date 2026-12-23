@@ -39,6 +39,9 @@ type OrchSnapItem struct {
 	ReopenedDeps []ReopenedDependency `json:"reopened_deps,omitempty"`
 	// A waiting item's: what it waits on (items and PRs not merged yet), the stage it goes back
 	// to, and its PRs.
+	// Unmoved is the seconds since it last moved, when the watchdog judges it stalled (past
+	// pipeline.UnmovedAfter; store.unmovedSince), else 0.
+	Unmoved int64 `json:"unmoved_seconds,omitempty"`
 	// Stuck is set when it stayed in its work stage past pipeline.StuckAfter.
 	Stuck       *Stuck            `json:"stuck,omitempty"`
 	WaitsOn     string            `json:"waits_on,omitempty"`
@@ -247,8 +250,16 @@ func (s *Store) OrchSnapshot(ctx context.Context) (OrchSnapshot, error) {
 	if err != nil {
 		return snap, err
 	}
+	unmoved, err := s.unmovedSince(s.r, now)
+	if err != nil {
+		return snap, err
+	}
 	for _, it := range open {
-		snap.Items = append(snap.Items, OrchSnapItem{ID: it.ID, Title: it.Title, Repo: it.Repo, Priority: it.Priority, Stage: string(it.Stage),
+		var still int64
+		if since, ok := unmoved[it.ID]; ok {
+			still = int64(now.Sub(since) / time.Second)
+		}
+		snap.Items = append(snap.Items, OrchSnapItem{Unmoved: still, ID: it.ID, Title: it.Title, Repo: it.Repo, Priority: it.Priority, Stage: string(it.Stage),
 			Leased: leased[it.ID], DependsOn: it.DependsOn, WaitingOn: waitingOn(it, deps), BounceCount: it.BounceCount,
 			AgeInStage: int64(now.Sub(it.UpdatedAt) / time.Second), Question: it.Question, HoldReason: it.HoldReason, PR: it.PR, HeadSHA: it.HeadSHA, Resources: it.Resources,
 			Unservable: flagged[it.ID], ReopenedDeps: reopened[it.ID]})

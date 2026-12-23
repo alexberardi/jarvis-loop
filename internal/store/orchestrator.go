@@ -409,16 +409,19 @@ func (s *Store) OrchEscalateNight(ctx context.Context, actor string, id int64, t
 		if class != "" && id == 0 {
 			return errf(pipeline.CodeMissingField, "a night class needs item_id: the night shift acts on an item")
 		}
-		approval := false
+		approval, watchdog := false, false
 		if id != 0 {
 			it, err := loadItem(tx, id)
 			if err != nil {
 				return err
 			}
 			approval = it.Stage == pipeline.Held
+			if watchdog, err = unmovedUnanswered(tx, id); err != nil {
+				return err
+			}
 		}
 		now := s.clock.Now()
-		if !approval {
+		if !approval && !watchdog {
 			var last sql.NullInt64
 			if err := tx.QueryRow(`SELECT MAX(at) FROM events WHERE kind = ? AND COALESCE(json_extract(data, '$.approval'), 0) = 0`,
 				KindOrchEscalated).Scan(&last); err != nil {
@@ -464,6 +467,16 @@ func (s *Store) OrchEscalateNight(ctx context.Context, actor string, id int64, t
 		return out, s.refuse(ctx, actor, id, "escalate", err)
 	}
 	return out, nil
+}
+
+// unmovedUnanswered says the item's newest watchdog look (KindUnmoved) has no escalation after it:
+// that one escalation, the user's one ping for the stall, is not rate limited (#25), so several
+// stalled items in one turn each get theirs.
+func unmovedUnanswered(tx *sql.Tx, id int64) (bool, error) {
+	var look, esc int64
+	err := tx.QueryRow(`SELECT COALESCE(MAX(CASE WHEN kind = ? THEN id END), 0), COALESCE(MAX(CASE WHEN kind = ? THEN id END), 0)
+		FROM events WHERE item_id = ?`, KindUnmoved, KindOrchEscalated, id).Scan(&look, &esc)
+	return look > esc, err
 }
 
 // OrchAgentsDown lowers the active-agents number (never raises it, so never above the user's). The
