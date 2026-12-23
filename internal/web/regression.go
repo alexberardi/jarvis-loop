@@ -96,15 +96,8 @@ func (p *boardPage) tonight(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/board", http.StatusSeeOther)
 }
 
-// principal is who the board's cookie signs in (auth has checked it).
-func (p *boardPage) principal(r *http.Request) api.Principal {
-	c, err := r.Cookie(BoardCookie)
-	if err != nil {
-		return api.Principal{}
-	}
-	pr, _ := p.tokens.Lookup(c.Value)
-	return pr
-}
+// principal is who the board's auth signed in: the cookie's token or an Access identity.
+func (p *boardPage) principal(r *http.Request) api.Principal { return principalOf(r) }
 
 // runRegression is the "Run regression" button: the user's token only (the approver's, as on
 // Slack); a board token is refused.

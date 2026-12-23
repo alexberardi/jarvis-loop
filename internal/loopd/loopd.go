@@ -20,14 +20,27 @@ import (
 	"github.com/alexberardi/jarvis-loop/internal/web"
 )
 
-// Handler serves the API, plus the status page at / and its form at /ui/control, the board at
-// /board, and the unauthenticated health check at /healthz.
+// Handler serves the API, plus the status page at / and its form at /ui/control, the requests
+// pages at /requests and /progress, the board at /board, and the unauthenticated health check at
+// /healthz. board.Site is the browser routes' Cloudflare Access sign-in.
 func Handler(st *store.Store, toks *api.Tokens, log *slog.Logger, board web.BoardConfig, bld *build.Build) http.Handler {
 	mux := http.NewServeMux()
-	mux.Handle("/", api.New(st, toks, log, bld))
-	page := api.Logged(log, web.New(st, toks, log))
+	apiH := api.New(st, toks, log, bld)
+	mux.Handle("/", apiH)
+	page := api.Logged(log, web.New(st, toks, log, board.Site))
 	mux.Handle("GET /{$}", page)
 	mux.Handle("POST /ui/control", page)
+	// /requests is both the site's page and the API's route: a bearer token means the API.
+	requests := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if api.BearerToken(r) != "" {
+			apiH.ServeHTTP(w, r)
+			return
+		}
+		page.ServeHTTP(w, r)
+	})
+	mux.Handle("GET /requests", requests)
+	mux.Handle("POST /requests", requests)
+	mux.Handle("GET /progress", page)
 	b := BoardHandler(st, toks, log, board)
 	mux.Handle("/board", b)
 	mux.Handle("/board/", b)

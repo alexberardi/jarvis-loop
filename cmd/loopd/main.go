@@ -22,6 +22,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/alexberardi/jarvis-loop/internal/access"
 	"github.com/alexberardi/jarvis-loop/internal/api"
 	"github.com/alexberardi/jarvis-loop/internal/build"
 	"github.com/alexberardi/jarvis-loop/internal/clock"
@@ -52,6 +53,10 @@ func run(ctx context.Context, args []string, stderr io.Writer) error {
 	orchEnv := fs.String("orchestrator-slack-env", "", "the @orchestrator Slack app's env file (docs/slack/orchestrator-manifest.yml), 0600, like --slack-env's; default: "+orchestratorEnvName+" next to --slack-env's file, the app off when it is absent; \"off\" turns it off")
 	slackLink := fs.String("slack-link", "", "loopd's address as the Slack reader reaches it (LAN), for links to long text; default: point at `loop show`")
 	reposFlag := fs.String("repos", "", "the repos the loop works on, as owner/name slugs, comma-separated: the only repos triage may give an item that has none, and the ones `/loop add` recognises by name")
+	accessTeam := fs.String("access-team", "", "the Cloudflare Zero Trust team name (<team>.cloudflareaccess.com): browser routes take a Cloudflare Access sign-in; needs --access-aud and --access-people")
+	accessAUD := fs.String("access-aud", "", "the Cloudflare Access application's audience (AUD) tag")
+	accessPeople := fs.String("access-people", "", "who may sign in through Cloudflare Access, 0600: email<TAB>role (user or collaborator) per line")
+	accessRequired := fs.Bool("access-required", false, "browser routes refuse tokens and take only a Cloudflare Access sign-in (the API keeps its bearer tokens)")
 	reposFile := fs.String("repos-file", "", "a file of repos, one owner/name slug per line, optionally followed by ':' and comma-separated aliases (`alexberardi/jarvis-node-mobile: mobile, node app`); '#' starts a comment. Added to --repos")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -78,6 +83,13 @@ func run(ctx context.Context, args []string, stderr io.Writer) error {
 		return err
 	}
 	log := slog.New(slog.NewJSONHandler(stderr, nil))
+	site, err := accessSite(*accessTeam, *accessAUD, *accessPeople, *accessRequired)
+	if err != nil {
+		return err
+	}
+	if site.Access != nil {
+		log.Info("cloudflare access on", "team", *accessTeam, "required", site.Required)
+	}
 
 	toks, err := api.LoadTokens(expand(*tokensPath))
 	if err != nil {
@@ -105,7 +117,7 @@ func run(ctx context.Context, args []string, stderr io.Writer) error {
 	// own (fly.io) the runner asks for this rather than taking its own build for the loop's
 	// (docs/decisions/2026-10-23-loopd-on-fly.md).
 	bld := build.Current()
-	boardCfg := web.BoardConfig{SlackWorkspace: *slackWorkspace, Clock: clock.Real{}}
+	boardCfg := web.BoardConfig{SlackWorkspace: *slackWorkspace, Clock: clock.Real{}, Site: site}
 	srv := &http.Server{
 		Addr:              *addr,
 		Handler:           handler(st, toks, log, boardCfg, bld),
@@ -197,6 +209,29 @@ func run(ctx context.Context, args []string, stderr io.Writer) error {
 // handler serves the API, plus the status page at / and its form at /ui/control, and the board.
 func handler(st *store.Store, toks *api.Tokens, log *slog.Logger, board web.BoardConfig, b *build.Build) http.Handler {
 	return loopd.Handler(st, toks, log, board, b)
+}
+
+// accessSite reads the Cloudflare Access flags: all off, or team, aud and people together
+// (docs/decisions/2026-12-22-site-access-and-requests.md).
+func accessSite(team, aud, people string, required bool) (web.Site, error) {
+	if team == "" && aud == "" && people == "" {
+		if required {
+			return web.Site{}, errors.New("--access-required needs --access-team, --access-aud and --access-people")
+		}
+		return web.Site{}, nil
+	}
+	if team == "" || aud == "" || people == "" {
+		return web.Site{}, errors.New("Cloudflare Access needs all three of --access-team, --access-aud and --access-people")
+	}
+	p, err := access.LoadPeople(expand(people))
+	if err != nil {
+		return web.Site{}, fmt.Errorf("--access-people: %w", err)
+	}
+	v, err := access.New(access.Config{Team: team, AUD: aud, People: p, Clock: clock.Real{}})
+	if err != nil {
+		return web.Site{}, err
+	}
+	return web.Site{Access: v, Required: required}, nil
 }
 
 // orchestratorEnvName is the @orchestrator app's env file, next to the loop bot's.

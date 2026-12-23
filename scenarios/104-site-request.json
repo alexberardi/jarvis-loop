@@ -1,0 +1,12 @@
+{
+  "name": "site-request",
+  "about": "A request filed on the site (the API's POST /requests, as the form files it) is a line in #loop naming who asked and what, and nothing else: no item is filed and no runner claims anything. Turning it into work is the user's call (docs/decisions/2026-12-22-site-access-and-requests.md).",
+  "steps": [
+    {"do": "request", "text": "Turn the porch light on at sunset"},
+    {"do": "runner", "claims": "none"},
+    {"do": "expect", "messages": [{"channel": "loop", "from": "bot", "text": "^:inbox_tray: New request from sandbox: Turn the porch light on at sunset \\(`loop requests`\\)$"}]}
+  ],
+  "expect": {
+    "agent_runs": {"triage": 0, "build": 0, "review": 0}
+  }
+}

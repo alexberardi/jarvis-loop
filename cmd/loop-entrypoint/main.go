@@ -44,6 +44,9 @@ var secrets = []secret{
 	// The @orchestrator app's own tokens. loopd looks for this name next to --slack-env's file by
 	// default, so it needs no flag.
 	{env: "LOOP_ORCHESTRATOR_SLACK_ENV", name: "orchestrator-slack.env"},
+	// Who may sign in to the site through Cloudflare Access (optional; the site takes tokens
+	// without it). --access-team and --access-aud are not secret: they are on fly.toml's line.
+	{env: "LOOP_ACCESS_PEOPLE", name: "access-people", flag: "--access-people"},
 }
 
 func main() {

@@ -325,3 +325,39 @@ func TestOrchestratorSlackEnv(t *testing.T) {
 		t.Fatalf("mode 0644: %v", err)
 	}
 }
+
+// The access flags are all off by default, and all three or none: a partial set refuses to start.
+func TestAccessFlags(t *testing.T) {
+	dir := t.TempDir()
+	people := filepath.Join(dir, "people")
+	os.WriteFile(people, []byte("alex@example.com\tuser\n"), 0o600)
+	open := filepath.Join(dir, "open")
+	os.WriteFile(open, []byte("alex@example.com\tuser\n"), 0o600)
+	os.Chmod(open, 0o644)
+	for _, tc := range []struct {
+		team, aud, people string
+		required          bool
+		err               string
+	}{
+		{"", "", "", false, ""},
+		{"", "", "", true, "--access-required needs"},
+		{"team", "", "", false, "all three"},
+		{"team", "aud", "", false, "all three"},
+		{"", "aud", people, false, "all three"},
+		{"team", "aud", open, false, "0600"},
+		{"bad/team", "aud", people, false, "access team"},
+		{"team", "aud", people, false, ""},
+		{"team", "aud", people, true, ""},
+	} {
+		site, err := accessSite(tc.team, tc.aud, tc.people, tc.required)
+		if tc.err == "" {
+			if err != nil || (site.Access != nil) != (tc.team != "") || site.Required != tc.required {
+				t.Errorf("%+v: %+v %v", tc, site, err)
+			}
+			continue
+		}
+		if err == nil || !strings.Contains(err.Error(), tc.err) {
+			t.Errorf("%+v: err %v, want %q", tc, err, tc.err)
+		}
+	}
+}

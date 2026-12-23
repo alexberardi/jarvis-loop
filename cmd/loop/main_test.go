@@ -680,3 +680,44 @@ func TestCLIWait(t *testing.T) {
 		t.Fatalf("unwait: %q", out)
 	}
 }
+
+func TestCLIRequests(t *testing.T) {
+	st, err := store.Open(t.TempDir(), clock.NewFake(time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	toks, _ := api.ParseTokens(strings.NewReader(userTok + "\tuser\talex\n"))
+	srv := httptest.NewServer(api.New(st, toks, slog.New(slog.DiscardHandler), nil))
+	defer srv.Close()
+	c := cli{t: t, url: srv.URL}
+
+	if out := c.ok(userTok, "requests"); !strings.Contains(out, "no open requests") {
+		t.Fatalf("empty: %q", out)
+	}
+	st.AddRequest(t.Context(), "collaborator:sam", "sam@example.com", "turn the porch light on at sunset")
+	st.AddRequest(t.Context(), "collaborator:sam", "sam@example.com", "a dark mode")
+	if out := c.ok(userTok, "requests"); !strings.Contains(out, "request 1 from sam") ||
+		!strings.Contains(out, "(new)\n    request text (verbatim, from sam): «turn the porch light on at sunset»") ||
+		strings.Contains(out, "example.com") {
+		t.Fatalf("requests: %q", out)
+	}
+	if out := c.ok(userTok, "request", "1", "--feature", "Porch Light"); !strings.Contains(out, "request 1 follows feature porch-light (Being planned)") {
+		t.Fatalf("feature: %q", out)
+	}
+	if out := c.ok(userTok, "request", "2", "--close", "already in Settings"); out != "request 2 closed\n" {
+		t.Fatalf("close: %q", out)
+	}
+	out := c.ok(userTok, "requests")
+	if !strings.Contains(out, "(feature porch-light, being planned)") || strings.Contains(out, "dark mode") {
+		t.Fatalf("after: %q", out)
+	}
+	for _, bad := range [][]string{{"request", "1"}, {"request", "1", "--feature", "x", "--close", "y"}, {"request", "x", "--close", "y"}} {
+		if code, _, _ := c.run(userTok, bad...); code == 0 {
+			t.Errorf("loop %v succeeded", bad)
+		}
+	}
+	if code, _, errs := c.run(userTok, "request", "2", "--close", "again"); code == 0 || !strings.Contains(errs, "closed") {
+		t.Errorf("closing twice: %d %s", code, errs)
+	}
+}

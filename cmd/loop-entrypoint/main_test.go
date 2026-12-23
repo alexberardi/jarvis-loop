@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/alexberardi/jarvis-loop/internal/access"
 	"github.com/alexberardi/jarvis-loop/internal/api"
 	"github.com/alexberardi/jarvis-loop/internal/slack"
 )
@@ -25,6 +26,7 @@ func TestRunWritesSecretsAndExecs(t *testing.T) {
 	t.Setenv("LOOP_TOKENS", tokensBody)
 	t.Setenv("LOOP_SLACK_ENV", slackBody)
 	t.Setenv("LOOP_ORCHESTRATOR_SLACK_ENV", orchBody)
+	t.Setenv("LOOP_ACCESS_PEOPLE", "someone@example.com\tcollaborator")
 	var gotPath string
 	var gotArgv, gotEnv []string
 	err := run([]string{"--data", "/data", "--lan"}, dir, func(path string, argv, env []string) error {
@@ -39,7 +41,8 @@ func TestRunWritesSecretsAndExecs(t *testing.T) {
 	}
 	// The command line it was given, then the flags for the files it wrote.
 	want := []string{loopdPath, "--data", "/data", "--lan",
-		"--tokens", filepath.Join(dir, "tokens"), "--slack-env", filepath.Join(dir, "slack.env")}
+		"--tokens", filepath.Join(dir, "tokens"), "--slack-env", filepath.Join(dir, "slack.env"),
+		"--access-people", filepath.Join(dir, "access-people")}
 	if !slices.Equal(gotArgv, want) {
 		t.Errorf("argv %v,\n want %v", gotArgv, want)
 	}
@@ -64,6 +67,9 @@ func TestRunWritesSecretsAndExecs(t *testing.T) {
 	}
 	if p, ok := toks.Lookup("user-token-0123456789abcdef"); !ok || p.Actor() != "user:alex" {
 		t.Errorf("tokens: %+v %v", p, ok)
+	}
+	if p, err := access.LoadPeople(filepath.Join(dir, "access-people")); err != nil || p["someone@example.com"] != access.RoleCollaborator {
+		t.Errorf("access-people: %v %v", p, err)
 	}
 	for name, want := range map[string]string{"slack.env": "xoxb-pretend", "orchestrator-slack.env": "xoxb-orch"} {
 		got, err := slack.LoadEnv(filepath.Join(dir, name))

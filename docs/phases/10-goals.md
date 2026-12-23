@@ -234,7 +234,12 @@ Each piece is usable on its own.
 5. **Proof cleanup.** Remove builder-chosen `manual`, `pi` and nightly `e2e`; the QA lane serves
    only `manual` scenarios.
 6. **The site:** Cloudflare Access sign-in, the goal-report pages, and the collaborator's Requests
-   and Progress pages.
+   and Progress pages. *2026-12-22: the code is built: loopd verifies the Access sign-in
+   (`--access-team/--access-aud/--access-people`, then `--access-required`), and the Requests and
+   Progress pages, `loop requests` / `loop request` and the brief's REQUESTS section exist
+   ([decision](../decisions/2026-12-22-site-access-and-requests.md)). Pending: the Cloudflare setup
+   ([runbook](../runbooks/loopd-on-fly.md#10-cloudflare-access-the-site)); the goal-report pages and
+   a done request's screenshots and recordings come with piece 4.*
 7. **The goal check on staging.**
 8. **Voice:** the agent's file mic and speaker (jarvis-server), then the voice lane.
 9. **Memory and dreaming** (the queue, the nightly dream run, lessons in briefs).

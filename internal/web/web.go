@@ -20,37 +20,57 @@ type page struct {
 	st     *store.Store
 	tokens *api.Tokens
 	log    *slog.Logger
+	site   Site
 }
 
-// New returns the handler for GET / and POST /ui/control.
-func New(st *store.Store, tokens *api.Tokens, log *slog.Logger) http.Handler {
-	p := &page{st: st, tokens: tokens, log: log}
+// New returns the handler for GET / and POST /ui/control, and the requests pages: GET and POST
+// /requests and GET /progress (requests.go). site is the Cloudflare Access sign-in (off when its
+// Access is nil).
+func New(st *store.Store, tokens *api.Tokens, log *slog.Logger, site Site) http.Handler {
+	p := &page{st: st, tokens: tokens, log: log, site: site}
 	mux := http.NewServeMux()
-	mux.Handle("GET /{$}", p.auth(p.board))
+	mux.Handle("GET /{$}", p.auth(false, p.board))
 	// Basic-auth credentials are sent by the browser on any request, including a form post from
 	// another site, so state changes are guarded against cross-origin requests.
-	mux.Handle("POST /ui/control", http.NewCrossOriginProtection().Handler(p.auth(p.control)))
+	mux.Handle("POST /ui/control", http.NewCrossOriginProtection().Handler(p.auth(false, p.control)))
+	mux.Handle("GET /requests", p.auth(true, p.requests))
+	mux.Handle("POST /requests", http.NewCrossOriginProtection().Handler(p.auth(true, p.fileRequest)))
+	mux.Handle("GET /progress", p.auth(true, p.progress))
 	return mux
 }
 
-func (p *page) auth(next http.HandlerFunc) http.Handler {
+// auth signs the browser in: an Access identity when the site has one, else (unless Access is
+// required) the user token as the basic-auth password. collab opens the route to collaborators.
+func (p *page) auth(collab bool, next http.HandlerFunc) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, tok, ok := r.BasicAuth()
-		pr, found := p.tokens.Lookup(tok)
-		if !ok || !found {
-			w.Header().Set("WWW-Authenticate", `Basic realm="loopd", charset="UTF-8"`)
-			http.Error(w, "sign in with your loopd user token as the password", http.StatusUnauthorized)
-			return
-		}
-		api.SetActor(w, pr)
-		if pr.Kind != api.KindUser {
-			http.Error(w, "the page is for the user token", http.StatusForbidden)
-			return
-		}
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Frame-Options", "DENY")
-		w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'")
-		next(w, r)
+		w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'")
+		pr, r, ok := p.site.identify(w, r, p.log)
+		if !ok {
+			if p.site.Required {
+				http.Error(w, refuseNoAccess, http.StatusUnauthorized)
+				return
+			}
+			_, tok, bok := r.BasicAuth()
+			var found bool
+			pr, found = p.tokens.Lookup(tok)
+			if !bok || !found {
+				w.Header().Set("WWW-Authenticate", `Basic realm="loopd", charset="UTF-8"`)
+				http.Error(w, "sign in with your loopd user token as the password", http.StatusUnauthorized)
+				return
+			}
+			api.SetActor(w, pr)
+			if pr.Kind != api.KindUser {
+				http.Error(w, "the page is for the user token", http.StatusForbidden)
+				return
+			}
+		}
+		if pr.Kind == KindCollaborator && !collab {
+			http.Error(w, "this page is not open to you; see /requests and /progress", http.StatusForbidden)
+			return
+		}
+		next(w, withPrincipal(r, pr))
 	})
 }
 
@@ -120,9 +140,7 @@ func (p *page) control(w http.ResponseWriter, r *http.Request) {
 		f := false
 		patch.Stopped = &f
 	}
-	_, tok, _ := r.BasicAuth()
-	pr, _ := p.tokens.Lookup(tok)
-	if _, err := p.st.SetControl(r.Context(), pr.Actor(), patch); err != nil {
+	if _, err := p.st.SetControl(r.Context(), principalOf(r).Actor(), patch); err != nil {
 		if pe := (*pipeline.Error)(nil); errors.As(err, &pe) {
 			http.Error(w, pe.Message, http.StatusBadRequest)
 			return

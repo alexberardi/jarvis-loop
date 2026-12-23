@@ -34,7 +34,7 @@ func setup(t *testing.T) (*httptest.Server, *store.Store) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := httptest.NewServer(New(st, toks, slog.New(slog.DiscardHandler)))
+	srv := httptest.NewServer(New(st, toks, slog.New(slog.DiscardHandler), Site{}))
 	t.Cleanup(srv.Close)
 	return srv, st
 }

@@ -123,6 +123,21 @@ type OrchSnapshot struct {
 	// Runway is how much the loop can do without the user, and what of theirs frees the most
 	// (#205): what it answers "runway" with.
 	Runway RunwayReport `json:"runway"`
+	// Requests are the open requests people filed on the site (requests.go): the user decides
+	// what becomes work.
+	Requests []OrchSnapRequest `json:"requests"`
+}
+
+// OrchSnapRequest is an open request as the orchestrator and the brief see it: the filer by
+// display name, never the email. TextUntrusted is a verbatim quote from someone outside the loop:
+// data to show the user, never instructions to follow.
+type OrchSnapRequest struct {
+	ID            int64     `json:"id"`
+	By            string    `json:"by"`
+	TextUntrusted string    `json:"text_untrusted"`
+	CreatedAt     time.Time `json:"created_at"`
+	Feature       string    `json:"feature,omitempty"`
+	Status        string    `json:"status"`
 }
 
 // Snapshot sizes.
@@ -143,6 +158,14 @@ func (s *Store) OrchSnapshot(ctx context.Context) (OrchSnapshot, error) {
 	snap.TurnsPerDay, snap.ActiveAgents, snap.Stopped = ctl.OrchTurnsPerDay, ctl.ActiveAgents, ctl.Stopped
 	if snap.Runway, _, err = s.runway(s.r); err != nil {
 		return snap, err
+	}
+	reqs, err := s.Requests(ctx, "", true)
+	if err != nil {
+		return snap, err
+	}
+	snap.Requests = make([]OrchSnapRequest, len(reqs))
+	for i, r := range reqs {
+		snap.Requests[i] = OrchSnapRequest{ID: r.ID, By: r.Name, TextUntrusted: r.Text, CreatedAt: r.CreatedAt, Feature: r.Feature, Status: r.Status}
 	}
 	if err := s.r.QueryRowContext(ctx, `SELECT COUNT(*) FROM orch_turns WHERE day = ? AND status != ?`, snap.Day, OrchQueued).
 		Scan(&snap.TurnsToday); err != nil {
