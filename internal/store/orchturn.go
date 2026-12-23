@@ -579,7 +579,8 @@ func (s *Store) OrchTick(ctx context.Context) error {
 }
 
 // orchIdle queues an idle trigger for each item waiting (unclaimed, its dependencies merged) in a
-// work stage longer than its stage allows, once per wait. An item flagged unservable is skipped:
+// work stage longer than its stage allows (counted from the later of its last change and its
+// dependencies merging), once per wait. An item flagged unservable is skipped:
 // loopd has told the user already.
 func (s *Store) orchIdle(tx *sql.Tx, now time.Time) error {
 	waiting, err := waitingItems(tx)
@@ -595,19 +596,27 @@ func (s *Store) orchIdle(tx *sql.Tx, now time.Time) error {
 		return err
 	}
 	for _, it := range waiting {
-		if len(waitingOn(it, deps)) > 0 || !pipeline.IdlePast(it.Stage, it.UpdatedAt, now) || flagged[it.ID] != nil {
+		if len(waitingOn(it, deps)) > 0 || flagged[it.ID] != nil {
+			continue
+		}
+		ready, err := readySince(tx, it)
+		if err != nil {
+			return err
+		}
+		since := later(it.UpdatedAt, ready)
+		if !pipeline.IdlePast(it.Stage, since, now) {
 			continue
 		}
 		var seen int64
-		err := tx.QueryRow(`SELECT updated_at FROM orch_idle WHERE item_id = ?`, it.ID).Scan(&seen)
+		err = tx.QueryRow(`SELECT updated_at FROM orch_idle WHERE item_id = ?`, it.ID).Scan(&seen)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
-		if seen == it.UpdatedAt.UnixNano() {
+		if seen == since.UnixNano() {
 			continue
 		}
 		if _, err := tx.Exec(`INSERT INTO orch_idle (item_id, updated_at) VALUES (?,?) ON CONFLICT (item_id) DO UPDATE SET updated_at = excluded.updated_at`,
-			it.ID, it.UpdatedAt.UnixNano()); err != nil {
+			it.ID, since.UnixNano()); err != nil {
 			return err
 		}
 		if err := s.queueOrch(tx, pipeline.Trigger{Reason: pipeline.TriggerIdle, ItemID: it.ID, Text: string(it.Stage)}); err != nil {

@@ -18,7 +18,7 @@ const KindStuck = "stuck"
 type Stuck struct {
 	// Level 1 is the orchestrator's; 2 is long stuck, in the user's brief.
 	Level int `json:"level"`
-	// Since is when the item entered its stage.
+	// Since is when the item entered its stage, or became servable (dependencies merged) after that.
 	Since time.Time `json:"since"`
 	// LastError is the newest error recorded on the item in this stage ("" none).
 	LastError string `json:"last_error,omitempty"`
@@ -42,6 +42,28 @@ func stageSince(q querier, it pipeline.Item) (time.Time, int64, error) {
 	return fromNanos(at), id, nil
 }
 
+// readySince is when the item last became servable: the newest of its dependencies entering qa or
+// done (pipeline.DependencyMet) and its unservable flag clearing; zero when neither happened. The
+// stuck and idle clocks run from the later of it and the stage entry, so waiting on a dependency
+// does not count as being stuck (#51).
+func readySince(q querier, it pipeline.Item) (time.Time, error) {
+	args := []any{it.ID, KindServable}
+	in := ""
+	for _, d := range it.DependsOn {
+		in += ",?"
+		args = append(args, d)
+	}
+	query := `SELECT MAX(at) FROM events WHERE (item_id = ? AND kind = ?)`
+	if in != "" {
+		query += ` OR (item_id IN (` + in[1:] + `) AND to_stage IN ('qa','done') AND from_stage NOT IN ('qa','done'))`
+	}
+	var at sql.NullInt64
+	if err := q.QueryRow(query, args...).Scan(&at); err != nil || !at.Valid {
+		return time.Time{}, err
+	}
+	return fromNanos(at.Int64), nil
+}
+
 // stuckInfo is the item's Stuck at now, or nil when it is not stuck: it has been run in its stage
 // at least once and is still there past the stage's limit.
 func stuckInfo(q querier, it pipeline.Item, now time.Time) (*Stuck, error) {
@@ -52,6 +74,11 @@ func stuckInfo(q querier, it pipeline.Item, now time.Time) (*Stuck, error) {
 	if err != nil {
 		return nil, err
 	}
+	ready, err := readySince(q, it)
+	if err != nil {
+		return nil, err
+	}
+	since = later(since, ready)
 	level := pipeline.StuckLevel(it.Stage, since, now)
 	if level == 0 {
 		return nil, nil
@@ -108,7 +135,7 @@ func plural(w string) string {
 	return w + "s"
 }
 
-// orchStuck gives each stuck item an orchestrator turn, once per stage entry. An item waiting on
+// orchStuck gives each stuck item an orchestrator turn, once per stage entry (or dependency merge). An item waiting on
 // its dependencies, or flagged as needing a resource no runner has, is blocked, not stuck.
 func (s *Store) orchStuck(tx *sql.Tx, now time.Time) error {
 	rows, err := tx.Query(`SELECT ` + itemCols + ` FROM items WHERE stage IN ('triage','build','review','land')`)

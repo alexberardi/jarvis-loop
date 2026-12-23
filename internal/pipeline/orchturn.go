@@ -99,7 +99,8 @@ func OrchTriggerFor(kind string, from, to Stage, outcome Outcome) string {
 	return ""
 }
 
-// IdleLimits is how long an item may wait in a work stage, unclaimed and unchanged, before the
+// IdleLimits is how long an item may wait in a work stage, unclaimed and unchanged (and not
+// waiting on a dependency: the clock restarts when the last one merges), before the
 // orchestrator looks at it. The other stages wait for the user, which needs_you and the
 // escalations already cover.
 var IdleLimits = map[Stage]time.Duration{
