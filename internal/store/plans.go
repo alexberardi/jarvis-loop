@@ -560,6 +560,17 @@ func (s *Store) PlanTurnResult(ctx context.Context, runnerName string, planID, t
 		now := s.clock.Now()
 		o := pipeline.ApplyTurnResult(p, t, r, latest, s.Repos(), now)
 		o.Plan.UpdatedAt = now
+		// The scenarios draft the feature's goal; once the user approved it, the turn is refused
+		// with why (only the user changes an approved goal's scenarios).
+		if o.Failed == "" && len(o.Scenarios) > 0 {
+			if err := s.draftGoal(tx, actor, p, o.Scenarios, now); err != nil {
+				var pe *pipeline.Error
+				if !errors.As(err, &pe) {
+					return err
+				}
+				o.Failed = "scenarios: " + pe.Message
+			}
+		}
 		if err := savePlan(tx, o.Plan); err != nil {
 			return err
 		}

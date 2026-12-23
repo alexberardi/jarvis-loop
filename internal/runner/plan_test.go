@@ -109,6 +109,10 @@ func TestValidatePlanResult(t *testing.T) {
 		{"empty doc", "product", `{"reply":"ok","brief":"empty.md"}`, "is empty"},
 		{"cycle", "engineering", `{"reply":"ok","blueprint":"cycle.md"}`, "blueprint: the pieces' dependencies make a cycle: "},
 		{"piece repo", "engineering", `{"reply":"ok","blueprint":"badrepo.md"}`, `piece 1's repo "nobody/nothing" is not a configured repo`},
+		{"scenarios", "engineering", `{"reply":"ok","blueprint":"bp.md","scenarios":[{"title":"add","actors":"Sam","steps":"Sam adds","expect":"listed","surface":"web"}]}`, ""},
+		{"scenario missing expect", "engineering", `{"reply":"ok","scenarios":[{"title":"add","actors":"Sam","steps":"Sam adds","surface":"web"}]}`, "scenarios: scenario 1: a scenario needs expect"},
+		{"scenario bad surface", "product", `{"reply":"ok","scenarios":[{"title":"add","actors":"Sam","steps":"s","expect":"e","surface":"tv"}]}`, `surface "tv" is not one of`},
+		{"scenario manual", "engineering", `{"reply":"ok","scenarios":[{"title":"add","actors":"Sam","steps":"s","expect":"e","surface":"manual"}]}`, "only the user makes a scenario manual"},
 		{"piece builder", "engineering", `{"reply":"ok","blueprint":"badbuilder.md"}`, `blueprint: piece 1: builder must be qwen or claude, not "gpt"`},
 	} {
 		res, err := ValidatePlanResult([]byte(c.raw), c.persona, out, slugs)

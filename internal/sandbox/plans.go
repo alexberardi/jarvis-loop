@@ -142,7 +142,7 @@ func (p *player) planTurn(st Step, id int64) error {
 		Turn pipeline.PlanTurn `json:"turn"`
 	}
 	r := pipeline.TurnResult{Reply: reply, Brief: st.Brief, Blueprint: st.Blueprint, Ready: st.Ready, BackToBrief: st.BackToBrief,
-		SessionID: "fake-" + c.Turn.Persona}
+		Scenarios: st.Scenarios, SessionID: "fake-" + c.Turn.Persona}
 	if err := p.s.handAPI.do("POST", fmt.Sprintf("/plans/%d/turns/%d/result", id, c.Turn.ID), r, &res); err != nil {
 		return err
 	}

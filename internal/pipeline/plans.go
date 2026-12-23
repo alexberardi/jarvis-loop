@@ -274,6 +274,9 @@ type TurnResult struct {
 	BackToBrief string `json:"back_to_brief,omitempty"`
 	// Repos (product only) sets the plan's repos.
 	Repos []string `json:"repos,omitempty"`
+	// Scenarios are the acceptance scenarios the agent drafts for the plan's feature
+	// (goals.go): they become the goal's list while the user has not approved it.
+	Scenarios []Scenario `json:"scenarios,omitempty"`
 	// SessionID is the persona's claude session, resumed by its next turn.
 	SessionID string `json:"session_id,omitempty"`
 	// Error: the turn failed (the runner's own checks, or the agent); the reply says so.
@@ -293,6 +296,9 @@ type TurnOutcome struct {
 	BackToBrief bool
 	// Ignored names what the result carried that no longer applies (the plan moved on mid-turn).
 	Ignored []string
+	// Scenarios are the checked scenarios for the plan's feature's goal (the store applies them
+	// with ApplyGoalDraft, which refuses them once the user approved the goal).
+	Scenarios []Scenario
 }
 
 // ApplyTurnResult judges a turn's result. latest holds the plan's latest document of each kind.
@@ -360,6 +366,16 @@ func ApplyTurnResult(p Plan, t PlanTurn, r TurnResult, latest map[string]PlanDoc
 			}
 		}
 	}
+	var scenarios []Scenario
+	if len(r.Scenarios) > 0 {
+		if FeatureSlug(p.Title) == "" {
+			return fail("scenarios: the plan's title makes no feature name")
+		}
+		var err error
+		if scenarios, err = CheckDraft(r.Scenarios); err != nil {
+			return fail("scenarios: " + err.(*Error).Message)
+		}
+	}
 	o := TurnOutcome{Plan: p}
 	// The plan moved on while the turn ran (approved, sent back, dropped): the reply still
 	// goes to the user, but the turn no longer speaks for the plan's stage.
@@ -367,7 +383,7 @@ func ApplyTurnResult(p Plan, t PlanTurn, r TurnResult, latest map[string]PlanDoc
 		for _, x := range []struct {
 			name string
 			set  bool
-		}{{"brief", r.Brief != ""}, {"blueprint", r.Blueprint != ""}, {"critique", r.Critique != ""}, {"ready", r.Ready}, {"back_to_brief", back != ""}, {"repos", len(r.Repos) > 0}} {
+		}{{"brief", r.Brief != ""}, {"blueprint", r.Blueprint != ""}, {"critique", r.Critique != ""}, {"ready", r.Ready}, {"back_to_brief", back != ""}, {"repos", len(r.Repos) > 0}, {"scenarios", len(scenarios) > 0}} {
 			if x.set {
 				o.Ignored = append(o.Ignored, x.name)
 			}
@@ -395,7 +411,7 @@ func ApplyTurnResult(p Plan, t PlanTurn, r TurnResult, latest map[string]PlanDoc
 			o.Docs = append(o.Docs, PlanDoc{PlanID: p.ID, Kind: DocCritique, Version: have.Version + 1, Markdown: c, SHA256: DocSHA256(c), CreatedAt: now})
 		}
 	}
-	o.Ready = r.Ready
+	o.Ready, o.Scenarios = r.Ready, scenarios
 	if back != "" {
 		o.Plan.Stage = PlanBrief
 		o.BackToBrief = true

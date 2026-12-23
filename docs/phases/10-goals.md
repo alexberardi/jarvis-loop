@@ -229,6 +229,10 @@ Each piece is usable on its own.
    they remove about 290 of the 474 stops; then the orchestrator's new tools and the stuck detector.
 3. **Goals and scenarios.** Store, API, CLI, planning agents that draft scenarios, and approval in
    the window.
+   *2026-12-23: built: goals per feature with ordered scenarios, drafted in plan turns, approved
+   with `loop goal <feature> --approve [--manual N]`, locked against agents after approval, in the
+   brief, the snapshot, the board, item pages, build/review briefs and #loop
+   ([decision](../decisions/2026-12-23-goals-and-scenarios.md)).*
 4. **The verify stage, its videos, and the fourth land gate.** Its brief, a skill per surface (web,
    mobile, node), the MP4 per scenario, and the scenario-to-test requirement.
 5. **Proof cleanup.** Remove builder-chosen `manual`, `pi` and nightly `e2e`; the QA lane serves

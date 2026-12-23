@@ -427,6 +427,8 @@ type planResult struct {
 	Ready       bool     `json:"ready"`
 	BackToBrief string   `json:"back_to_brief"`
 	Repos       []string `json:"repos"`
+	// Scenarios are the acceptance scenarios drafted for the plan's feature's goal.
+	Scenarios []pipeline.Scenario `json:"scenarios"`
 }
 
 // ValidatePlanResult checks a plan turn's result (out/result.json) for a persona and loads the
@@ -485,6 +487,11 @@ func ValidatePlanResult(raw []byte, persona, outDir string, slugs []string) (pip
 	if v.Blueprint != "" {
 		if res.Blueprint, err = loadBlueprint(outDir, v.Blueprint, slugs); err != nil {
 			return res, err
+		}
+	}
+	if len(v.Scenarios) > 0 {
+		if res.Scenarios, err = pipeline.CheckDraft(v.Scenarios); err != nil {
+			return res, fmt.Errorf("scenarios: %s", err.(*pipeline.Error).Message)
 		}
 	}
 	res.Ready, res.BackToBrief = v.Ready, back

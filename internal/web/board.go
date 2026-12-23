@@ -261,6 +261,10 @@ func (p *boardPage) board(w http.ResponseWriter, r *http.Request) {
 	v.Runners = runnerView(runners, now)
 	v.Regressions = regressionView(regs, sched, ctl.RegressionNightly, p.principal(r).Kind == api.KindUser, now)
 	v.Runway = runwayView(rw)
+	if v.Goals, err = p.st.Goals(r.Context(), true); err != nil {
+		p.fail(w, err)
+		return
+	}
 	w.Header().Set("Content-Security-Policy", liveCSP)
 	if v.Regressions.CanRun {
 		w.Header().Set("Content-Security-Policy", boardFormCSP)
@@ -289,6 +293,17 @@ func (p *boardPage) item(w http.ResponseWriter, r *http.Request) {
 	}
 	now := p.cfg.Clock.Now()
 	v := itemView(d, ch, ts, now, p.cfg.SlackWorkspace)
+	if d.Item.Feature != "" {
+		g, err := p.st.Goal(r.Context(), d.Item.Feature)
+		var pe *pipeline.Error
+		switch {
+		case err == nil:
+			v.Goal = &g
+		case !errors.As(err, &pe) || pe.Code != store.CodeNotFound:
+			p.fail(w, err)
+			return
+		}
+	}
 	if d.Lease != nil {
 		work, err := p.st.Working(r.Context(), id)
 		if err != nil {
@@ -467,6 +482,8 @@ type card struct {
 	SecondOpinion *store.SecondOpinionStats
 	// BuilderForm: the user's token sees the builder's form, the builder still being settable.
 	BuilderForm bool
+	// Goal is the item's feature's goal (nil: none): its acceptance scenarios.
+	Goal *store.GoalView
 }
 
 // planCard is an open plan in the Planning column.
@@ -536,7 +553,9 @@ type boardData struct {
 	// Regressions are the latest regression runs, and the user's button to start one.
 	Regressions regressionSection
 	// Runway is how much the loop can do without the user (#205); nil: not shown.
-	Runway     *runwaySection
+	Runway *runwaySection
+	// Goals are the goals not done or dropped, each with its scenarios and its feature's items.
+	Goals      []store.GoalView
 	Columns    []column
 	ShowClosed bool
 	// Verify is the Done column's Verified filter ("": none).
@@ -910,6 +929,8 @@ type itemData struct {
 	SecondOpinion *store.SecondOpinionStats
 	// BuilderForm: the user's token sees the builder's form, the builder still being settable.
 	BuilderForm bool
+	// Goal is the item's feature's goal (nil: none): its acceptance scenarios.
+	Goal *store.GoalView
 }
 
 // maxDataText caps an event's data on the page; the full record is in `loop show`.

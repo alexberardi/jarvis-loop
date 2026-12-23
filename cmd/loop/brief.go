@@ -57,6 +57,15 @@ type briefWorking struct {
 	Note      string
 }
 
+type briefGoal struct {
+	Feature    string `json:"feature"`
+	Title      string `json:"title"`
+	Status     string `json:"status"`
+	Scenarios  int    `json:"scenarios"`
+	ItemsDone  int    `json:"items_done"`
+	ItemsTotal int    `json:"items_total"`
+}
+
 type briefEvent struct {
 	ItemID int64          `json:"item_id"`
 	At     time.Time      `json:"at"`
@@ -72,6 +81,7 @@ type briefSnap struct {
 	Runners      []briefRunner  `json:"runners"`
 	Escalations  []briefEvent   `json:"escalations"`
 	Requests     []request      `json:"requests"`
+	Goals        []briefGoal    `json:"goals"`
 	Runway       struct {
 		Hours      float64 `json:"hours"`
 		Runnable   int     `json:"runnable"`
@@ -110,6 +120,22 @@ func writeBrief(w io.Writer, s briefSnap, fz []freeze) {
 		s.At.Local().Format("2006-01-02 15:04"), s.ActiveAgents, state, s.Runway.Hours, s.Runway.Runnable)
 	for _, f := range fz {
 		fmt.Fprintf(w, "FROZEN %s: main is red (%s); #%d is the fix. Lift with: loop unfreeze %s\n", f.Repo, strings.Join(f.Jobs, ", "), f.ItemID, f.Repo)
+	}
+
+	// Goals whose scenarios the planning agents drafted: approving them is the user's alone, so
+	// they come first. The title is an agent's words: printed as data.
+	var awaiting []briefGoal
+	for _, g := range s.Goals {
+		if g.Status == "awaiting_approval" {
+			awaiting = append(awaiting, g)
+		}
+	}
+	if len(awaiting) > 0 {
+		fmt.Fprintf(w, "\nGOALS AWAITING YOUR APPROVAL (%d)\n", len(awaiting))
+		for _, g := range awaiting {
+			fmt.Fprintf(w, "  goal %s: %d scenarios, title %s\n", g.Feature, g.Scenarios, asData(g.Title, 120))
+			fmt.Fprintf(w, "    → loop goal %s   (show the list; then, on the user's yes: loop goal %s --approve [--manual 2,5])\n", g.Feature, g.Feature)
+		}
 	}
 
 	// Requests people filed on the site that no feature follows yet: the user's call, each. Their
@@ -233,6 +259,20 @@ func writeBrief(w io.Writer, s briefSnap, fz []freeze) {
 	}
 	for _, b := range blocked {
 		fmt.Fprintln(w, b)
+	}
+
+	// The other goals: how far each feature's items are.
+	var other []briefGoal
+	for _, g := range s.Goals {
+		if g.Status != "awaiting_approval" {
+			other = append(other, g)
+		}
+	}
+	if len(other) > 0 {
+		fmt.Fprintf(w, "\nGOALS (%d)\n", len(other))
+		for _, g := range other {
+			fmt.Fprintf(w, "  goal %s · %s · %d scenarios · items %d/%d done\n", g.Feature, g.Status, g.Scenarios, g.ItemsDone, g.ItemsTotal)
+		}
 	}
 
 	fmt.Fprintf(w, "\nRUNNERS (%d)\n", len(s.Runners))

@@ -131,7 +131,9 @@ cannot silently check nothing. Steps (`"do"`):
 | `github` [`refuse_merges`: n], [`item` + `merge_by_hand`], [`item` + `close_by_hand`] | GitHub refuses the next n merges; the item's PR is merged (or closed) on GitHub outside the loop |
 | `plan` `plan` (alias), `title`, [`priority`], [`text`] | start a plan (`POST /plans`, repos `sandbox/demo`) |
 | `plan_say` `plan`, `text` | the user's message to the plan (`POST /plans/{id}/messages`) |
-| `plan_turn` `plan`, [`text` (the reply)], [`brief`], [`blueprint`], [`ready`], [`back_to_brief`], [`fails` regexp] | a fake runner (the hand runner, `kinds: [plan]`) claims the plan's next turn and reports that result; the turn must be done, or failed with `fails` (the real runner's turns: `runner` with the plan's alias) |
+| `plan_turn` `plan`, [`text` (the reply)], [`brief`], [`blueprint`], [`ready`], [`back_to_brief`], [`scenarios`], [`fails` regexp] | a fake runner (the hand runner, `kinds: [plan]`) claims the plan's next turn and reports that result; the turn must be done, or failed with `fails` (the real runner's turns: `runner` with the plan's alias) |
+| `goal_approve` `goal`, [`manual` numbers] | the user approves the feature's goal, making those scenarios manual |
+| `goal_check` `goal`, `goal_status`, `goal_scenarios`, [`manual` numbers] | the goal has that status, that many scenarios, and exactly those manual |
 | `plan_approve` `plan`, `doc` (`brief`\|`blueprint`), [`version`, 0: latest], [`text`], [`refused` regexp] | approve that version's sha256; with `refused`, the approval must be refused with a matching error |
 | `plan_drop` `plan`, [`text`] | drop the plan |
 | `plan_items` `plan`, `pieces`: [aliases] | name the items the plan's hand-off filed, in piece order |

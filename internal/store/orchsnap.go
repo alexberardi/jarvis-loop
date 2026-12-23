@@ -126,6 +126,20 @@ type OrchSnapshot struct {
 	// Requests are the open requests people filed on the site (requests.go): the user decides
 	// what becomes work.
 	Requests []OrchSnapRequest `json:"requests"`
+	// Goals are the goals not done or dropped (goals.go): what each feature must show, and how far
+	// its items are. Approving one is the user's alone.
+	Goals []OrchSnapGoal `json:"goals"`
+}
+
+// OrchSnapGoal is a goal as the orchestrator and the brief see it: its status, how many scenarios
+// (the list itself is `loop goal <feature>`), and its feature's items done of total.
+type OrchSnapGoal struct {
+	Feature    string `json:"feature"`
+	Title      string `json:"title"`
+	Status     string `json:"status"`
+	Scenarios  int    `json:"scenarios"`
+	ItemsDone  int    `json:"items_done"`
+	ItemsTotal int    `json:"items_total"`
 }
 
 // OrchSnapRequest is an open request as the orchestrator and the brief see it: the filer by
@@ -166,6 +180,14 @@ func (s *Store) OrchSnapshot(ctx context.Context) (OrchSnapshot, error) {
 	snap.Requests = make([]OrchSnapRequest, len(reqs))
 	for i, r := range reqs {
 		snap.Requests[i] = OrchSnapRequest{ID: r.ID, By: r.Name, TextUntrusted: r.Text, CreatedAt: r.CreatedAt, Feature: r.Feature, Status: r.Status}
+	}
+	goals, err := s.Goals(ctx, true)
+	if err != nil {
+		return snap, err
+	}
+	snap.Goals = make([]OrchSnapGoal, len(goals))
+	for i, g := range goals {
+		snap.Goals[i] = OrchSnapGoal{Feature: g.Feature, Title: g.Title, Status: string(g.Status), Scenarios: len(g.Scenarios), ItemsDone: g.Done, ItemsTotal: g.Total}
 	}
 	if err := s.r.QueryRowContext(ctx, `SELECT COUNT(*) FROM orch_turns WHERE day = ? AND status != ?`, snap.Day, OrchQueued).
 		Scan(&snap.TurnsToday); err != nil {
