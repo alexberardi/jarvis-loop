@@ -138,9 +138,3 @@ func RunnerRedAsk(slug, runner, steps, tests, baseSHA string, item int64, logs s
 		"The base's log: evidence %s on item #%d. Fix main, or the runner's environment if only this runner fails. "+
 		"Every later item that hits it adds a red_main_seen event here.\n", runner, steps, slug, tests, item, short7(baseSHA), logs, item)
 }
-
-// IsRedMainFinding reports whether a title is a red-main finding's (CI's or a runner's): the
-// orchestrator's daily add cap never refuses one.
-func IsRedMainFinding(title string) bool {
-	return strings.HasPrefix(title, "main red in ") || strings.HasPrefix(title, "main red after #") || strings.HasPrefix(title, runnerRedPrefix)
-}

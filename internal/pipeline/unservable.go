@@ -77,3 +77,29 @@ func Unservable(resources []string, repo string, runners []RunnerSeen, now time.
 func UnservableRoot(missing []string) string {
 	return "no runner offers " + strings.Join(missing, " + ")
 }
+
+// RunnerLacks says, for each runner seen within RunnerSeenWindow of now, what of resources and
+// the repo it lacks ("mini: alexberardi/jarvis-loop + macos"), sorted by name: what the user must
+// add to which runner's config for the item to be claimed.
+func RunnerLacks(resources []string, repo string, runners []RunnerSeen, now time.Time) []string {
+	var out []string
+	for _, r := range runners {
+		if now.Sub(r.LastSeen) > RunnerSeenWindow {
+			continue
+		}
+		var lacks []string
+		if repo != "" && !HasRepo(r.Repos, repo) {
+			lacks = append(lacks, repo)
+		}
+		for _, res := range resources {
+			if !slices.Contains(r.Capabilities, res) {
+				lacks = append(lacks, res)
+			}
+		}
+		if len(lacks) > 0 {
+			out = append(out, r.Name+": "+strings.Join(lacks, " + "))
+		}
+	}
+	sort.Strings(out)
+	return out
+}

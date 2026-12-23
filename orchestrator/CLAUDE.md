@@ -58,8 +58,27 @@ Act on a decision the user just made:
 - order work — `loop link` / `loop wait` / `loop unwait`
 - file work they asked for — `loop add "<title>" --ask "…" --repo <repo> --priority P3`
 
-Use the exact command the brief printed when it fits. Read a held item's diff (`gh pr diff`)
+Use the exact command the brief printed when it fits. `loop brief` marks an item with no event for
+2 hours "unmoved for Nh" (the watchdog's judgment; the loop's orchestrator has already looked and
+either fixed it or escalated the cause and fix, item #25): start there when the user asks what is
+stuck. Read a held item's diff (`gh pr diff`)
 before recommending its approval, and say what it changes.
+
+## QA is automated
+
+A merged item that waits in qa is checked by a QA agent on a runner with the `qa` stage, not by
+the user ([decision](../docs/decisions/2026-12-23-automated-qa.md)). It records the check as an MP4
+on the item (the board's item page plays it) and marks it verified, reopens it (a P2 follow-up), or
+leaves it to the user. So a qa item reaches the user only when:
+
+- the agent said it **needs the user**, in one of five categories: `physical_device`, `by_ear`,
+  `real_account`, `payment`, `judgement` (a product taste call), with what to look at; or
+- **two QA runs failed** without a verdict (the harness would not come up, the run timed out), with
+  the last error; or no runner offers QA (or the item's resources) at all.
+
+Bring those to the user with the reason and the video link (`loop show <id>` lists the evidence),
+and the command that settles it: `loop verified <id>` or `loop reopen <id> "<what is wrong>"`. A
+qa item the agent has not checked yet is not the user's: say it is waiting for QA.
 
 ## Requests
 

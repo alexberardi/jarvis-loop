@@ -84,11 +84,13 @@ func AddTrigger(ts []Trigger, t Trigger) []Trigger {
 }
 
 // OrchTriggerFor is the trigger an item event is, or "": an entry into needs_you (a run failure
-// or a question) or an expired lease.
+// or a question), an expired lease, or an unservable flag (#25: it may narrow the resources).
 func OrchTriggerFor(kind string, from, to Stage, outcome Outcome) string {
 	switch {
 	case kind == "lease_expired":
 		return TriggerLeaseExpired
+	case kind == "unservable":
+		return TriggerUnservable
 	case to == NeedsYou && from != NeedsYou && IsRunFailure(kind, outcome):
 		return TriggerRunFailed
 	case to == NeedsYou && from != NeedsYou:

@@ -1274,14 +1274,21 @@ func TestUnservableLines(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	fix := " To fix it, add the repo to `repos` and each resource to `capabilities` in a runner's runner.json and restart that runner, or change what the item needs: `loop resources 1 <list|none>`. It is claimed as soon as a runner offers it."
 	for _, c := range []struct {
-		kind string
-		want string
+		kind  string
+		lacks []any
+		want  string
 	}{
-		{store.KindUnservable, "<@" + Approver + "> #1 Mac app waits in build, but no runner seen in the last 24h offers macos. Bring up a runner with it, or change the item's resources; it is claimed as soon as a runner offers it."},
-		{store.KindServable, "A runner offers macos now; it can claim this from the build queue."},
+		{store.KindUnservable, nil, "<@" + Approver + "> #1 Mac app waits in build, but no runner seen in the last 24h offers macos. No runner was seen at all." + fix},
+		{store.KindUnservable, []any{"devbox: macos", "mini: jarvis-server"}, "<@" + Approver + "> #1 Mac app waits in build, but no runner seen in the last 24h offers macos. What each runner seen lacks: devbox: macos; mini: jarvis-server." + fix},
+		{store.KindServable, nil, "A runner offers macos now; it can claim this from the build queue."},
 	} {
-		ev := store.Event{ItemID: it.ID, Actor: "loopd", Kind: c.kind, From: "build", To: "build", Data: map[string]any{"missing": []any{"macos"}}}
+		data := map[string]any{"missing": []any{"macos"}}
+		if c.lacks != nil {
+			data["lacks"] = c.lacks
+		}
+		ev := store.Event{ItemID: it.ID, Actor: "loopd", Kind: c.kind, From: "build", To: "build", Data: data}
 		m, ok := e.b.describe(e.ctx, ev, store.Detail{Item: it})
 		if !ok || m.Text != c.want {
 			t.Errorf("got %q, want %q", m.Text, c.want)

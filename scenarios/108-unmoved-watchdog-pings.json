@@ -1,0 +1,40 @@
+{
+  "name": "unmoved-watchdog-pings",
+  "about": "#25, the stall watchdog: a build asks a product question and nobody answers. At 1h59m nothing happens; past 2h without an event (the next minute tick) loopd records one `unmoved` event and gives the item one orchestrator look. No fix of the orchestrator's applies (a product question is the user's), so it escalates once, naming the cause and the exact fix, never a bare 'stuck'. Three more hours bring no second look or ping for the same stall.",
+  "stages": ["build", "orchestrate"],
+  "steps": [
+    {"do": "add", "item": "a", "title": "Fix the timer rounding", "priority": "P2"},
+    {"do": "triage", "item": "a"},
+    {"do": "script", "item": "a", "play": "question"},
+    {"do": "script", "for": "orchestrate", "play": "persona"},
+    {"do": "runner", "claims": "a"},
+    {"do": "runner_idle"},
+    {"do": "expect", "stage": {"a": "needs_you"}},
+    {"do": "runner", "claims": "orchestrator"},
+    {"do": "runner_idle"},
+    {"do": "expect", "no_events": [{"item": "a", "kind": "orchestrator.escalated"}]},
+    {"do": "clock", "advance": "1h59m"},
+    {"do": "runner", "claims": "orchestrator"},
+    {"do": "runner_idle"},
+    {"do": "expect", "no_events": [{"item": "a", "kind": "unmoved"}, {"item": "a", "kind": "orchestrator.escalated"}]},
+    {"do": "clock", "advance": "2m"},
+    {"do": "runner", "claims": "orchestrator"},
+    {"do": "runner_idle"},
+    {"do": "expect", "events": [{"item": "a", "kind": "unmoved", "actor": "loopd", "data": {"hours": "^2$"}, "count": 1}]},
+    {"do": "expect", "events": [{"item": "a", "kind": "orchestrator.escalated", "actor": "orchestrator",
+      "data": {"text": "^it has not moved for 2h in needs_you: it waits on your answer to \"Should the timer round up or down\\?\"\\.$",
+               "recommendation": "^Answer it: `loop answer 1 \"…\"`"}, "count": 1}]},
+    {"do": "clock", "advance": "2m"},
+    {"do": "clock", "advance": "3h"},
+    {"do": "runner", "claims": "none"}
+  ],
+  "expect": {
+    "stage": {"a": "needs_you"},
+    "events": [
+      {"item": "a", "kind": "unmoved", "count": 1},
+      {"item": "a", "kind": "orchestrator.escalated", "count": 1}
+    ],
+    "messages": [{"thread": "a", "from": "orchestrator", "text": "(?s)needs you: it has not moved for 2h in needs_you: it waits on your answer to .*\\*Recommend:\\* Answer it: `loop answer 1"}],
+    "no_messages": [{"thread": "a", "text": "^stuck\\.$|^unmoved\\.$"}]
+  }
+}

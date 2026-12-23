@@ -116,6 +116,9 @@ type Options struct {
 	// PythonBroken gives the demo repo a venv setup whose python's probe fails (#6): the runner
 	// claims none of its work.
 	PythonBroken bool
+	// NoOrchestratorApp runs loopd without the @orchestrator Slack app, as the live loopd does
+	// since #163: the loop bot posts the orchestrator's replies (#22).
+	NoOrchestratorApp bool
 }
 
 // Stack is one sandboxed loop: loopd (store, API on a loopback port, Slack layer), a runner, a
@@ -331,20 +334,27 @@ func StartStack(opts Options) (st *Stack, err error) {
 		}()
 	}
 	s.Slack = slackfake.New()
-	s.Slack.AddApp(slackfake.App{Name: OrchApp, BotToken: orchSlack.Bot, AppToken: orchSlack.App, BotUser: OrchUser})
+	orchApp := &orchSlack
+	if opts.NoOrchestratorApp {
+		orchApp = nil
+	} else {
+		s.Slack.AddApp(slackfake.App{Name: OrchApp, BotToken: orchSlack.Bot, AppToken: orchSlack.App, BotUser: OrchUser})
+	}
 	tick := time.Second
 	if !opts.RealClock {
 		tick = 20 * time.Millisecond // a moved fake clock takes effect at once
 	}
 	if s.Bot, err = loopd.StartSlack(s.ctx, &s.bg, s.Store, loopd.Slack{BaseURL: s.Slack.BaseURL(), Tokens: slackToks,
-		Repos: Repos, Aliases: Aliases, Clock: clk, Log: log, TickEvery: tick, Orchestrator: &orchSlack}); err != nil {
+		Repos: Repos, Aliases: Aliases, Clock: clk, Log: log, TickEvery: tick, Orchestrator: orchApp}); err != nil {
 		return nil, err
 	}
 	if err := s.Slack.WaitConnected(10 * time.Second); err != nil {
 		return nil, err
 	}
-	if err := s.Slack.WaitAppConnected(OrchApp, 10*time.Second); err != nil {
-		return nil, err
+	if orchApp != nil {
+		if err := s.Slack.WaitAppConnected(OrchApp, 10*time.Second); err != nil {
+			return nil, err
+		}
 	}
 
 	// The fake GitHub and its remotes.

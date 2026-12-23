@@ -67,7 +67,7 @@ reason (shown in the item's Slack thread as "Orchestrator: …" and on the board
 | **answer** an item's question | only the kinds in "Answers it may give"; at most 2 per item per head sha; never the same answer twice in a row |
 | **retry** a run that failed on the runner or the environment | backoff 2, 10, 30 min; the third failure on the same head is escalated |
 | **priority** of an item | P1–P5 (the user's choice), with the reason in the event |
-| **add** an item (process tickets, follow-ups) | at most 5 a day; deduplicated against open items by a failure signature |
+| **add** an item (process tickets, follow-ups) | no cap (the 5-a-day cap was removed 2026-12-23, [decision](../decisions/2026-12-23-no-add-cap.md)); deduplicated against open items by a failure signature |
 | **link** a dependency (`--after`) | only to an existing open item |
 | **escalate** to the user | see below; at most one ping per 10 minutes outside approvals |
 | **agents** (the active-agents number) | down only (to protect usage or stop a systemic failure), never above the user's number; always with a ping |
@@ -82,7 +82,7 @@ control's `night_shift` is on (`on`, or `auto` from 23:00 to 08:00 New York, or 
 "@orchestrator night"), loopd acts on an escalation's recommendation after 15 minutes when the
 orchestrator marks it `verify_flake` (rebuild to re-run verify, once per head), `bounce_limit` (one
 more build with the review notes, once per item per night) or `scope_choice` (answer with it and
-file the deferred part as P3), and the ticket cap is 10 for process tickets. Never for anything on
+file the deferred part as P3). (Its raised night ticket cap went with the add cap, 2026-12-23.) Never for anything on
 the hold list, approvals, merges, credentials, releases, prod, deleting work or limits. Each action
 is posted in the item's thread and listed at the top of the standup with its undo.
 

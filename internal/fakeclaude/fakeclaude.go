@@ -124,6 +124,9 @@ const (
 	// a change outside the conflict resolution.
 	MergeMain      = "merge_main"
 	MergeMainExtra = "merge_main_extra"
+	// SandboxStubs is good in a worktree where Claude Code's Bash sandbox left its empty
+	// mount-point stubs (.bashrc, .mcp.json, .claude/settings.json, ...) at the root (#34).
+	SandboxStubs = "sandbox_stubs"
 	// PartOne is good, with a PR titled "part 1 of 3" (a PR that does only part of the ask, #353).
 	PartOne = "part_one"
 
@@ -186,6 +189,9 @@ const (
 	// OrchPersona plays the orchestrator's skill as rules on the snapshot (persona.go): retries
 	// and failure signatures, the answer kinds, escalations with a recommendation, P1 tickets.
 	OrchPersona = "persona"
+	// OrchFileMany files seven tickets with distinct signatures, then repeats the first one's
+	// signature (no add cap, docs/decisions/2026-12-23-no-add-cap.md).
+	OrchFileMany = "file_many"
 
 	// Adjudication plays (the runner's Claude turn on Gemini's findings, stage adjudicate).
 	Agree    = "agree"    // agree with every finding
@@ -193,6 +199,14 @@ const (
 	// OrchProofs writes a proof for each item a proof_needed or done_proof_needed trigger names:
 	// the item's <id>-proof.json script's proof, else one manual check; for proof_e2e, only the script's.
 	OrchProofs = "proofs"
+
+	// QA plays (a QA run of a merged item, docs/decisions/2026-12-23-automated-qa.md): each writes
+	// a small MP4 as evidence, then its verdict. QABadCategory leaves it to the user with a
+	// category that is not on the list (the runner refuses it).
+	QAPass        = "qa_pass"
+	QAFail        = "qa_fail"
+	QAAskUser     = "qa_ask_user"
+	QABadCategory = "qa_bad_category"
 )
 
 var stagePlays = map[string][]string{
@@ -202,7 +216,8 @@ var stagePlays = map[string][]string{
 	"product":     {PlanBrief, PlanEscape, PlanWait, Hang, UsageLimit, Exit3},
 	"engineering": {PlanBlueprint, BackToBrief, PlanCycle, PlanKeep, PlanUnanswered, PlanEscape, PlanWait, Hang, UsageLimit, Exit3},
 	"adjudicate":  {Agree, Disagree, Hang, UsageLimit, Exit3},
-	"orchestrate": {OrchReact, OrchNote, OrchAgentsUp, OrchInvalid, OrchInvalidOnce, OrchPersona, OrchProofs, Hang, UsageLimit, Exit3},
+	"qa":          {QAPass, QAFail, QAAskUser, QABadCategory, Hang, UsageLimit, Exit3},
+	"orchestrate": {OrchReact, OrchNote, OrchAgentsUp, OrchInvalid, OrchInvalidOnce, OrchPersona, OrchProofs, OrchFileMany, Hang, UsageLimit, Exit3},
 }
 
 type fake struct {
@@ -533,6 +548,8 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return f.review(scenario, brief)
 	case "adjudicate":
 		return f.adjudicate(scenario)
+	case "qa":
+		return f.qa(scenario)
 	case "product", "engineering":
 		return f.planTurn(scenario, stage, item, brief, sc, progress)
 	case "orchestrate":
@@ -541,6 +558,12 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 
 	// The common path: a change, committed on the item's branch (a resumed run finds it there).
 	// After a bounce, the review's notes are in .loop/review/: address them in a new commit.
+	if scenario == SandboxStubs {
+		// The sandbox makes these, not the agent: no tool call.
+		for _, p := range []string{".bashrc", ".gitconfig", ".mcp.json", ".vscode", ".claude/settings.json", ".claude/skills"} {
+			f.appendRaw(p, "")
+		}
+	}
 	reviewed := ""
 	resumed := strings.TrimSpace(git(f.cwd, "rev-list", "--count", "origin/"+base+"..HEAD")) != "0"
 	if scenario == NoChange && resumed {
@@ -1213,6 +1236,12 @@ func (f *fake) orchestrate(play, turn string, brief []byte, progress func(string
 		}
 	case OrchNote:
 		actions = append(actions, map[string]any{"action": "note", "text": "turn " + turn + ": looked at the board", "reason": "a sweep"})
+	case OrchFileMany:
+		for i := 1; i <= 8; i++ {
+			sig := fmt.Sprintf("asked by the user %c", 'a'+(i-1)%7)
+			actions = append(actions, map[string]any{"action": "add", "title": fmt.Sprintf("Ticket %d the user asked for", i),
+				"ask": "file it", "repo": "jarvis-loop", "priority": "P2", "signature": sig, "reason": "the user asked"})
+		}
 	case OrchPersona:
 		actions = personaActions(turn, []byte(readFile(filepath.Join(f.cwd, ".loop", "context", "snapshot.json"))))
 	case OrchProofs:
@@ -1278,4 +1307,27 @@ func (f *fake) orchestrate(play, turn string, brief []byte, progress func(string
 func exists(p string) bool {
 	_, err := os.Stat(p)
 	return err == nil
+}
+
+// MP4Head is the start of an MP4 (an ftyp box): enough for loopd to sniff it as video/mp4.
+const MP4Head = "\x00\x00\x00\x18ftypmp42\x00\x00\x00\x00mp42isom"
+
+// qa plays a QA run at the merge commit.
+func (f *fake) qa(play string) int {
+	f.bash("git log -1 --format=%H")
+	f.write(".loop/evidence/qa.mp4", MP4Head+"fake frames")
+	ev := []any{map[string]string{"file": "evidence/qa.mp4", "label": "the check, captioned"}}
+	r := map[string]any{"outcome": "verified", "summary": "Opened the page and saw the change", "evidence": ev}
+	switch play {
+	case QAFail:
+		r = map[string]any{"outcome": "reopen", "summary": "The change does not show", "failing_step": "2. open the page: the old text is still there", "evidence": ev}
+	case QAAskUser:
+		r = map[string]any{"outcome": "needs_user", "category": "by_ear", "reason": "how loud the chime is", "summary": "The chime plays", "evidence": ev}
+	case QABadCategory:
+		r = map[string]any{"outcome": "needs_user", "category": "too_hard", "reason": "it is hard", "summary": "Gave up", "evidence": ev}
+	}
+	res, _ := json.Marshal(r)
+	f.write(".loop/result.json", string(res))
+	f.result("Checked.")
+	return 0
 }

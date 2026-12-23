@@ -104,13 +104,6 @@ func (s *Store) SetNightOverride(ctx context.Context, actor, override, channel, 
 	return out, err
 }
 
-// isProcessTicket reports whether an item filed against repo is a process ticket: one against the
-// loop's own repo (by its bare name: the harness's is sandbox/jarvis-loop).
-func isProcessTicket(repo string) bool {
-	_, name, _ := strings.Cut(repo, "/")
-	return name == "jarvis-loop" || repo == "jarvis-loop"
-}
-
 // nightSweep acts on the open night escalations: the ones the night shift has not acted on or
 // left to the user yet. OrchTick runs it.
 func (s *Store) nightSweep(tx *sql.Tx, now time.Time) error {

@@ -56,9 +56,11 @@ type Scenario struct {
 	SandboxBroken bool `json:"sandbox_broken,omitempty"`
 	// PythonBroken: the demo repo's setup makes a venv with a python whose probe fails as the
 	// devbox's mise python3.11 did (#6: No module named venv).
-	PythonBroken bool    `json:"python_broken,omitempty"`
-	Steps        []Step  `json:"steps"`
-	Final        *Expect `json:"expect,omitempty"`
+	PythonBroken bool `json:"python_broken,omitempty"`
+	// NoOrchestratorApp: loopd runs without the @orchestrator app (live since #163).
+	NoOrchestratorApp bool    `json:"no_orchestrator_app,omitempty"`
+	Steps             []Step  `json:"steps"`
+	Final             *Expect `json:"expect,omitempty"`
 }
 
 // Step is one thing that happens. Do says what; the other fields are its arguments. An "expect"

@@ -363,9 +363,9 @@ func TestOrchestratorNightClass(t *testing.T) {
 	e := newEnv(t)
 	b := e.addItem("b")
 	e.refused(orchTok, "POST", "/orchestrator/escalations", map[string]any{"item_id": b, "text": "scope", "recommendation": "doc-only",
-		"reason": "r", "class": "ticket_limit"}, 400, "invalid_field")
+		"reason": "r", "class": "merge"}, 400, "invalid_field")
 	e.refused(userTok, "PUT", "/control", map[string]any{"night_shift": "sometimes"}, 400, "invalid_field")
-	e.do(userTok, "PUT", "/control", map[string]any{"night_shift": "auto", "night_classes_off": []string{"ticket_limit"}}, 200, nil)
+	e.do(userTok, "PUT", "/control", map[string]any{"night_shift": "auto", "night_classes_off": []string{"bounce_limit"}}, 200, nil)
 	e.do(orchTok, "POST", "/orchestrator/escalations", map[string]any{"item_id": b, "text": "scope", "recommendation": "doc-only",
 		"reason": "r", "class": "scope_choice", "deferred": "the code"}, 201, nil)
 	if _, _, data := e.newest(b); data["class"] != "scope_choice" || data["deferred"] != "the code" {
@@ -377,7 +377,24 @@ func TestOrchestratorNightClass(t *testing.T) {
 		On         *bool    `json:"on"`
 	}
 	e.do(orchTok, "GET", "/night", nil, 200, &n)
-	if n.Mode != "auto" || len(n.ClassesOff) != 1 || n.ClassesOff[0] != "ticket_limit" || n.On == nil {
+	if n.Mode != "auto" || len(n.ClassesOff) != 1 || n.ClassesOff[0] != "bounce_limit" || n.On == nil {
 		t.Fatalf("night %+v", n)
 	}
+}
+
+// The self-unstick routes (#25) are the orchestrator's alone, and loopd's checks refuse what is not
+// a narrow fix (the store tests cover the fixes themselves).
+func TestOrchestratorUnstickRoutes(t *testing.T) {
+	e := newEnv(t)
+	id := e.addItem("x")
+	path := fmt.Sprintf("/orchestrator/items/%d/", id)
+	for _, tok := range []string{userTok, runnerTok} {
+		e.refused(tok, "POST", path+"resources", map[string]any{"resources": []string{}, "reason": "r"}, 403, "forbidden")
+		e.refused(tok, "POST", path+"keep", map[string]any{"reason": "r"}, 403, "forbidden")
+		e.refused(tok, "POST", path+"rebuild", map[string]any{"cause": "red_main", "reason": "r"}, 403, "forbidden")
+	}
+	e.refused(orchTok, "POST", path+"resources", map[string]any{"resources": []string{}}, 400, "missing_field")
+	e.refused(orchTok, "POST", path+"resources", map[string]any{"resources": []string{}, "reason": "r"}, 409, "wrong_stage")
+	e.refused(orchTok, "POST", path+"keep", map[string]any{"reason": "r"}, 409, "wrong_stage")
+	e.refused(orchTok, "POST", path+"rebuild", map[string]any{"cause": "flaky", "reason": "r"}, 400, "invalid_field")
 }

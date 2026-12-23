@@ -317,6 +317,8 @@ func (p *boardPage) item(w http.ResponseWriter, r *http.Request) {
 		v.BuilderForm = true
 		w.Header().Set("Content-Security-Policy", boardFormCSP)
 	}
+	// Only the item page plays video (a QA run's MP4 evidence).
+	w.Header().Set("Content-Security-Policy", w.Header().Get("Content-Security-Policy")+"; media-src 'self'")
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	if err := itemTmpl.Execute(w, v); err != nil {
 		p.log.Error("render item", "err", err)
@@ -442,6 +444,9 @@ func (p *boardPage) planDoc(w http.ResponseWriter, r *http.Request) {
 // them: it can carry script.
 var imageTypes = []string{"image/png", "image/jpeg", "image/gif", "image/webp"}
 
+// videoTypes are played inline (a QA run's recording).
+var videoTypes = []string{store.VideoType}
+
 func (p *boardPage) evidence(w http.ResponseWriter, r *http.Request) {
 	id, err1 := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	n, err2 := strconv.Atoi(r.PathValue("n"))
@@ -457,7 +462,7 @@ func (p *boardPage) evidence(w http.ResponseWriter, r *http.Request) {
 	defer f.Close()
 	h := w.Header()
 	h.Set("Content-Security-Policy", "sandbox; default-src 'none'")
-	if slices.Contains(imageTypes, ev.ContentType) {
+	if slices.Contains(imageTypes, ev.ContentType) || slices.Contains(videoTypes, ev.ContentType) {
 		h.Set("Content-Type", ev.ContentType)
 		h.Set("Content-Disposition", `inline; filename="`+ev.Name+`"`)
 	} else {
@@ -904,7 +909,7 @@ func slackURL(base, channel, ts string) string {
 
 type evidenceRow struct {
 	store.Evidence
-	Image bool
+	Image, Video bool
 }
 
 type eventRow struct {
@@ -946,6 +951,9 @@ func itemView(d store.Detail, channel, ts string, now time.Time, slackBase strin
 	if it.Stage == pipeline.QA {
 		g, why := pipeline.QAGroup(it.Proof, it.AwaitingDeploy)
 		v.Reason = g + ": " + why
+		if r := pipeline.QAUserReason(it); r != "" {
+			v.Reason = r
+		}
 	}
 	if d.Lease != nil {
 		v.ClaimedBy = d.Lease.Runner + "/" + d.Lease.Agent
@@ -965,7 +973,8 @@ func itemView(d store.Detail, channel, ts string, now time.Time, slackBase strin
 		v.SecondOpinion = &so
 	}
 	for _, ev := range d.Evidence {
-		v.Evidence = append(v.Evidence, evidenceRow{Evidence: ev, Image: slices.Contains(imageTypes, ev.ContentType)})
+		v.Evidence = append(v.Evidence, evidenceRow{Evidence: ev, Image: slices.Contains(imageTypes, ev.ContentType),
+			Video: slices.Contains(videoTypes, ev.ContentType)})
 	}
 	return v
 }

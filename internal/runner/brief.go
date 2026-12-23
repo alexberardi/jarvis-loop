@@ -43,7 +43,7 @@ type Item struct {
 	// PlanID and PlanPiece link an item filed from a plan to its piece (0: not from a plan).
 	PlanID    int64 `json:"plan_id,omitempty"`
 	PlanPiece int   `json:"plan_piece,omitempty"`
-	// Feature is the feature it is part of; its goal's scenarios go in the build and review briefs.
+	// Feature is the feature it is part of; its goal's scenarios go in the build, review and QA briefs.
 	Feature string `json:"feature,omitempty"`
 	// Proof is how the loop checks it once merged (the runner runs its command checks).
 	Proof *pipeline.Proof `json:"proof,omitempty"`
@@ -161,6 +161,8 @@ type RunInfo struct {
 	TrustedChanged []string
 	// Independent: the review is a held item's independent review, whose approval merges it.
 	Independent bool
+	// QATarget is where a QA run checks the merged change (qa.go).
+	QATarget *QATarget
 }
 
 // TriageFile is one file the runner gives the agent, and what it is.
@@ -178,7 +180,7 @@ type Checkout struct {
 }
 
 func stageSkill(stage string) string {
-	skill := map[string]string{StageTriage: skills.Triage, StageBuild: skills.Build, StageReview: skills.Review,
+	skill := map[string]string{StageTriage: skills.Triage, StageBuild: skills.Build, StageReview: skills.Review, StageQA: skills.QA,
 		pipeline.PersonaProduct: skills.Product, pipeline.PersonaEngineering: skills.Engineering, StageOrchestrate: skills.Orchestrator}[stage]
 	if strings.HasPrefix(skill, "---\n") {
 		if i := strings.Index(skill[4:], "\n---\n"); i >= 0 {
@@ -249,6 +251,19 @@ func StaticBrief(stage string) string {
  "ask_steps": [{"step": "…", "status": "not_done", "reason": "why"}]}`)
 		b.WriteString("\n```\n\n```json\n{\"outcome\": \"wait\", \"on\": [472], \"prs\": [\"owner/name#444\"], \"reason\": \"one line: what must be done first, and why\"}\n```\n\n")
 		b.WriteString("The runner posts `review` on the PR as a comment (never a GitHub approval), with the commit you reviewed, uploads `.loop/evidence/`, and reports the outcome for the head commit named below; `head_sha`, if you give it, must be that commit. `needs_review: true` on an approval holds the merge for the user (see \"Content the hold list cannot see\"). `needs_qa: true` on an approval means only the user can check the change once merged (on their phone or hardware): the item then waits in qa after it lands instead of going to done. `ask_steps` lists each step of the item's ask, judged against the diff: `done`, `not_done` or `out_of_scope`, with a `reason` for any step not done; `follow_up` is the loop item filed for a step not done (it must be an open item filed after this one, `loop add --after`). An approval with a step `not_done` and no such follow-up is a bounce: the runner turns it into one. `wait` (see below) parks the item when the PR cannot pass review until other work is done. No other fields.\n\n" + waitNote)
+	case StageQA:
+		b.WriteString("Write `.loop/result.json` as your last step, exactly one of:\n\n```json\n")
+		b.WriteString(`{"outcome": "verified", "summary": "one line: what you checked and saw, as the user would",
+ "evidence": [{"file": "evidence/qa.mp4", "label": "the whole check, captioned"}], "not_verified": ["…"]}`)
+		b.WriteString("\n```\n\n```json\n")
+		b.WriteString(`{"outcome": "reopen", "summary": "one line: what is broken", "failing_step": "the step that failed, what you did and what you saw instead",
+ "evidence": [{"file": "evidence/qa.mp4", "label": "…"}, {"file": "evidence/failing-step.png", "label": "…"}, {"file": "evidence/qa.log", "label": "…"}]}`)
+		b.WriteString("\n```\n\n```json\n")
+		b.WriteString(`{"outcome": "needs_user", "category": "physical_device | by_ear | real_account | payment | judgement",
+ "reason": "what only the user can check, and what to look at", "summary": "one line: what you did check",
+ "evidence": [{"file": "evidence/qa.mp4", "label": "…"}]}`)
+		b.WriteString("\n```\n\n")
+		b.WriteString("`verified` makes the item done; `reopen` files a P2 follow-up with your failing step and summary as its ask (your evidence stays on this item) and makes this one done; `needs_user` leaves it in qa for the user, and only with one of those five categories: anything else is yours to check. Evidence is required for every outcome: the MP4 of the whole check (at most 60 MB) for anything with a screen, else the harness or test output. The runner uploads `.loop/evidence/` and reports the verdict; loopd refuses a result without evidence or with another category. No other fields.\n")
 	default:
 		b.WriteString("Commit your work on the item's branch (the runner pushes it and opens the PR; you never push), then write `.loop/result.json`, exactly one of:\n\n```json\n")
 		b.WriteString(`{"outcome": "ready_for_pr", "pr_title": "one line, at most 256 characters",
@@ -338,6 +353,9 @@ func Brief(stage string, it Item, r RunInfo) string {
 			fmt.Fprintf(&b, "- The build's summary: %s\n", it.Summary)
 		}
 		b.WriteString(followedByLine(r.FollowedBy))
+	case StageQA:
+		// The ask, the merged diff and the goal only: never the builder's summary or the review.
+		b.WriteString(qaBrief(it, r))
 	default:
 		fmt.Fprintf(&b, "- Repository: `%s` (base branch `%s`%s; the PR's changes are against `origin/%s`)\n", r.Slug, r.Base, groupNote(r.RepoGroup), r.Base)
 		if it.Area != "" || it.Size != "" {
@@ -417,7 +435,11 @@ func Brief(stage string, it Item, r RunInfo) string {
 		if r.GoalStatus != string(pipeline.GoalApproved) {
 			approved = "drafted, not approved yet: they may still change"
 		}
-		fmt.Fprintf(&b, "- **The goal's acceptance scenarios** for feature `%s` (%s) are in `%s`. They are read-only: only the user changes them. This item must move them toward passing; say in your result which scenarios it serves.\n", r.GoalFeature, approved, r.Goal)
+		serve := "This item must move them toward passing; say in your result which scenarios it serves."
+		if stage == StageQA {
+			serve = "Play the ones this change touches as part of your check, and name them in your summary."
+		}
+		fmt.Fprintf(&b, "- **The goal's acceptance scenarios** for feature `%s` (%s) are in `%s`. They are read-only: only the user changes them. %s\n", r.GoalFeature, approved, r.Goal, serve)
 	}
 	if len(r.Context) > 0 {
 		b.WriteString("- Context from the runner (read these):")
@@ -444,6 +466,8 @@ func Brief(stage string, it Item, r RunInfo) string {
 		}
 	case StageReview:
 		fmt.Fprintf(&b, "- Worktree (your working directory, the PR at `%s`, detached; never commit): `%s`\n", short7(r.HeadSHA), r.Worktree)
+	case StageQA:
+		fmt.Fprintf(&b, "- Worktree (your working directory, the merge commit `%s`, detached; never commit): `%s`\n", short7(r.HeadSHA), r.Worktree)
 	default:
 		fmt.Fprintf(&b, "- Worktree (your working directory): `%s`\n- Branch: `%s` (checked out; commit on it, the runner pushes it)\n", r.Worktree, r.Branch)
 		if r.Resumed > 0 {

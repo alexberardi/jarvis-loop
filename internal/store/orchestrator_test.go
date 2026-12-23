@@ -200,8 +200,9 @@ func TestOrchLink(t *testing.T) {
 	}
 }
 
-func TestOrchAddLimitAndDedupe(t *testing.T) {
-	s, clk := open(t)
+// There is no cap on the orchestrator's adds (#33): only a repeated signature is folded into the open item.
+func TestOrchAddNoCapAndDedupe(t *testing.T) {
+	s, _ := open(t)
 	ctx := context.Background()
 	n := NewItem{Title: "git index.lock on every run", Repo: "jarvis-server", Priority: "P1"}
 	if _, _, err := s.OrchAdd(ctx, orch, n, "", "r"); code(err) != pipeline.CodeMissingField {
@@ -218,31 +219,15 @@ func TestOrchAddLimitAndDedupe(t *testing.T) {
 	if e := newest(t, s, first.ID); e.Kind != KindOrchSeenAgain || e.Data["reason"] != "a third item" {
 		t.Fatalf("event %+v", e)
 	}
-	for i := 2; i <= pipeline.OrchAddsPerDay; i++ {
+	for i := 2; i <= 12; i++ {
 		if _, dup, err := s.OrchAdd(ctx, orch, n, fmt.Sprintf("error kind %c", 'a'+i), "r"); err != nil || dup {
-			t.Fatalf("add %d: %v %v", i, dup, err)
+			t.Fatalf("add %d in a day: %v %v", i, dup, err)
 		}
 	}
-	if _, _, err := s.OrchAdd(ctx, orch, n, "error kind z", "r"); code(err) != pipeline.CodeLimit {
-		t.Fatalf("sixth add in a day: %v", err)
-	}
-	// A red-main title alone does not get past the cap: it must be P1 too.
-	notP1 := NewItem{Title: "main red in jarvis-server: TestSomething", Repo: "jarvis-server", Priority: "P2"}
-	if _, _, err := s.OrchAdd(ctx, orch, notP1, "red title at p2", "r"); code(err) != pipeline.CodeLimit {
-		t.Fatalf("red-main title at P2 past the cap: %v", err)
-	}
-	// A red main's finding is filed past the cap, and is no night action (#24).
-	red := NewItem{Title: "main red on runner mbp in jarvis-server: TestOneCameraFeedsHLSAndWebRTCViewers", Repo: "jarvis-server", Priority: "P1"}
-	if got, dup, err := s.OrchAdd(ctx, orch, red, "camera hls red on mac", "race suite red on main"); err != nil || dup {
-		t.Fatalf("red-main add past the cap: %+v %v %v", got, dup, err)
-	} else if e := newest(t, s, got.ID); e.Kind != KindOrchAdded {
-		t.Fatalf("red-main add's newest event %+v", e)
-	}
-	// A dropped item's signature files a new one; a day later the limit is free again.
+	// A dropped item's signature files a new one.
 	if _, err := s.Drop(ctx, user, first.ID, "fixed"); err != nil {
 		t.Fatal(err)
 	}
-	clk.Advance(24 * time.Hour)
 	if got, dup, err := s.OrchAdd(ctx, orch, n, "fatal: unable to create '/x/.git/index.lock'", "back"); err != nil || dup || got.ID == first.ID {
 		t.Fatalf("after drop: %+v %v %v", got, dup, err)
 	}

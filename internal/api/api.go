@@ -105,6 +105,9 @@ func (s *server) routes() *http.ServeMux {
 	route("POST /orchestrator/items/{id}/link", orch, s.orchLink)
 	route("POST /orchestrator/items/{id}/wait", orch, s.orchWait)
 	route("POST /orchestrator/items/{id}/proof", orch, s.orchProof)
+	route("POST /orchestrator/items/{id}/resources", orch, s.orchResources)
+	route("POST /orchestrator/items/{id}/keep", orch, s.orchKeep)
+	route("POST /orchestrator/items/{id}/rebuild", orch, s.orchRebuild)
 	route("POST /orchestrator/escalations", orch, s.orchEscalate)
 	route("POST /orchestrator/agents", orch, s.orchAgents)
 	route("POST /orchestrator/notes", orch, s.orchNote)
@@ -436,16 +439,16 @@ func (s *server) claim(w http.ResponseWriter, r *http.Request) {
 	p := PrincipalFrom(r.Context())
 	var stages []pipeline.Stage
 	for _, st := range body.Stages {
-		if !pipeline.Stage(st).IsWork() {
-			s.fail(w, &pipeline.Error{Code: pipeline.CodeInvalidField, Message: "stages must be work stages (triage, build, review, land), got " + strconv.Quote(st)})
+		if !pipeline.Stage(st).IsWork() && pipeline.Stage(st) != pipeline.QA {
+			s.fail(w, &pipeline.Error{Code: pipeline.CodeInvalidField, Message: "stages must be work stages (triage, build, review, land) or qa, got " + strconv.Quote(st)})
 			return
 		}
 		stages = append(stages, pipeline.Stage(st))
 	}
 	var runnerStages []pipeline.Stage
 	for _, st := range body.RunnerStages {
-		if !pipeline.Stage(st).IsWork() {
-			s.fail(w, &pipeline.Error{Code: pipeline.CodeInvalidField, Message: "runner_stages must be work stages (triage, build, review, land), got " + strconv.Quote(st)})
+		if !pipeline.Stage(st).IsWork() && pipeline.Stage(st) != pipeline.QA {
+			s.fail(w, &pipeline.Error{Code: pipeline.CodeInvalidField, Message: "runner_stages must be work stages (triage, build, review, land) or qa, got " + strconv.Quote(st)})
 			return
 		}
 		runnerStages = append(runnerStages, pipeline.Stage(st))
@@ -630,7 +633,7 @@ func (s *server) uploadEvidence(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, store.MaxEvidenceBytes+1<<20)
+	r.Body = http.MaxBytesReader(w, r.Body, store.MaxVideoBytes+1<<20)
 	mr, err := r.MultipartReader()
 	if err != nil {
 		badRequest(w, "want a multipart/form-data body with a file field")
@@ -644,7 +647,7 @@ func (s *server) uploadEvidence(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			var mbe *http.MaxBytesError
 			if errors.As(err, &mbe) {
-				s.fail(w, &pipeline.Error{Code: store.CodeTooLarge, Message: "evidence is limited to 20 MB"})
+				s.fail(w, &pipeline.Error{Code: store.CodeTooLarge, Message: "evidence is limited to 20 MB (60 MB for an MP4)"})
 				return
 			}
 			badRequest(w, "multipart body has no file field")
@@ -663,7 +666,7 @@ func (s *server) uploadEvidence(w http.ResponseWriter, r *http.Request) {
 			if err != nil {
 				var mbe *http.MaxBytesError
 				if errors.As(err, &mbe) {
-					err = &pipeline.Error{Code: store.CodeTooLarge, Message: "evidence is limited to 20 MB"}
+					err = &pipeline.Error{Code: store.CodeTooLarge, Message: "evidence is limited to 20 MB (60 MB for an MP4)"}
 				}
 				s.fail(w, err)
 				return

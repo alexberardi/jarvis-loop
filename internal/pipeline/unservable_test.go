@@ -62,3 +62,19 @@ func TestUnservableRoot(t *testing.T) {
 		t.Fatalf("got %q", got)
 	}
 }
+
+func TestRunnerLacks(t *testing.T) {
+	now := t0
+	devbox := RunnerSeen{Name: "devbox", Capabilities: []string{"gpu"}, Repos: []string{"alexberardi/jarvis-loop"}, LastSeen: now.Add(-time.Minute)}
+	mini := RunnerSeen{Name: "mini", Capabilities: []string{"macos"}, Repos: []string{"alexberardi/jarvis-server"}, LastSeen: now.Add(-time.Hour)}
+	old := RunnerSeen{Name: "old", LastSeen: now.Add(-48 * time.Hour)}
+	anyRepo := RunnerSeen{Name: "any", LastSeen: now.Add(-time.Minute)}
+	got := RunnerLacks([]string{"macos"}, "alexberardi/jarvis-loop", []RunnerSeen{mini, old, devbox, anyRepo}, now)
+	want := []string{"any: macos", "devbox: macos", "mini: alexberardi/jarvis-loop"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("RunnerLacks = %q, want %q", got, want)
+	}
+	if got := RunnerLacks([]string{"macos"}, "", []RunnerSeen{old}, now); got != nil {
+		t.Fatalf("no runner seen in the window: %q, want nil", got)
+	}
+}

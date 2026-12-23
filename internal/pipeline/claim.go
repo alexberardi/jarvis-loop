@@ -400,7 +400,7 @@ func turnBefore(a, b TurnCandidate) bool {
 	return a.TurnID < b.TurnID
 }
 
-var stageOrder = map[Stage]int{Land: 0, Review: 1, Build: 2, Triage: 3}
+var stageOrder = map[Stage]int{Land: 0, Review: 1, Build: 2, Triage: 3, QA: 4}
 
 // Choose picks the item a runner should get, or false when there is nothing for it. items are the
 // candidates (callers pass the waiting items; anything claimed or not in a work stage is skipped
@@ -448,10 +448,14 @@ func choose(c Control, items []Item, deps map[int64]Stage, live []LiveLease, req
 		}
 		// 2. Eligible: waiting, in a work stage, what it needs ⊆ capabilities (and, with
 		// OnlyResources, needing one of them; land needs none, Needs), on one of its repos.
-		if !it.Stage.IsWork() || claimed[it.ID] {
+		if !it.Stage.IsWork() && it.Stage != QA || claimed[it.ID] {
 			continue
 		}
 		if len(req.Stages) > 0 && !slices.Contains(req.Stages, it.Stage) {
+			continue
+		}
+		// A QA run only for a runner that names the qa stage (docs/decisions/2026-12-23-automated-qa.md).
+		if it.Stage == QA && (!QAClaimable(*it) || !slices.Contains(req.Stages, QA)) {
 			continue
 		}
 		if !subset(it.Needs(), req.Capabilities) {

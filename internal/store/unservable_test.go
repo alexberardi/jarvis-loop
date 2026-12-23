@@ -67,6 +67,8 @@ func TestUnservableFlaggedAtOnceAndClears(t *testing.T) {
 	d, _ := s.GetItem(ctx, it.ID)
 	if e := d.Events[len(d.Events)-1]; e.Kind != KindUnservable || e.Actor != "loopd" || e.To != "build" || len(e.Data["missing"].([]any)) != 1 {
 		t.Fatalf("event %+v", e)
+	} else if l, _ := e.Data["lacks"].([]any); len(l) != 1 || !strings.HasSuffix(l[0].(string), ": macos") {
+		t.Fatalf("lacks %v, want the runner seen lacking macos", e.Data["lacks"])
 	}
 	if b := boardItem(t, s, it.ID); !slices.Equal(b.Unservable, []string{"macos"}) {
 		t.Fatalf("board unservable %v", b.Unservable)

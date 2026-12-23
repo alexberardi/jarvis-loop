@@ -42,9 +42,9 @@ merge, never from a runner's own verify, and know nothing about a single runner.
   **freezes nothing**: one runner's red (a Mac-only failure) must not block other runners or
   items. Its title does not match `pipeline.IsMainRed`, so the freeze rules leave it alone.
 - **needs_you** follows: no verify_failed is sent, so there is no bounce.
-- **The orchestrator's daily add cap** never refuses a red-main finding (P1, with a title `pipeline.IsRedMainFinding`
-  matches: `main red in `, `main red after #` or `main red on runner `), and such an add is
-  no night action. The runner's own findings do not go through the orchestrator at all.
+- **The orchestrator's daily add cap** is gone on main ([no add cap](2026-12-23-no-add-cap.md)), so
+  nothing refuses a red-main finding any more. The runner's own findings do not go through the
+  orchestrator at all.
 
 ## Not done
 

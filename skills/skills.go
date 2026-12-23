@@ -33,3 +33,8 @@ var Engineering string
 //
 //go:embed orchestrator/SKILL.md
 var Orchestrator string
+
+// QA is the QA stage's skill (skills/qa/SKILL.md): the post-merge check of an item, recorded.
+//
+//go:embed qa/SKILL.md
+var QA string
