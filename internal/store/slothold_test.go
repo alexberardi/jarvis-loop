@@ -145,3 +145,44 @@ func TestClaimLandsWhenAgentSlotsAreFull(t *testing.T) {
 		t.Fatalf("agent claim next to a land lease: %+v %v (want b or #%d)", c, err, c3.ID)
 	}
 }
+
+// A merged macos item waiting for QA gets the held slot too, so the devbox cannot starve the
+// Mac's QA run (#42).
+func TestClaimHoldsTheLastSlotForMacQA(t *testing.T) {
+	s, _ := open(t)
+	ctx := context.Background()
+	qa := toMerged(t, s, runner, nil, map[string]string{"needs_qa": "true"})
+	if _, err := s.w.Exec(`UPDATE items SET resources = 'macos' WHERE id = ?`, qa.ID); err != nil {
+		t.Fatal(err)
+	}
+	add(t, s, "plain devbox work", "P2")
+	one := 1
+	if _, err := s.SetControl(ctx, user, ControlPatch{ActiveAgents: &one}); err != nil {
+		t.Fatal(err)
+	}
+	st := []pipeline.Stage{pipeline.Build, pipeline.Review, pipeline.QA}
+	mini := pipeline.ClaimRequest{Runner: "mini", Agent: "mini-0", Capabilities: []string{"macos"},
+		OnlyResources: []string{"macos"}, PollSeconds: 20, RunnerStages: st, Stages: st}
+	// Check the mini in while stopped, so it is seen without claiming.
+	stopped, running := true, false
+	s.SetControl(ctx, user, ControlPatch{Stopped: &stopped})
+	if _, err := s.Claim(ctx, "mini", mini); err != nil {
+		t.Fatal(err)
+	}
+	s.SetControl(ctx, user, ControlPatch{Stopped: &running})
+	p, err := s.Runners(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(p.Holds) != 1 || p.Holds[0].Resource != "macos" || p.Holds[0].ItemID != qa.ID {
+		t.Fatalf("holds = %+v, want macos for #%d", p.Holds, qa.ID)
+	}
+	if c := claim(t, s, "agent-1"); c != nil {
+		t.Fatalf("devbox took the held slot: #%d %s", c.Item.ID, c.Stage)
+	}
+	mini.Agent = "mini-1"
+	m, err := s.Claim(ctx, "mini", mini)
+	if err != nil || m == nil || m.Item.ID != qa.ID || m.Stage != pipeline.QA {
+		t.Fatalf("mini claim = %+v, %v; want #%d in qa", m, err, qa.ID)
+	}
+}
