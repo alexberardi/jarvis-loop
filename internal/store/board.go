@@ -37,6 +37,9 @@ type BoardItem struct {
 	Verify, VerifyReason string
 	// ReopenedDeps is its dependencies that failed the user's check, while the fix is open.
 	ReopenedDeps []ReopenedDependency
+	// Unmoved is the hours since it last moved, when the watchdog judges it stalled
+	// (unmovedSince), else 0: the card says "unmoved for Nh".
+	Unmoved int
 }
 
 // BoardItems is every item as a board card, in ListItems' order.
@@ -46,6 +49,10 @@ func (s *Store) BoardItems(ctx context.Context) ([]BoardItem, error) {
 		return nil, err
 	}
 	reopened, err := reopenedDependencies(s.r)
+	if err != nil {
+		return nil, err
+	}
+	unmoved, err := s.unmovedSince(s.r, s.clock.Now())
 	if err != nil {
 		return nil, err
 	}
@@ -83,6 +90,9 @@ func (s *Store) BoardItems(ctx context.Context) ([]BoardItem, error) {
 		deps = append(deps, d)
 		stages[b.ID] = pipeline.Stage(b.Stage)
 		b.Unservable, b.ReopenedDeps = flagged[b.ID], reopened[b.ID]
+		if since, ok := unmoved[b.ID]; ok {
+			b.Unmoved = pipeline.UnmovedHours(since, now)
+		}
 		nodes[b.ID] = pipeline.WaitNode{Stage: pipeline.Stage(b.Stage), Claimed: b.ClaimedBy != "", DependsOn: d, Unservable: b.Unservable}
 		b.CreatedAt, b.UpdatedAt = fromNanos(created), fromNanos(updated)
 		b.AgeSeconds = int64(now.Sub(b.CreatedAt) / time.Second)

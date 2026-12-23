@@ -94,6 +94,24 @@ func TestOrchActionRoutes(t *testing.T) {
 	if path != "/orchestrator/escalations" || body["class"] != "scope_choice" || body["deferred"] != "the parser" || body["step"] != "merge PR" {
 		t.Fatalf("escalate: %s %v", path, body)
 	}
+	// The self-unstick fixes (#25): an empty resources list is "none", not a missing field.
+	acts, err = ValidateOrchResult([]byte(`{"actions": [{"action": "resources", "item_id": 14, "resources": ["emulator"], "reason": "r"},
+		{"action": "resources", "item_id": 15, "resources": [], "reason": "r"},
+		{"action": "keep", "item_id": 3, "after": 4, "reason": "r"}, {"action": "rebuild", "item_id": 5, "cause": "red_main", "reason": "r"}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, want := range []string{"/orchestrator/items/14/resources", "/orchestrator/items/15/resources", "/orchestrator/items/3/keep", "/orchestrator/items/5/rebuild"} {
+		if path, _ := acts[i].route(); path != want {
+			t.Fatalf("action %d: %s, want %s", i, path, want)
+		}
+	}
+	if _, body = acts[1].route(); body["resources"] == nil {
+		t.Fatalf("empty resources sent as null: %v", body)
+	}
+	if _, err := ValidateOrchResult([]byte(`{"actions": [{"action": "rebuild", "item_id": 5, "reason": "r"}]}`)); err == nil {
+		t.Fatal("rebuild without a cause passed")
+	}
 }
 
 // for_user calls the user's route with X-Loop-On-Behalf naming the approver's message of this

@@ -119,3 +119,7 @@ Say what you verified and how; list what you did not verify in `not_verified`. T
 your result against git: it reports git's own HEAD and changed files, refuses `ready_for_pr` while
 the worktree has uncommitted changes, and pushes only your commits. A result that disagrees with
 git is rejected and the item goes to the user.
+
+Empty files at the worktree root named `.bashrc`, `.mcp.json`, `.vscode`, `.claude/settings.json`
+and the like are mount points your Bash sandbox makes; the runner excludes them from git. They are
+not yours: do not commit, delete or report them, and they do not make the worktree dirty.

@@ -58,7 +58,10 @@ Act on a decision the user just made:
 - order work — `loop link` / `loop wait` / `loop unwait`
 - file work they asked for — `loop add "<title>" --ask "…" --repo <repo> --priority P3`
 
-Use the exact command the brief printed when it fits. Read a held item's diff (`gh pr diff`)
+Use the exact command the brief printed when it fits. `loop brief` marks an item with no event for
+2 hours "unmoved for Nh" (the watchdog's judgment; the loop's orchestrator has already looked and
+either fixed it or escalated the cause and fix, item #25): start there when the user asks what is
+stuck. Read a held item's diff (`gh pr diff`)
 before recommending its approval, and say what it changes.
 
 ## QA is automated

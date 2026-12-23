@@ -419,3 +419,20 @@ func TestUserAskedAddOutsideOrchCap(t *testing.T) {
 		t.Fatalf("added as %s via %v", ev.Actor, ev.Data["via"])
 	}
 }
+
+// The self-unstick routes (#25) are the orchestrator's alone, and loopd's checks refuse what is not
+// a narrow fix (the store tests cover the fixes themselves).
+func TestOrchestratorUnstickRoutes(t *testing.T) {
+	e := newEnv(t)
+	id := e.addItem("x")
+	path := fmt.Sprintf("/orchestrator/items/%d/", id)
+	for _, tok := range []string{userTok, runnerTok} {
+		e.refused(tok, "POST", path+"resources", map[string]any{"resources": []string{}, "reason": "r"}, 403, "forbidden")
+		e.refused(tok, "POST", path+"keep", map[string]any{"reason": "r"}, 403, "forbidden")
+		e.refused(tok, "POST", path+"rebuild", map[string]any{"cause": "red_main", "reason": "r"}, 403, "forbidden")
+	}
+	e.refused(orchTok, "POST", path+"resources", map[string]any{"resources": []string{}}, 400, "missing_field")
+	e.refused(orchTok, "POST", path+"resources", map[string]any{"resources": []string{}, "reason": "r"}, 409, "wrong_stage")
+	e.refused(orchTok, "POST", path+"keep", map[string]any{"reason": "r"}, 409, "wrong_stage")
+	e.refused(orchTok, "POST", path+"rebuild", map[string]any{"cause": "flaky", "reason": "r"}, 400, "invalid_field")
+}

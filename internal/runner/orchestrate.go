@@ -53,6 +53,12 @@ const (
 	// turn (loopd's X-Loop-On-Behalf: it checks the route and the message): what the orchestrator
 	// does when the approver asks for, or says yes to, something beyond its own authority.
 	ActForUser = "for_user"
+	// The self-unstick fixes (#25, pipeline/unstick.go): narrow an unservable item's resources to
+	// what a live runner offers, keep an item whose dependency (or PR) was closed, and rebuild an
+	// item whose verify or CI failed for a red main or a runner setup fault.
+	ActResources = "resources"
+	ActKeep      = "keep"
+	ActRebuild   = "rebuild"
 )
 
 // orchFields are each action's fields besides action and reason (every one needs a reason), and
@@ -71,6 +77,9 @@ var orchFields = map[string]struct{ allowed, required []string }{
 	ActAskApproval: {[]string{"item_id"}, []string{"item_id"}},
 	ActProof:       {[]string{"item_id", "checks"}, []string{"item_id", "checks"}},
 	ActForUser:     {[]string{"message", "method", "path", "body"}, []string{"message", "method", "path"}},
+	ActResources:   {[]string{"item_id", "resources"}, []string{"item_id", "resources"}},
+	ActKeep:        {[]string{"item_id", "after"}, []string{"item_id"}},
+	ActRebuild:     {[]string{"item_id", "cause"}, []string{"item_id", "cause"}},
 }
 
 // MaxOrchActions is the most actions one turn may ask for.
@@ -113,6 +122,9 @@ type OrchAction struct {
 	Method  string          `json:"method,omitempty"`
 	Path    string          `json:"path,omitempty"`
 	Body    json.RawMessage `json:"body,omitempty"`
+	// Resources is a resources action's narrowed set; Cause a rebuild's (pipeline.RebuildCauses).
+	Resources []string `json:"resources,omitempty"`
+	Cause     string   `json:"cause,omitempty"`
 }
 
 // OrchActionResult is how an action went, as loopd records it on the turn.
@@ -240,6 +252,15 @@ func (a OrchAction) route() (path string, body map[string]any) {
 		return "/orchestrator/replies", body
 	case ActAskApproval:
 		return item + "approval", body
+	case ActResources:
+		body["resources"] = append([]string{}, a.Resources...)
+		return item + "resources", body
+	case ActKeep:
+		body["after"] = a.After
+		return item + "keep", body
+	case ActRebuild:
+		body["cause"] = a.Cause
+		return item + "rebuild", body
 	default: // ActNote
 		body["text"] = a.Text
 		return "/orchestrator/notes", body
@@ -296,13 +317,16 @@ Every turn, write ` + "`out/result.json`" + ` as your last step:
   {"action": "proof", "item_id": 18, "checks": [{"kind": "usage", "event": "claimed", "actor": ["runner:mbp"]}, {"kind": "manual", "look": "…"}], "reason": "from the PR's test plan"},
   {"action": "reply", "channel": "C0123", "thread_ts": "1760000000.000100", "text": "your answer, for Slack", "reason": "…"},
   {"action": "ask_approval", "item_id": 18, "reason": "you asked me to approve #18"},
-  {"action": "for_user", "message": "D0123/1760000000.000200", "method": "POST", "path": "/items/19/drop", "body": {"words": "yes, drop it"}, "reason": "you said yes to dropping #19"}
+  {"action": "for_user", "message": "D0123/1760000000.000200", "method": "POST", "path": "/items/19/drop", "body": {"words": "yes, drop it"}, "reason": "you said yes to dropping #19"},
+  {"action": "resources", "item_id": 20, "resources": ["emulator"], "reason": "no runner offers macos; Android screenshots need only the emulator"},
+  {"action": "keep", "item_id": 21, "after": 22, "reason": "#9 was dropped as a duplicate of #22"},
+  {"action": "rebuild", "item_id": 23, "cause": "red_main", "reason": "main's test fix #24 merged; the failure was main's"}
 ]}
 ` + "```" + `
 
 Every action needs a reason (it is recorded with the action and shown to the user). Each takes only
 its own fields. ` + "`answer`" + `'s kind is one of history, harness, bounce, red_ci, loop. An empty list is
-a fine turn. An ` + "`escalate`" + `'s optional class (verify_flake, bounce_limit, scope_choice; ` + "`deferred`" + ` only with scope_choice) lets the night shift act on your recommendation (the skill's "Night shift"). A ` + "`wait`" + ` parks an item in build, review or land (or on a question from one) until those items and PRs are merged, instead of escalating it: loopd moves it back by itself, and sends it to the user if one is dropped. A ` + "`reply`" + ` takes the channel and thread_ts its message trigger names. A ` + "`for_user`" + ` calls one of the user's loopd routes as the approver (the ` + "`message`" + ` their trigger names; loopd refuses approvals, trusted-file OKs and anything not the user's to delegate); list it before the reply in that channel: the runner adds one line per call, with its result, to that reply. A result with an unknown action or field is refused once with the reason, and you are
+a fine turn. An ` + "`escalate`" + `'s optional class (verify_flake, bounce_limit, scope_choice; ` + "`deferred`" + ` only with scope_choice) lets the night shift act on your recommendation (the skill's "Night shift"). A ` + "`wait`" + ` parks an item in build, review or land (or on a question from one) until those items and PRs are merged, instead of escalating it: loopd moves it back by itself, and sends it to the user if one is dropped. A ` + "`reply`" + ` takes the channel and thread_ts its message trigger names. ` + "`resources`" + `, ` + "`keep`" + ` and ` + "`rebuild`" + ` are the stall fixes you apply yourself (the skill's "Stalls"); a ` + "`rebuild`" + `'s cause is red_main or runner_setup. A ` + "`for_user`" + ` calls one of the user's loopd routes as the approver (the ` + "`message`" + ` their trigger names; loopd refuses approvals, trusted-file OKs and anything not the user's to delegate); list it before the reply in that channel: the runner adds one line per call, with its result, to that reply. A result with an unknown action or field is refused once with the reason, and you are
 asked again.
 `
 

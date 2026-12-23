@@ -67,10 +67,13 @@ type pItem struct {
 	WaitingOn  []int64  `json:"waiting_on"`
 	AgeInStage int64    `json:"age_in_stage_seconds"`
 	Unservable []string `json:"unservable"`
+	HoldReason string   `json:"hold_reason"`
+	Unmoved    int64    `json:"unmoved_seconds"`
 }
 
 type pTrigger struct {
 	Reason   string `json:"reason"`
+	ItemID   int64  `json:"item_id"`
 	Text     string `json:"text"`
 	Channel  string `json:"channel"`
 	TS       string `json:"ts"`
@@ -325,11 +328,57 @@ func personaActions(turn string, raw []byte) []any {
 		}
 	}
 
+	// Self-unstick (#25, the skill's "Fixes you may apply yourself"): an unservable item whose
+	// resources a runner offers part of is narrowed to that part (the #14 case: emulator + macos,
+	// the devbox offers emulator).
+	narrowed := map[int64]bool{}
+	for _, it := range snap.Items {
+		if len(it.Unservable) == 0 || len(it.Resources) < 2 || it.Leased {
+			continue
+		}
+		var best []string
+		for _, r := range snap.Runners {
+			var part []string
+			for _, res := range it.Resources {
+				if slices.Contains(r.Capabilities, res) {
+					part = append(part, res)
+				}
+			}
+			if len(part) > len(best) && len(part) < len(it.Resources) {
+				best = part
+			}
+		}
+		if len(best) == 0 {
+			continue
+		}
+		narrowed[it.ID] = true
+		actions = append(actions, act("resources", "item_id", it.ID, "resources", best,
+			"reason", fmt.Sprintf("no runner offers %s; the work runs with %s, which a runner has", strings.Join(it.Unservable, " + "), strings.Join(best, ", "))))
+	}
+
+	// The watchdog's look at an unmoved item it cannot fix: one escalation naming the cause and
+	// the exact fix, never a bare "stuck".
+	if snap.Turn != nil {
+		for _, tr := range snap.Turn.Triggers {
+			if tr.Reason != "unmoved" || narrowed[tr.ItemID] || handledFix(actions, tr.ItemID) {
+				continue
+			}
+			for _, it := range snap.Items {
+				if it.ID != tr.ItemID {
+					continue
+				}
+				cause, fix := unmovedCause(it)
+				escalate(it.ID, fmt.Sprintf("it has not moved for %dh in %s: %s.", it.Unmoved/3600, it.Stage, cause), fix,
+					"the watchdog's look: no fix of mine applies")
+			}
+		}
+	}
+
 	// Ready but unclaimed: in a work stage for an hour, waiting on nothing, and no runner offers
 	// what it needs (land needs none of its resources).
 	work := map[string]bool{"triage": true, "build": true, "review": true}
 	for _, it := range snap.Items {
-		if !work[it.Stage] || it.Leased || len(it.WaitingOn) > 0 || it.AgeInStage < 3600 || len(it.Resources) == 0 {
+		if !work[it.Stage] || it.Leased || len(it.WaitingOn) > 0 || it.AgeInStage < 3600 || len(it.Resources) == 0 || narrowed[it.ID] {
 			continue
 		}
 		served := false
@@ -356,6 +405,35 @@ func personaActions(turn string, raw []byte) []any {
 			act("note", "text", fmt.Sprintf("turn %s: #%d unclaimed for want of %s; P1 ticket filed", turn, it.ID, need), "reason", "filed a process ticket"))
 	}
 	return actions
+}
+
+// handledFix says the turn already acts on item id (a fix, not a note or an escalation).
+func handledFix(actions []any, id int64) bool {
+	for _, a := range actions {
+		m := a.(map[string]any)
+		if m["item_id"] == id && m["action"] != "note" && m["action"] != "escalate" {
+			return true
+		}
+	}
+	return false
+}
+
+// unmovedCause is why an unmoved item does not move, and the exact fix (a recommendation, with
+// its because).
+func unmovedCause(it pItem) (cause, fix string) {
+	switch {
+	case it.Stage == "needs_you":
+		return "it waits on your answer to " + strconv.Quote(clipLine(it.Question, 200)),
+			fmt.Sprintf("Answer it: `loop answer %d \"…\"` (or Rebuild… with notes). Because the question is a product call, which is yours.", it.ID)
+	case it.Stage == "held":
+		return "it waits on your approval (" + clipLine(it.HoldReason, 200) + ")",
+			fmt.Sprintf("Approve it with the button in its thread, or `loop rebuild %d --notes \"…\"`. Because held merges are yours.", it.ID)
+	case len(it.Unservable) > 0:
+		return "no runner offers " + strings.Join(it.Unservable, " + "),
+			fmt.Sprintf("Add %s to a runner's `capabilities` in runner.json and restart it, or `loop resources %d <list|none>`. Because no live runner offers any part of it I could narrow to.", strings.Join(it.Unservable, ", "), it.ID)
+	}
+	return "it waits in the " + it.Stage + " queue and no runner claimed it",
+		"Check the runners in `loop brief` (one may be down or full). Because nothing about the item itself holds it."
 }
 
 var (

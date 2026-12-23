@@ -117,6 +117,68 @@ func (s *server) orchWait(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, it)
 }
 
+// The self-unstick fixes (#25): each is checked in the store (pipeline/unstick.go).
+
+func (s *server) orchResources(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	var body struct {
+		Resources []string `json:"resources"`
+		Reason    string   `json:"reason"`
+	}
+	if !decode(w, r, &body) {
+		return
+	}
+	it, err := s.st.OrchResources(r.Context(), actor(r), id, body.Resources, body.Reason)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, it)
+}
+
+func (s *server) orchKeep(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	var body struct {
+		After  int64  `json:"after"`
+		Reason string `json:"reason"`
+	}
+	if !decode(w, r, &body) {
+		return
+	}
+	it, err := s.st.OrchKeep(r.Context(), actor(r), id, body.After, body.Reason)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, it)
+}
+
+func (s *server) orchRebuild(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	var body struct {
+		Cause  string `json:"cause"`
+		Reason string `json:"reason"`
+	}
+	if !decode(w, r, &body) {
+		return
+	}
+	it, err := s.st.OrchRebuild(r.Context(), actor(r), id, body.Cause, body.Reason)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, it)
+}
+
 // orchProof is the proof sweep's action: the proof of a qa item that has none
 // (docs/decisions/2026-10-18-qa-proofs.md).
 func (s *server) orchProof(w http.ResponseWriter, r *http.Request) {
