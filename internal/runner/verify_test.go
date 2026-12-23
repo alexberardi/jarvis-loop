@@ -707,7 +707,10 @@ func TestUseBaseFiles(t *testing.T) {
 // TestNew too on a change when extra is set; each run appends its directory's name to runs.
 func (g *rig) redMainStep(extra bool) (runs string) {
 	g.t.Helper()
-	runs = filepath.Join(g.r.Cfg.WorkRoot, "runs.txt")
+	// Not under the work root: the fence keeps it read-only for steps (only the shim lets it through).
+	dir := g.t.TempDir()
+	g.r.Cfg.VerifyWritable = append(g.r.Cfg.VerifyWritable, dir)
+	runs = filepath.Join(dir, "runs.txt")
 	more := ""
 	if extra {
 		more = `test -f feature.txt && echo "--- FAIL: TestNew (0.01s)"; `
