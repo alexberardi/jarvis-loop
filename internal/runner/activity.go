@@ -108,6 +108,15 @@ func (r *Runner) agentActivity(ru *run, st *streamStats) *pipeline.Activity {
 	}
 	a.Todos = append([]pipeline.Todo(nil), st.act.todos...)
 	a.Recent = append([]string(nil), st.act.recent...)
+	if vals := runSecrets(ru); len(vals) > 0 { // a QA run's env values never reach the board (qaredact.go)
+		a.Message = redactValues(a.Message, vals)
+		for i := range a.Recent {
+			a.Recent[i] = redactValues(a.Recent[i], vals)
+		}
+		for i := range a.Todos {
+			a.Todos[i].Text = redactValues(a.Todos[i].Text, vals)
+		}
+	}
 	fitActivity(a)
 	return a
 }

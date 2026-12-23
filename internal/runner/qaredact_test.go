@@ -13,6 +13,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/alexberardi/jarvis-loop/internal/pipeline"
 )
 
 func TestQARedact(t *testing.T) {
@@ -108,9 +110,16 @@ func TestQAReportRedacted(t *testing.T) {
 	capped := leak
 	capped.reason, capped.detail = endTimeCap, "time cap (1 minutes)"
 	r.report(context.Background(), ru, capped, r.Log)
+	// The heartbeat's live activity: message, recent calls, to-dos.
+	st := leak.stats
+	st.act = liveActivity{todos: []pipeline.Todo{{Text: "sign in with hunter2hunter2", Status: "pending"}}, recent: []string{"Bash: echo hunter2hunter2"}}
+	if _, err := r.Client.Heartbeat(context.Background(), "lease-1", "agent running", r.agentActivity(ru, &st)); err != nil {
+		t.Fatal(err)
+	}
 	mu.Lock()
 	defer mu.Unlock()
-	if s := got.String(); strings.Contains(s, "hunter2hunter2") || strings.Count(s, "/advance") != 2 || !strings.Contains(s, "guard_refused") {
+	if s := got.String(); strings.Contains(s, "hunter2hunter2") || strings.Count(s, "/advance") != 2 || !strings.Contains(s, "guard_refused") ||
+		!strings.Contains(s, "Bash: echo "+redacted) {
 		t.Fatalf("reached loopd:\n%s", s)
 	}
 }
