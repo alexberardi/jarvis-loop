@@ -695,24 +695,26 @@ func TestNightWordIsTheApprovers(t *testing.T) {
 	}
 }
 
-// A qa item escalated to the user (QA gave up, the orchestrator could not settle it) carries
-// Verified and Reopen: its merge line has none when a QA agent took it (user, 2026-12-23).
+// A qa item escalated to the user (QA gave up, the orchestrator could not settle it) gets
+// Verified and Reopen from the loop bot in its thread: its merge line has none when a QA agent
+// took it (user, 2026-12-23), and the orchestrator app's buttons go to its own socket.
 func TestEscalationOfAQAItemHasQAButtons(t *testing.T) {
 	e := newOrchEnv(t)
 	id := e.add("chime louder")
 	e.toQA(id)
 	e.orchCalls()
 	e.escalate(id, "QA could not hear the chime", "check it by ear")
-	e.o.Drain(e.ctx)
-	e.clk.Advance(2 * time.Minute)
-	e.o.Tick(e.ctx)
-	_, orch := e.orchCalls()
-	posts := only(t, orch, "chat.postMessage")
-	if len(posts) != 1 {
-		t.Fatalf("posts %+v", posts)
+	loop, _ := e.orchCalls()
+	posts := only(t, loop, "chat.postMessage")
+	if len(posts) != 1 || posts[0].Body["thread_ts"] != e.thread(id) {
+		t.Fatalf("loop posts %+v", posts)
 	}
-	if ids := actionIDs(posts[0]); !slices.Contains(ids, "qa_verified") || !slices.Contains(ids, "qa_reopen") {
+	if ids := actionIDs(posts[0]); len(ids) != 2 || ids[0] != "qa_verified" || ids[1] != "qa_reopen" {
 		t.Fatalf("buttons %v", ids)
+	}
+	e.press(Approver, ChannelLoop, "qa-ts", "qa_verified", "qa", fmt.Sprint(id))
+	if s := e.item(id).Item.Stage; s != pipeline.Done {
+		t.Fatalf("stage %s after Verified, want done", s)
 	}
 }
 

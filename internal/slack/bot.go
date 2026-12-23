@@ -331,7 +331,14 @@ func (b *Bot) handleEvent(ctx context.Context, e store.Event) {
 		return
 	}
 	if e.Kind == store.KindOrchEscalated && b.c.Orchestrator != nil {
-		return // the @orchestrator app posts it, with its buttons
+		// The @orchestrator app posts it, with its buttons. A qa item's merge line has no buttons
+		// when a QA agent took it, so the loop bot adds Verified and Reopen: presses reach this bot.
+		if d.Item.Stage == pipeline.QA {
+			m := b.withQAButtons("Check it when you can: Verified, or Reopen and reply with what is wrong.", d.Item.ID)
+			m.Channel, m.ThreadTS = ChannelLoop, ts
+			b.post(ctx, "qa buttons", m)
+		}
+		return
 	}
 	if m, ok := b.describe(ctx, e, d); ok {
 		m.Channel, m.ThreadTS = ChannelLoop, ts
