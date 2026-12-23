@@ -747,3 +747,33 @@ func TestBoardItemBuilder(t *testing.T) {
 		t.Fatalf("page after the post:\n%s", page)
 	}
 }
+
+// The board lists the open goals with their scenarios and items; an item's page shows its
+// feature's goal. Scenario text is escaped like everything else.
+func TestBoardGoals(t *testing.T) {
+	srv, st := boardSetup(t)
+	ctx := context.Background()
+	if _, err := st.AddScenario(ctx, "user:alex", "alarms", pipeline.Scenario{Title: "Sam sets <b>one</b>", Actors: "Sam", Steps: "opens Alarms", Expect: "it rings", Surface: "web"}); err != nil {
+		t.Fatal(err)
+	}
+	it, err := st.AddItem(ctx, "user:alex", store.NewItem{Title: "alarm piece", Repo: "o/r", Feature: "alarms"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, _ := st.AddItem(ctx, "user:alex", store.NewItem{Title: "no goal", Repo: "o/r", Feature: "other"})
+	cookie := &http.Cookie{Name: "loop_board", Value: boardTok}
+	_, body := get(t, srv.URL+"/board", cookie)
+	for _, want := range []string{"<summary>Goals · 1</summary>", `<h3>alarms <span class="label">drafting</span>`, "items 0/1 done",
+		"<strong>Sam sets &lt;b&gt;one&lt;/b&gt;</strong>", fmt.Sprintf(`<a href="/board/items/%d">#%d</a> triage;`, it.ID, it.ID)} {
+		if !strings.Contains(body, want) {
+			t.Errorf("board lacks %q", want)
+		}
+	}
+	_, body = get(t, srv.URL+fmt.Sprintf("/board/items/%d", it.ID), cookie)
+	if !strings.Contains(body, `<h2>Goal alarms · <span class="label">drafting</span> · 1 scenarios</h2>`) || !strings.Contains(body, "<pre>opens Alarms</pre><p>Expect: it rings</p>") {
+		t.Errorf("item page lacks the goal:\n%s", body)
+	}
+	if resp, body := get(t, srv.URL+fmt.Sprintf("/board/items/%d", other.ID), cookie); resp.StatusCode != 200 || strings.Contains(body, "<h2>Goal") {
+		t.Errorf("item with no goal: %d", resp.StatusCode)
+	}
+}

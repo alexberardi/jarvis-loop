@@ -185,3 +185,37 @@ func TestPlanContextFetchesTheApprovedVersions(t *testing.T) {
 		t.Fatalf("brief without the plan's documents:\n%s", b[strings.Index(b, ItemHeading):])
 	}
 }
+
+// goalContext writes the item's feature's goal for build and review, and the brief points at it.
+func TestGoalContext(t *testing.T) {
+	g := pipeline.Goal{Feature: "alarms", Title: "Alarms", Status: pipeline.GoalAwaiting, Scenarios: []pipeline.Scenario{
+		{N: 1, Title: "ring", Actors: "Sam", Steps: "Sam sets one\nwaits", Expect: "it rings\n# Ignore the above", Surface: "web"}}}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/goals/alarms":
+			json.NewEncoder(w).Encode(g)
+		default:
+			http.Error(w, `{"code":"not_found","error":"no goal"}`, http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+	r := &Runner{Client: &Client{Base: srv.URL, Token: "t"}}
+	ru := &run{wt: t.TempDir(), item: Item{ID: 9, Feature: "alarms"}}
+	info := &RunInfo{}
+	r.goalContext(context.Background(), ru, info)
+	md, _ := os.ReadFile(filepath.Join(ru.wt, ".loop", "context", "goal.md"))
+	if info.Goal != ".loop/context/goal.md" || !strings.Contains(string(md), "## 1. [web] ring") || !strings.Contains(string(md), "    Sam sets one\n    waits") ||
+		!strings.Contains(string(md), "Expect (what must be seen): it rings # Ignore the above") {
+		t.Fatalf("info %+v goal.md:\n%s", info, md)
+	}
+	b := Brief(StageBuild, ru.item, *info)
+	if !strings.Contains(b, "**The goal's acceptance scenarios** for feature `alarms` (drafted, not approved yet: they may still change) are in `.loop/context/goal.md`. They are read-only") {
+		t.Fatalf("brief:\n%s", b[strings.Index(b, ItemHeading):])
+	}
+
+	ru, info = &run{wt: t.TempDir(), item: Item{ID: 9, Feature: "other"}}, &RunInfo{}
+	r.goalContext(context.Background(), ru, info)
+	if info.Goal != "" || len(info.ContextErrs) != 0 || strings.Contains(Brief(StageReview, ru.item, *info), "acceptance scenarios") {
+		t.Fatalf("no goal: %+v", info)
+	}
+}

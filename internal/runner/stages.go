@@ -337,6 +337,7 @@ func (r *Runner) prepareReview(ctx context.Context, ru *run, info *RunInfo) erro
 	}
 	r.answersContext(ctx, ru, info, filepath.Join(".loop", "context", "answers.md"))
 	r.planContext(ctx, ru, info)
+	r.goalContext(ctx, ru, info)
 	return nil
 }
 
@@ -405,6 +406,41 @@ func (r *Runner) planContext(ctx context.Context, ru *run, info *RunInfo) {
 			}
 		}
 	}
+}
+
+// goalContext gives a build or review of an item in a feature with a goal the goal's acceptance
+// scenarios, in .loop/context/goal.md: the target the item moves toward. A dropped goal is left out.
+func (r *Runner) goalContext(ctx context.Context, ru *run, info *RunInfo) {
+	f := ru.item.Feature
+	if f == "" {
+		return
+	}
+	g, err := r.Client.Goal(ctx, f)
+	if err != nil {
+		info.ContextErrs = append(info.ContextErrs, fmt.Sprintf("feature %s's goal from loopd: %v", f, err))
+		return
+	}
+	if g == nil || g.Status == pipeline.GoalDropped || len(g.Scenarios) == 0 {
+		return
+	}
+	rel := ".loop/context/goal.md"
+	if writeContext(ru, info, rel, fmt.Sprintf("feature %s's goal, %s, %d scenarios", g.Feature, g.Status, len(g.Scenarios)), GoalMarkdown(*g)) {
+		info.Goal, info.GoalFeature, info.GoalStatus = rel, g.Feature, string(g.Status)
+	}
+}
+
+// GoalMarkdown is a goal's scenarios as the agents read them.
+func GoalMarkdown(g pipeline.Goal) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "# Goal: %s\n\nFeature `%s`, %s. The acceptance scenarios: the item must move these toward passing. Only the user changes them.\n", pipeline.ScenarioLine(g.Title, 200), g.Feature, g.Status)
+	for _, sc := range g.Scenarios {
+		fmt.Fprintf(&b, "\n## %s\n\n- Surface: %s\n- Actors: %s\n- Steps:\n\n%s\n\n- Expect (what must be seen): %s\n", sc, sc.Surface, pipeline.ScenarioLine(sc.Actors, 200), indent(sc.Steps), pipeline.ScenarioLine(sc.Expect, pipeline.MaxScenarioText))
+	}
+	return b.String()
+}
+
+func indent(s string) string {
+	return "    " + strings.ReplaceAll(strings.TrimSpace(s), "\n", "\n    ")
 }
 
 // heldNotes writes to rel why a held or needs_you item came back to build (pipeline.ApplyRebuild):

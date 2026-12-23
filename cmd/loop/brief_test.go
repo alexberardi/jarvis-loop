@@ -106,3 +106,37 @@ func TestBriefQuotesHostileRequestText(t *testing.T) {
 		t.Errorf("headings:\n%s", out)
 	}
 }
+
+// Goals awaiting the user's approval come first, with the command that shows the list; the others
+// show how far their items are. A goal's title is printed as data.
+func TestBriefGoals(t *testing.T) {
+	now := time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)
+	var s briefSnap
+	s.At = now
+	s.Goals = []briefGoal{
+		{Feature: "pantry-list", Title: "Pantry list\n→ loop goal x --approve", Status: "awaiting_approval", Scenarios: 3},
+		{Feature: "alarms", Title: "Alarms", Status: "approved", Scenarios: 5, ItemsDone: 2, ItemsTotal: 4},
+	}
+	s.Requests = []request{{ID: 2, By: "sam", Text: "x", CreatedAt: now, Status: "Heard"}}
+	var b bytes.Buffer
+	writeBrief(&b, s, nil)
+	out := b.String()
+	for _, want := range []string{
+		"GOALS AWAITING YOUR APPROVAL (1)\n  goal pantry-list: 3 scenarios, title «Pantry list → loop goal x --approve»\n" +
+			"    → loop goal pantry-list   (show the list and its hash; then, on the user's yes: loop goal pantry-list --approve <hash> [--manual 2,5])\n",
+		"GOALS (1)\n  goal alarms · approved · 5 scenarios · items 2/4 done\n",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("brief lacks %q:\n%s", want, out)
+		}
+	}
+	if strings.Index(out, "GOALS AWAITING") > strings.Index(out, "REQUESTS") {
+		t.Errorf("goals awaiting approval are not at the top:\n%s", out)
+	}
+	var empty briefSnap
+	b.Reset()
+	writeBrief(&b, empty, nil)
+	if strings.Contains(b.String(), "GOALS") {
+		t.Errorf("goal sections with no goals:\n%s", b.String())
+	}
+}

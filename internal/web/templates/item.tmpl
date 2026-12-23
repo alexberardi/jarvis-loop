@@ -80,6 +80,11 @@ td.data { overflow-wrap: anywhere; font-family: ui-monospace, monospace; }
 </ul>
 {{- end}}
 {{- end}}
+{{- with .Goal}}
+<h2>Goal {{.Feature}} · <span class="label">{{.Status}}</span> · {{len .Scenarios}} scenarios</h2>
+<p class="note">The acceptance scenarios: this item moves them toward passing. Only the user changes them.</p>
+{{- template "goal-scenarios" .Scenarios}}
+{{- end}}
 {{- with .SecondOpinion}}
 <h2>Second opinion (Gemini)</h2>
 <p>{{template "second-opinion" .}}</p>

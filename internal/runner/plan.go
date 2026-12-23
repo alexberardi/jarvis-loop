@@ -238,6 +238,16 @@ func (r *Runner) preparePlan(ctx context.Context, ru *run) (string, error) {
 			writeContext(ru, ri, ".loop/context/"+kind+".md", label, d.Markdown)
 		}
 	}
+	// The feature's goal as loopd has it: its status says whether a new scenario list would apply.
+	if f := pipeline.FeatureSlug(ru.plan.Title); f != "" {
+		g, err := r.Client.Goal(ctx, f)
+		switch {
+		case err != nil:
+			ri.ContextErrs = append(ri.ContextErrs, "the feature's goal: "+err.Error())
+		case g != nil:
+			writeContext(ru, ri, ".loop/context/goal.md", planGoalLabel(*g), GoalMarkdown(*g))
+		}
+	}
 	info.Context, info.ContextErrs = ri.Context, append(info.ContextErrs, ri.ContextErrs...)
 
 	prompt := PlanPrompt(info)
@@ -274,6 +284,17 @@ func (r *Runner) preparePlan(ctx context.Context, ru *run) (string, error) {
 		return "", err
 	}
 	return prompt, nil
+}
+
+// planGoalLabel says what a plan persona may do with the feature's goal.
+func planGoalLabel(g pipeline.Goal) string {
+	switch {
+	case g.Status.Locked():
+		return fmt.Sprintf("feature %s's goal, %s: only the user changes its scenarios, so leave `scenarios` out of your result (they would be ignored)", g.Feature, g.Status)
+	case g.UserEdited:
+		return fmt.Sprintf("feature %s's goal, %s, changed by the user by hand: only the user changes its scenarios now, so leave `scenarios` out (they would be ignored)", g.Feature, g.Status)
+	}
+	return fmt.Sprintf("feature %s's goal, %s: your last scenario list, waiting for the user's approval; send `scenarios` again only to change it", g.Feature, g.Status)
 }
 
 // planSettingsInput is the settings of every plan turn: read-only (no commits), like triage's,
@@ -427,6 +448,8 @@ type planResult struct {
 	Ready       bool     `json:"ready"`
 	BackToBrief string   `json:"back_to_brief"`
 	Repos       []string `json:"repos"`
+	// Scenarios are the acceptance scenarios drafted for the plan's feature's goal.
+	Scenarios []pipeline.Scenario `json:"scenarios"`
 }
 
 // ValidatePlanResult checks a plan turn's result (out/result.json) for a persona and loads the
@@ -485,6 +508,11 @@ func ValidatePlanResult(raw []byte, persona, outDir string, slugs []string) (pip
 	if v.Blueprint != "" {
 		if res.Blueprint, err = loadBlueprint(outDir, v.Blueprint, slugs); err != nil {
 			return res, err
+		}
+	}
+	if len(v.Scenarios) > 0 {
+		if res.Scenarios, err = pipeline.CheckDraft(v.Scenarios); err != nil {
+			return res, fmt.Errorf("scenarios: %s", err.(*pipeline.Error).Message)
 		}
 	}
 	res.Ready, res.BackToBrief = v.Ready, back

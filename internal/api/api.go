@@ -132,6 +132,14 @@ func (s *server) routes() *http.ServeMux {
 	route("POST /requests", user, s.addRequest)
 	route("POST /requests/{id}/feature", user, s.requestFeature)
 	route("POST /requests/{id}/close", user, s.closeRequest)
+	// Goals (goals.go): read by all, changed by the user's token alone.
+	route("GET /goals", reads, s.listGoals)
+	route("GET /goals/{feature}", reads, s.getGoal)
+	route("POST /goals/{feature}/approve", user, s.approveGoal)
+	route("POST /goals/{feature}/scenarios", user, s.addScenario)
+	route("PATCH /goals/{feature}/scenarios/{n}", user, s.editScenario)
+	route("DELETE /goals/{feature}/scenarios/{n}", user, s.removeScenario)
+	route("POST /goals/{feature}/drop", user, s.dropGoal)
 	return mux
 }
 
@@ -180,6 +188,8 @@ func writeErr(w http.ResponseWriter, status int, code, msg string) {
 var statusByCode = map[string]int{
 	store.CodeNotFound:            http.StatusNotFound,
 	store.CodeRequestClosed:       http.StatusConflict,
+	store.CodeNotUser:             http.StatusForbidden,
+	pipeline.CodeGoalLocked:       http.StatusConflict,
 	store.CodeNotYourLease:        http.StatusForbidden,
 	store.CodeNoLease:             http.StatusConflict,
 	store.CodeTooLarge:            http.StatusRequestEntityTooLarge,

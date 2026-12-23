@@ -9,6 +9,7 @@ import (
 	"io"
 	"mime/multipart"
 	"net/http"
+	"net/url"
 	"os"
 	"slices"
 	"strings"
@@ -257,6 +258,20 @@ func (c *Client) PlanDocVersion(ctx context.Context, plan int64, kind string, v 
 		return nil, err
 	}
 	return &d, nil
+}
+
+// Goal is a feature's goal (nil: the feature has none).
+func (c *Client) Goal(ctx context.Context, feature string) (*pipeline.Goal, error) {
+	var g pipeline.Goal
+	_, err := c.json(ctx, "GET", "/goals/"+url.PathEscape(feature), nil, &g)
+	var ae *APIError
+	if errors.As(err, &ae) && ae.Status == http.StatusNotFound {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &g, nil
 }
 
 // Plan is a plan (its stage and approved versions).

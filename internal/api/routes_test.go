@@ -18,13 +18,20 @@ func TestApprovalAndControlRoutesAreTheUsers(t *testing.T) {
 		{"POST", "/plans/1/approve", map[string]any{}},
 		{"PUT", "/control", map[string]any{"hold_rules": []any{}}},
 		{"POST", "/unfreeze", map[string]any{"repo": "o/r"}},
+		{"POST", "/goals/x/approve", map[string]any{}},
+		{"POST", "/goals/x/scenarios", map[string]any{}},
+		{"PATCH", "/goals/x/scenarios/1", map[string]any{}},
+		{"DELETE", "/goals/x/scenarios/1", nil},
+		{"POST", "/goals/x/drop", map[string]any{}},
 	} {
 		for _, tok := range []string{runnerTok, orchTok} {
 			e.refused(tok, r.method, r.path, r.body, 403, CodeForbidden)
 		}
 	}
 	// Acting for the user never reaches an approval or a trusted-file OK.
-	for _, pattern := range []string{"POST /items/{id}/approve", "POST /items/{id}/trust", "POST /plans/{id}/approve"} {
+	for _, pattern := range []string{"POST /items/{id}/approve", "POST /items/{id}/trust", "POST /plans/{id}/approve",
+		"POST /goals/{feature}/approve", "POST /goals/{feature}/scenarios", "PATCH /goals/{feature}/scenarios/{n}",
+		"DELETE /goals/{feature}/scenarios/{n}", "POST /goals/{feature}/drop"} {
 		if onBehalfRoutes[pattern] {
 			t.Errorf("%s is open to the orchestrator acting for the user", pattern)
 		}

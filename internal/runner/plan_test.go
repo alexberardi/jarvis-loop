@@ -109,6 +109,10 @@ func TestValidatePlanResult(t *testing.T) {
 		{"empty doc", "product", `{"reply":"ok","brief":"empty.md"}`, "is empty"},
 		{"cycle", "engineering", `{"reply":"ok","blueprint":"cycle.md"}`, "blueprint: the pieces' dependencies make a cycle: "},
 		{"piece repo", "engineering", `{"reply":"ok","blueprint":"badrepo.md"}`, `piece 1's repo "nobody/nothing" is not a configured repo`},
+		{"scenarios", "engineering", `{"reply":"ok","blueprint":"bp.md","scenarios":[{"title":"add","actors":"Sam","steps":"Sam adds","expect":"listed","surface":"web"}]}`, ""},
+		{"scenario missing expect", "engineering", `{"reply":"ok","scenarios":[{"title":"add","actors":"Sam","steps":"Sam adds","surface":"web"}]}`, "scenarios: scenario 1: a scenario needs expect"},
+		{"scenario bad surface", "product", `{"reply":"ok","scenarios":[{"title":"add","actors":"Sam","steps":"s","expect":"e","surface":"tv"}]}`, `surface "tv" is not one of`},
+		{"scenario manual", "engineering", `{"reply":"ok","scenarios":[{"title":"add","actors":"Sam","steps":"s","expect":"e","surface":"manual"}]}`, "only the user makes a scenario manual"},
 		{"piece builder", "engineering", `{"reply":"ok","blueprint":"badbuilder.md"}`, `blueprint: piece 1: builder must be qwen or claude, not "gpt"`},
 	} {
 		res, err := ValidatePlanResult([]byte(c.raw), c.persona, out, slugs)
@@ -302,5 +306,21 @@ func TestPlanTurnFailures(t *testing.T) {
 	last = g.plan(p.ID).Turns[0]
 	if last.Status != pipeline.TurnFailed || !strings.Contains(last.Error, "time cap (1 minutes)") {
 		t.Fatalf("turn %+v\n%s", last, g.logs.String())
+	}
+}
+
+// A plan persona is told whether a new scenario list would apply.
+func TestPlanGoalLabel(t *testing.T) {
+	for _, c := range []struct {
+		g    pipeline.Goal
+		want string
+	}{
+		{pipeline.Goal{Feature: "f", Status: pipeline.GoalAwaiting}, "send `scenarios` again only to change it"},
+		{pipeline.Goal{Feature: "f", Status: pipeline.GoalApproved}, "approved: only the user changes its scenarios, so leave `scenarios` out"},
+		{pipeline.Goal{Feature: "f", Status: pipeline.GoalAwaiting, UserEdited: true}, "changed by the user by hand"},
+	} {
+		if got := planGoalLabel(c.g); !strings.Contains(got, c.want) {
+			t.Errorf("%+v: %q", c.g, got)
+		}
 	}
 }

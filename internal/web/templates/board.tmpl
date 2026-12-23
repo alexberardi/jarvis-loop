@@ -169,6 +169,18 @@
 {{- end}}
 </details>
 {{- end}}{{end}}
+{{- with .Goals}}
+<details class="orch goals"{{range .}}{{if eq .Status "awaiting_approval"}} open{{end}}{{end}}>
+<summary>Goals · {{len .}}</summary>
+{{- range .}}
+<h3>{{.Feature}} <span class="label">{{.Status}}</span> <span class="why">{{len .Scenarios}} scenarios · items {{.Done}}/{{.Total}} done{{if eq .Status "awaiting_approval"}} · approve in the window: <code>loop goal {{.Feature}}</code>{{end}}</span></h3>
+{{- template "goal-scenarios" .Scenarios}}
+{{- if .Items}}
+<p class="note">Items:{{range .Items}} <a href="/board/items/{{.ID}}">#{{.ID}}</a> {{.Stage}};{{end}}</p>
+{{- end}}
+{{- end}}
+</details>
+{{- end}}
 <div class="lanes">
 {{- range .Columns}}
 <section class="lane">

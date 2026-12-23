@@ -205,6 +205,17 @@ type Step struct {
 	Version     int      `json:"version,omitempty"`
 	Refused     string   `json:"refused,omitempty"`
 	Pieces      []string `json:"pieces,omitempty"`
+	// plan_turn: Scenarios are the acceptance scenarios the turn drafts for the plan's feature.
+	// goal_approve: the user approves Goal's scenarios as they are now (or the list named by Sha),
+	// making the numbers in Manual manual; with Refused it must be refused (a regexp on the error).
+	// goal_check: Goal (a feature) has GoalStatus and GoalScenarios scenarios, Manual the
+	// numbers of its manual ones.
+	Scenarios     []pipeline.Scenario `json:"scenarios,omitempty"`
+	Goal          string              `json:"goal,omitempty"`
+	Manual        []int               `json:"manual,omitempty"`
+	GoalStatus    string              `json:"goal_status,omitempty"`
+	GoalScenarios int                 `json:"goal_scenarios,omitempty"`
+	Sha           string              `json:"sha,omitempty"`
 
 	// reload_runner: the runner's config file is rewritten and reloaded, as on SIGHUP: Slots sets
 	// its slots, AddRepo "extra" adds the ExtraRepo remote's repo, Invalid writes a truncated
@@ -1096,6 +1107,43 @@ func (p *player) step(st Step) error {
 		return s.Store.QueueOrchestrate(p.ctx, pipeline.TriggerMessage, st.Text, ids...)
 	case "plan", "plan_say", "plan_turn", "plan_approve", "plan_drop", "plan_items":
 		return p.planStep(st)
+	case "goal_approve":
+		sha := st.Sha
+		if sha == "" {
+			var g struct {
+				SHA string `json:"scenarios_sha256"`
+			}
+			if err := s.user.do("GET", "/goals/"+st.Goal, nil, &g); err != nil {
+				return err
+			}
+			sha = g.SHA
+		}
+		err := s.user.do("POST", "/goals/"+st.Goal+"/approve", map[string]any{"sha256": sha, "manual": st.Manual}, nil)
+		if st.Refused == "" {
+			return err
+		}
+		if err == nil {
+			return fmt.Errorf("approving goal %s with %q went through, want it refused (%s)", st.Goal, sha, st.Refused)
+		}
+		if ok, merr := matches(st.Refused, err.Error()); merr != nil || !ok {
+			return fmt.Errorf("refused with %v, want %q (%v)", err, st.Refused, merr)
+		}
+		return nil
+	case "goal_check":
+		var g pipeline.Goal
+		if err := s.user.do("GET", "/goals/"+st.Goal, nil, &g); err != nil {
+			return err
+		}
+		var manual []int
+		for _, sc := range g.Scenarios {
+			if sc.Surface == pipeline.SurfaceManual {
+				manual = append(manual, sc.N)
+			}
+		}
+		if string(g.Status) != st.GoalStatus || len(g.Scenarios) != st.GoalScenarios || !slices.Equal(manual, st.Manual) {
+			return fmt.Errorf("goal %s is %s with %d scenarios (manual %v), want %s with %d (manual %v)", st.Goal, g.Status, len(g.Scenarios), manual, st.GoalStatus, st.GoalScenarios, st.Manual)
+		}
+		return nil
 	case "plan_post", "plan_reply":
 		return p.planSlack(st)
 	case "orchestrator":

@@ -74,6 +74,16 @@ const usage = `usage: loop <command> [args]
   request <id> --feature NAME | --close "<note>"
                               link it to the feature its work is filed under (its progress follows
                               that feature's items), or close it with a note the person sees
+  goals [--all]               the goals: each feature's status, scenarios and items done
+  goal <feature>              a goal's acceptance scenarios, its items, and what settles it
+  goal <feature> --approve <hash> [--manual 2,5]
+                              approve the list with that hash (loop goal prints it; refused if it
+                              changed since): the user's alone; --manual is the only way a scenario
+                              becomes manual; after this no agent can change them
+  goal <feature> --edit N --sha <hash> [--title T] [--actors A] [--steps S] [--expect E]
+                              [--surface web|mobile|node|voice]
+  goal <feature> --add --title T --actors A --steps S --expect E --surface SURFACE
+  goal <feature> --remove N --sha <hash> | --drop
 
   for moving items by hand, as a runner:
   claim [--runner R] --agent A [--cap gpu,voice,...]
@@ -166,7 +176,7 @@ func argCountError(name string, min, max int, pos []string) error {
 }
 
 // boolFlags take no value: given, they read "true".
-var boolFlags = map[string]bool{"json": true, "quiet": true}
+var boolFlags = map[string]bool{"json": true, "quiet": true, "all": true, "add": true, "drop": true}
 
 // shortFlags are the one-letter spellings of long flags.
 var shortFlags = map[string]string{"q": "quiet"}
@@ -265,6 +275,8 @@ var commands = map[string]command{
 	"unfreeze":  {1, 1, nil, cmdUnfreeze},
 	"requests":  {0, 0, nil, cmdRequests},
 	"request":   {1, 1, []string{"feature", "close"}, cmdRequest},
+	"goals":     {0, 0, []string{"all"}, cmdGoals},
+	"goal":      {1, 1, []string{"approve", "manual", "sha", "edit", "add", "remove", "drop", "title", "actors", "steps", "expect", "surface"}, cmdGoal},
 	"stop":      {0, 0, nil, cmdStop(true)},
 	"resume":    {0, 0, nil, cmdStop(false)},
 	"claim":     {0, 0, []string{"runner", "agent", "cap"}, cmdClaim},

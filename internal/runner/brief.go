@@ -43,6 +43,8 @@ type Item struct {
 	// PlanID and PlanPiece link an item filed from a plan to its piece (0: not from a plan).
 	PlanID    int64 `json:"plan_id,omitempty"`
 	PlanPiece int   `json:"plan_piece,omitempty"`
+	// Feature is the feature it is part of; its goal's scenarios go in the build and review briefs.
+	Feature string `json:"feature,omitempty"`
 	// Proof is how the loop checks it once merged (the runner runs its command checks).
 	Proof *pipeline.Proof `json:"proof,omitempty"`
 	// CIPendingSince and CIPendingSHA are when CI started pending on that head, across land runs
@@ -133,6 +135,9 @@ type RunInfo struct {
 	PlanID    int64
 	PlanPiece int
 	PlanDocs  []string
+	// Goal is the file with the item's feature's goal and its acceptance scenarios
+	// (.loop/context/goal.md; "" when the feature has none), GoalFeature and GoalStatus the goal's.
+	Goal, GoalFeature, GoalStatus string
 	// PreMerge is the runner's merge of the base into the branch before the build (nil: none).
 	PreMerge *PreMerge
 	// ContextErrs say what the runner could not fetch (the agent is told; the run goes on).
@@ -211,6 +216,7 @@ func StaticBrief(stage string) string {
 			b.WriteString("\n```\n\n")
 			b.WriteString("`reply` is required. `blueprint` names the blueprint you wrote this turn, a plain file directly in `out/`, such as `blueprint.md` (leave it out when it did not change). `ready: true` posts the Approve button for the latest blueprint. `back_to_brief` sends the plan back to the product agent (never with `ready` or a blueprint). No other fields.\n")
 		}
+		b.WriteString("\n" + scenariosNote)
 		b.WriteString("\nThe runner checks the result before loopd sees it: a missing reply, a reply over 3,000 characters, a document that is not a plain file directly in `out/` (no subdirectories, no symlinks), an unknown repo, or a blueprint whose pieces do not parse or whose dependencies loop fails the turn with that reason, and the user is asked to reply to try again (your session is kept).\n")
 	case StageTriage:
 		b.WriteString("Write `.loop/result.json` as your last step, exactly one of:\n\n```json\n")
@@ -257,6 +263,19 @@ func StaticBrief(stage string) string {
 	}
 	return b.String()
 }
+
+// scenariosNote is the plan personas' part of the contract on scenarios
+// (docs/decisions/2026-12-23-goals-and-scenarios.md).
+const scenariosNote = "**Acceptance scenarios.** With the document, draft what \"done\" means for the plan's feature: " +
+	"add `\"scenarios\"` to the result, a list of 1 to 20 short stories in the order they should pass, each " +
+	"`{\"title\": \"one line\", \"actors\": \"who is in it (Sam, Carl)\", \"steps\": \"what they do, in order\", " +
+	"\"expect\": \"what must be seen\", \"surface\": \"web | mobile | node | voice\"}`. They become the feature's goal; " +
+	"the user approves the list in the window, and after that no agent can change it. `.loop/context/goal.md`, when it exists, " +
+	"is the goal as it stands and says whether a new list would apply; scenarios sent for an approved goal, or one the user " +
+	"edited by hand, are ignored with a note (the rest of your result still counts). " +
+	"Until then, a new list replaces the old one; leave `scenarios` out when they did not change. `manual` is not yours to " +
+	"choose: only the user makes a scenario manual, at approval. Write each one so an agent could play it in the product " +
+	"and see the expected result.\n"
 
 // waitNote is the build and review contracts' wait outcome (docs/decisions/2026-10-22-waiting-stage.md).
 const waitNote = "`wait` parks the item instead of asking the user when its next step needs other work done first: " +
@@ -392,6 +411,13 @@ func Brief(stage string, it Item, r RunInfo) string {
 			docs[i] = "`" + f + "`"
 		}
 		fmt.Fprintf(&b, "- **This item is piece %d of plan P%d.** Your piece is in the ask; the plan's whole approved documents are in %s, for the sections your piece points at (a table, the rules, the names). Read them there; do not ask the user for what they contain.\n", r.PlanPiece, r.PlanID, strings.Join(docs, " and "))
+	}
+	if r.Goal != "" {
+		approved := "approved by the user"
+		if r.GoalStatus != string(pipeline.GoalApproved) {
+			approved = "drafted, not approved yet: they may still change"
+		}
+		fmt.Fprintf(&b, "- **The goal's acceptance scenarios** for feature `%s` (%s) are in `%s`. They are read-only: only the user changes them. This item must move them toward passing; say in your result which scenarios it serves.\n", r.GoalFeature, approved, r.Goal)
 	}
 	if len(r.Context) > 0 {
 		b.WriteString("- Context from the runner (read these):")
