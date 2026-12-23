@@ -69,6 +69,7 @@ func TestOrchTriggerFor(t *testing.T) {
 		{"advanced", Build, NeedsYou, Failed, TriggerRunFailed},
 		{"run_overtime", Build, NeedsYou, "", TriggerRunFailed},
 		{"lease_expired", Build, Build, "", TriggerLeaseExpired},
+		{"unservable", Build, Build, "", TriggerUnservable},
 		{"advanced", Triage, Build, Reproduced, ""},
 		{"answered", NeedsYou, Build, "", ""},
 		// a note on an item already in needs_you is not a new entry

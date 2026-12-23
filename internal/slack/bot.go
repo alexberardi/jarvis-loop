@@ -681,6 +681,9 @@ func (b *Bot) describe(ctx context.Context, e store.Event, d store.Detail) (Mess
 	case str(e.Data, "night_shift") != "":
 		return Message{}, false // its night_action event says it, with the undo
 	}
+	if e.Kind == store.KindUnmoved {
+		return Message{}, false // the watchdog's look: the orchestrator's fix or escalation says it (#25)
+	}
 	if strings.HasPrefix(e.Actor, orchestratorPrefix) {
 		return Message{Text: b.orchestratorLine(ctx, e)}, true
 	}
@@ -985,11 +988,30 @@ func (b *Bot) orchestratorLine(ctx context.Context, e store.Event) string {
 		}
 	case "refused":
 		return fmt.Sprintf("Orchestrator: tried to %s; refused: %s", Escape(str(e.Data, "action")), f("message", 300))
+	case pipeline.KindResources:
+		list := func(k string) string {
+			if l := listOf(e.Data, k); len(l) > 0 {
+				return Escape(strings.Join(l, ", "))
+			}
+			return "none"
+		}
+		what = fmt.Sprintf("resources %s → %s, which a runner offers", list("from"), list("to"))
+	case pipeline.KindKept:
+		what = "kept it going without the closed dependency → " + Escape(e.To)
+		if after, ok := e.Data["after"].(float64); ok {
+			what += ", now after " + b.refID(ctx, int64(after))
+		}
+	case "rebuild":
+		what = fmt.Sprintf("sent it back to build (%s)", strings.ReplaceAll(Escape(str(e.Data, "cause")), "_", " "))
 	default:
 		what = Escape(e.Kind)
 	}
 	if r := f("reason", 400); r != "" {
 		what += " — " + r
+	}
+	if e.Data["unstuck"] == true {
+		// #25: a fix the orchestrator applied itself for a stall.
+		return "Unstuck: " + what + "."
 	}
 	return "Orchestrator: " + what + "."
 }

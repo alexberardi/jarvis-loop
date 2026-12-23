@@ -29,6 +29,7 @@ type briefItem struct {
 	HeadSHA     string      `json:"head_sha"`
 	Unservable  []string    `json:"unservable"`
 	WaitsOn     string      `json:"waits_on"`
+	Unmoved     int64       `json:"unmoved_seconds"`
 	Stuck       *briefStuck `json:"stuck"`
 }
 
@@ -180,13 +181,15 @@ func writeBrief(w io.Writer, s briefSnap, fz []freeze) {
 			mine = append(mine, it.ID)
 		}
 	}
+	shown := map[int64]bool{} // the items listed so far: the UNMOVED section has the rest
 	fmt.Fprintf(w, "\nNEEDS YOU (%d)\n", len(mine))
 	if len(mine) == 0 {
 		fmt.Fprintln(w, "  nothing")
 	}
 	for n, id := range mine {
 		it := items[id]
-		fmt.Fprintf(w, "%d. #%d %s %s, %s in %s: %s\n", n+1, id, it.Priority, repoName(it.Repo), age(it.AgeInStage), it.Stage, it.Title)
+		shown[id] = true
+		fmt.Fprintf(w, "%d. #%d %s %s, %s in %s%s: %s\n", n+1, id, it.Priority, repoName(it.Repo), age(it.AgeInStage), it.Stage, unmoved(it), it.Title)
 		if it.Stage == "held" {
 			fmt.Fprintf(w, "   held: %s\n", oneLine(it.HoldReason))
 			fmt.Fprintf(w, "   → loop approve %d --sha %s\n", id, it.HeadSHA)
@@ -225,8 +228,9 @@ func writeBrief(w io.Writer, s briefSnap, fz []freeze) {
 		fmt.Fprintln(w, "  nothing")
 	}
 	for _, it := range stuck {
-		fmt.Fprintf(w, "  #%d %s %s, %s in %s: %s\n", it.ID, it.Priority, repoName(it.Repo),
-			age(int64(s.At.Sub(it.Stuck.Since)/time.Second)), it.Stage, it.Title)
+		shown[it.ID] = true
+		fmt.Fprintf(w, "  #%d %s %s, %s in %s%s: %s\n", it.ID, it.Priority, repoName(it.Repo),
+			age(int64(s.At.Sub(it.Stuck.Since)/time.Second)), it.Stage, unmoved(it), it.Title)
 		if it.Stuck.Tried != "" {
 			fmt.Fprintf(w, "    tried: %s\n", it.Stuck.Tried)
 		}
@@ -250,7 +254,8 @@ func writeBrief(w io.Writer, s briefSnap, fz []freeze) {
 			why = append(why, "no runner offers "+strings.Join(it.Unservable, ", "))
 		}
 		if len(why) > 0 {
-			blocked = append(blocked, fmt.Sprintf("  #%d %s %s, %s in %s: %s\n    %s", it.ID, it.Priority, repoName(it.Repo), age(it.AgeInStage), it.Stage, it.Title, strings.Join(why, "; ")))
+			shown[it.ID] = true
+			blocked = append(blocked, fmt.Sprintf("  #%d %s %s, %s in %s%s: %s\n    %s", it.ID, it.Priority, repoName(it.Repo), age(it.AgeInStage), it.Stage, unmoved(it), it.Title, strings.Join(why, "; ")))
 		}
 	}
 	fmt.Fprintf(w, "\nBLOCKED (%d)\n", len(blocked))
@@ -259,6 +264,21 @@ func writeBrief(w io.Writer, s briefSnap, fz []freeze) {
 	}
 	for _, b := range blocked {
 		fmt.Fprintln(w, b)
+	}
+
+	// Unmoved: stalled (no event for 2h, the watchdog's judgment) and not listed above.
+	var still []briefItem
+	for _, it := range s.Items {
+		if it.Unmoved > 0 && !shown[it.ID] {
+			still = append(still, it)
+		}
+	}
+	if len(still) > 0 {
+		fmt.Fprintf(w, "\nUNMOVED (%d)\n", len(still))
+		for _, it := range still {
+			fmt.Fprintf(w, "  #%d %s %s, in %s%s: %s\n    → loop show %d (the orchestrator looked; its escalation names the fix)\n",
+				it.ID, it.Priority, repoName(it.Repo), it.Stage, unmoved(it), it.Title, it.ID)
+		}
 	}
 
 	// The other goals: how far each feature's items are.
@@ -303,6 +323,14 @@ func writeBrief(w io.Writer, s briefSnap, fz []freeze) {
 		}
 		fmt.Fprintln(w, line)
 	}
+}
+
+// unmoved is ", unmoved for Nh" for an item the watchdog judges stalled, else "".
+func unmoved(it briefItem) string {
+	if it.Unmoved <= 0 {
+		return ""
+	}
+	return fmt.Sprintf(", unmoved for %dh", it.Unmoved/3600)
 }
 
 func repoName(slug string) string {

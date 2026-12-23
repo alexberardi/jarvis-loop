@@ -500,7 +500,8 @@ func (s *Store) OrchDue(ctx context.Context, at time.Time) error {
 	})
 }
 
-// OrchTick runs the orchestrator's timed triggers: items idle past their stage's limit, the
+// OrchTick runs the orchestrator's timed triggers: items idle past their stage's limit, items
+// unmoved for pipeline.UnmovedAfter (the watchdog), the
 // runway warning (runwayCheck), a wait that ended, and the 15-minute sweep (a turn only when the board changed since the last one).
 // Sweep calls it at most once a minute of the store's clock.
 func (s *Store) OrchTick(ctx context.Context) error {
@@ -510,6 +511,9 @@ func (s *Store) OrchTick(ctx context.Context) error {
 			return err
 		}
 		if err := s.orchStuck(tx, now); err != nil {
+			return err
+		}
+		if err := s.orchUnmoved(tx, now); err != nil {
 			return err
 		}
 		if err := s.runwayCheck(tx, now); err != nil {

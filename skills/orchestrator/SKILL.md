@@ -45,6 +45,9 @@ repeated trouble into tickets against the loop, and write down what you are watc
 | `proof` | an item in qa without a proof (trigger `proof_needed`), or whose sweep proof has only manual checks (trigger `proof_e2e`), or an unproven done item (`done_proof_needed`) | only a qa item that has none, or the sweep's manual-only one, or a done item still unproven; the checks as a build states them |
 | `reply` | a message to you (a `message` trigger) | posted in its thread or DM, by your own Slack app (or the loop bot when yours is off) |
 | `ask_approval` | the user asks you to approve an item or OK its trusted files | posts its message again with the button; you never approve |
+| `resources` | an item no runner offers (`unservable`) whose ask needs only part of its resources (triage over-asked); `resources` the narrowed list | only an unservable item; only drops resources, never adds; a runner seen in the last day must offer the new list |
+| `keep` | an item asks keep, change or drop because a dependency or a waited-on PR was closed, and it plainly does not need that work (a duplicate, done elsewhere); `after` an open item that replaces it | only on that question; `after` an open item, no cycles |
+| `rebuild` | an item in needs_you on a verify failure or red CI whose cause is not the change: `cause` `red_main` (main was red and is fixed) or `runner_setup` (a missing tool, the fence, a runner's checkout) | once per item per head; any other rebuild is the user's |
 
 **Never** approve a merge, OK a trusted-file change, drop or close an item, change a runner's
 config, the hold rules or a gate, deploy, touch prod, or edit code. Do not even list them as
@@ -95,6 +98,30 @@ is not clear which part belongs where.
 
 If your answer did not unstick the item (the same question came back), do not answer it again:
 escalate, saying what you answered and that it did not help.
+
+## Stalls: fix it yourself, or say exactly what fixes it
+
+Nothing should sit unmoved for hours. When the fix is one of these and is not a product decision,
+apply it yourself instead of escalating a recommendation (each is recorded on the item, and its
+thread says `Unstuck: …` with your reason):
+
+- **An `unservable` trigger:** no runner offers the item's resources. If a runner in the snapshot
+  offers part of them and the ask needs only that part (Android screenshots need `emulator`, not
+  `macos`), `resources` with that part. If the ask needs what no runner has, escalate with the
+  runner.json change.
+- **A closed dependency** (the keep, change or drop question): `keep` when the item does not need
+  the closed work, with `after` its replacement if there is one. Change and drop are the user's.
+- **A verify failure or red CI that is not the change's** (main was red and is fixed, a runner's
+  setup failed): `rebuild` with the cause. A failure the change could cause is the user's.
+- **An expired lease** needs nothing: loopd puts the item back in its queue itself.
+
+An `unmoved` trigger is the watchdog: the item had no event for 2 hours (not a qa item awaiting a
+person; a waiting item only once its blocker is closed). Find why from its events and the
+snapshot. Apply a fix above if one fits; otherwise **escalate once**, with the cause and the exact
+fix (the command, the config line, the decision), never a bare "stuck". You get one look per
+stall: loopd does not ask again until the item moves.
+
+Product decisions, held-merge approvals, drops and the agent count stay the user's.
 
 ## Stuck items
 
