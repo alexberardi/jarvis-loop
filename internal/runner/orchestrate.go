@@ -49,6 +49,10 @@ const (
 	// asks it to approve: it never may.
 	ActReply       = "reply"
 	ActAskApproval = "ask_approval"
+	// ActForUser calls one of the user's routes for the approver, naming their message of this
+	// turn (loopd's X-Loop-On-Behalf: it checks the route and the message): what the orchestrator
+	// does when the approver asks for, or says yes to, something beyond its own authority.
+	ActForUser = "for_user"
 	// The self-unstick fixes (#25, pipeline/unstick.go): narrow an unservable item's resources to
 	// what a live runner offers, keep an item whose dependency (or PR) was closed, and rebuild an
 	// item whose verify or CI failed for a red main or a runner setup fault.
@@ -72,6 +76,7 @@ var orchFields = map[string]struct{ allowed, required []string }{
 	ActReply:       {[]string{"channel", "thread_ts", "text"}, []string{"channel", "text"}},
 	ActAskApproval: {[]string{"item_id"}, []string{"item_id"}},
 	ActProof:       {[]string{"item_id", "checks"}, []string{"item_id", "checks"}},
+	ActForUser:     {[]string{"message", "method", "path", "body"}, []string{"message", "method", "path"}},
 	ActResources:   {[]string{"item_id", "resources"}, []string{"item_id", "resources"}},
 	ActKeep:        {[]string{"item_id", "after"}, []string{"item_id"}},
 	ActRebuild:     {[]string{"item_id", "cause"}, []string{"item_id", "cause"}},
@@ -112,6 +117,11 @@ type OrchAction struct {
 	// it waits before that claim (a resource is down).
 	NotOn       string `json:"not_on,omitempty"`
 	ParkMinutes int    `json:"park_minutes,omitempty"`
+	// Message ("<channel>/<ts>"), Method, Path and Body are a for_user call's.
+	Message string          `json:"message,omitempty"`
+	Method  string          `json:"method,omitempty"`
+	Path    string          `json:"path,omitempty"`
+	Body    json.RawMessage `json:"body,omitempty"`
 	// Resources is a resources action's narrowed set; Cause a rebuild's (pipeline.RebuildCauses).
 	Resources []string `json:"resources,omitempty"`
 	Cause     string   `json:"cause,omitempty"`
@@ -184,6 +194,10 @@ func ValidateOrchResult(raw []byte) ([]OrchAction, error) {
 		a.Reason = strings.TrimSpace(a.Reason)
 		if a.Reason == "" {
 			return nil, fmt.Errorf("action %d (%s): reason is required", n, name)
+		}
+		// The path is joined to loopd's address: it must be a path, never a host.
+		if name == ActForUser && (!strings.HasPrefix(a.Path, "/") || !slices.Contains([]string{"POST", "PATCH", "PUT"}, a.Method)) {
+			return nil, fmt.Errorf("action %d (%s): method must be POST, PATCH or PUT and path a loopd path (/items/12/drop)", n, name)
 		}
 		out = append(out, a)
 	}
@@ -303,6 +317,7 @@ Every turn, write ` + "`out/result.json`" + ` as your last step:
   {"action": "proof", "item_id": 18, "checks": [{"kind": "usage", "event": "claimed", "actor": ["runner:mbp"]}, {"kind": "manual", "look": "…"}], "reason": "from the PR's test plan"},
   {"action": "reply", "channel": "C0123", "thread_ts": "1760000000.000100", "text": "your answer, for Slack", "reason": "…"},
   {"action": "ask_approval", "item_id": 18, "reason": "you asked me to approve #18"},
+  {"action": "for_user", "message": "D0123/1760000000.000200", "method": "POST", "path": "/items/19/drop", "body": {"words": "yes, drop it"}, "reason": "you said yes to dropping #19"},
   {"action": "resources", "item_id": 20, "resources": ["emulator"], "reason": "no runner offers macos; Android screenshots need only the emulator"},
   {"action": "keep", "item_id": 21, "after": 22, "reason": "#9 was dropped as a duplicate of #22"},
   {"action": "rebuild", "item_id": 23, "cause": "red_main", "reason": "main's test fix #24 merged; the failure was main's"}
@@ -311,7 +326,7 @@ Every turn, write ` + "`out/result.json`" + ` as your last step:
 
 Every action needs a reason (it is recorded with the action and shown to the user). Each takes only
 its own fields. ` + "`answer`" + `'s kind is one of history, harness, bounce, red_ci, loop. An empty list is
-a fine turn. An ` + "`escalate`" + `'s optional class (verify_flake, bounce_limit, scope_choice; ` + "`deferred`" + ` only with scope_choice) lets the night shift act on your recommendation (the skill's "Night shift"). A ` + "`wait`" + ` parks an item in build, review or land (or on a question from one) until those items and PRs are merged, instead of escalating it: loopd moves it back by itself, and sends it to the user if one is dropped. A ` + "`reply`" + ` takes the channel and thread_ts its message trigger names. ` + "`resources`" + `, ` + "`keep`" + ` and ` + "`rebuild`" + ` are the stall fixes you apply yourself (the skill's "Stalls"); a ` + "`rebuild`" + `'s cause is red_main or runner_setup. A result with an unknown action or field is refused once with the reason, and you are
+a fine turn. An ` + "`escalate`" + `'s optional class (verify_flake, bounce_limit, scope_choice; ` + "`deferred`" + ` only with scope_choice) lets the night shift act on your recommendation (the skill's "Night shift"). A ` + "`wait`" + ` parks an item in build, review or land (or on a question from one) until those items and PRs are merged, instead of escalating it: loopd moves it back by itself, and sends it to the user if one is dropped. A ` + "`reply`" + ` takes the channel and thread_ts its message trigger names. ` + "`resources`" + `, ` + "`keep`" + ` and ` + "`rebuild`" + ` are the stall fixes you apply yourself (the skill's "Stalls"); a ` + "`rebuild`" + `'s cause is red_main or runner_setup. A ` + "`for_user`" + ` calls one of the user's loopd routes as the approver (the ` + "`message`" + ` their trigger names; loopd refuses approvals, trusted-file OKs and anything not the user's to delegate); list it before the reply in that channel: the runner adds one line per call, with its result, to that reply. A result with an unknown action or field is refused once with the reason, and you are
 asked again.
 `
 
@@ -348,9 +363,16 @@ func OrchPrompt(t OrchTurn, dir string, resume string, context []TriageFile, con
 			if !tr.Approver {
 				who = "someone else, not the approver: answer, never act on it"
 			}
-			fmt.Fprintf(&b, " (from %s; reply with channel `%s`, thread_ts `%s`)", who, tr.Channel, tr.ReplyThread())
+			fmt.Fprintf(&b, " (from %s; reply with channel `%s`, thread_ts `%s`", who, tr.Channel, tr.ReplyThread())
+			if tr.Approver {
+				fmt.Fprintf(&b, "; to act for them, `for_user` with message `%s/%s`", tr.Channel, tr.TS)
+			}
+			b.WriteString(")")
 		}
 		b.WriteString("\n")
+	}
+	if slices.ContainsFunc(t.Triggers, func(tr pipeline.Trigger) bool { return tr.Reason == pipeline.TriggerMessage && tr.Channel != "" }) {
+		b.WriteString("- The conversation so far with each message (both sides, earlier sessions' too): the snapshot's `conversations`.\n")
 	}
 	if len(context) > 0 {
 		b.WriteString("- Context from the runner:")
@@ -446,7 +468,7 @@ func (r *Runner) orchestrateTurn(ctx context.Context, cl *Claim, agent string) {
 		r.sendOrch(cleanupCtx, ru, res, log)
 		return
 	}
-	res.Actions = r.execOrch(cleanupCtx, actions, log)
+	res.Actions = r.execOrch(cleanupCtx, ru.orch.Triggers, actions, log)
 	r.sendOrch(cleanupCtx, ru, res, log)
 }
 
@@ -486,13 +508,46 @@ func (r *Runner) orchResult(ru *run, out outcome) ([]OrchAction, string, bool) {
 // execOrch sends each action to loopd with the orchestrator's token. A refusal (4xx: too_soon,
 // limit, forbidden, ...) is recorded and the next action goes on: loopd keeps the outcomes on the
 // turn, and the next turn sees them.
-func (r *Runner) execOrch(ctx context.Context, actions []OrchAction, log *slog.Logger) []OrchActionResult {
+//
+// A for_user call goes only for an approver message among the turn's triggers, and its outcome
+// is added as one line to the next reply in that message's channel: the model writes the reply
+// before the calls run.
+func (r *Runner) execOrch(ctx context.Context, triggers []pipeline.Trigger, actions []OrchAction, log *slog.Logger) []OrchActionResult {
 	c := r.orchClient()
 	out := []OrchActionResult{}
+	done := map[string][]string{} // a channel's for_user lines not yet in a reply
 	for _, a := range actions {
 		path, body := a.route()
 		res := OrchActionResult{Action: a.Action, ItemID: a.ItemID, OK: true}
-		st, err := c.json(ctx, http.MethodPost, path, body, nil)
+		var st int
+		var err error
+		switch a.Action {
+		case ActForUser:
+			channel, _, _ := strings.Cut(a.Message, "/")
+			if !slices.ContainsFunc(triggers, func(t pipeline.Trigger) bool {
+				return t.Reason == pipeline.TriggerMessage && t.Approver && t.Channel+"/"+t.TS == a.Message
+			}) {
+				res.OK, res.Code, res.Message = false, "not_approver", "message "+a.Message+" is not one of this turn's messages from the approver"
+				done[channel] = append(done[channel], forUserLine(a, res))
+				out = append(out, res)
+				continue
+			}
+			fu := *c
+			fu.OnBehalf = a.Message
+			var in any = json.RawMessage(`{}`)
+			if len(a.Body) > 0 && string(a.Body) != "null" {
+				in = a.Body
+			}
+			st, err = fu.json(ctx, a.Method, a.Path, in, nil)
+		case ActReply:
+			if lines := done[a.Channel]; len(lines) > 0 {
+				body["text"] = a.Text + "\n" + strings.Join(lines, "\n")
+				delete(done, a.Channel)
+			}
+			fallthrough
+		default:
+			st, err = c.json(ctx, http.MethodPost, path, body, nil)
+		}
 		res.Status = st
 		var ae *APIError
 		switch {
@@ -505,9 +560,26 @@ func (r *Runner) execOrch(ctx context.Context, actions []OrchAction, log *slog.L
 		default:
 			log.Info("action done", "action", a.Action, "item", a.ItemID)
 		}
+		if a.Action == ActForUser {
+			channel, _, _ := strings.Cut(a.Message, "/")
+			done[channel] = append(done[channel], forUserLine(a, res))
+		}
 		out = append(out, res)
 	}
 	return out
+}
+
+// forUserLine is a for_user call and its result, as the reply in Slack lists it.
+func forUserLine(a OrchAction, res OrchActionResult) string {
+	l := "`" + a.Method + " " + a.Path + "`: "
+	switch {
+	case res.OK:
+		return l + "done"
+	case res.Status != 0:
+		return l + fmt.Sprintf("refused (%d %s): %s", res.Status, res.Code, res.Message)
+	default:
+		return l + fmt.Sprintf("refused (%s): %s", res.Code, res.Message)
+	}
 }
 
 func (r *Runner) sendOrch(ctx context.Context, ru *run, res OrchTurnResult, log *slog.Logger) {

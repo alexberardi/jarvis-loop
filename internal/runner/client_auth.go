@@ -16,6 +16,9 @@ func (c *Client) send(ctx context.Context, method, path, contentType string, bod
 		return nil, err
 	}
 	req.Header.Set("Authorization", "Bearer "+c.Token)
+	if c.OnBehalf != "" {
+		req.Header.Set("X-Loop-On-Behalf", c.OnBehalf)
+	}
 	if contentType != "" {
 		req.Header.Set("Content-Type", contentType)
 	}

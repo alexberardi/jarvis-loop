@@ -3,7 +3,10 @@ package store
 import (
 	"context"
 	"database/sql"
+	"fmt"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/alexberardi/jarvis-loop/internal/pipeline"
 )
@@ -284,5 +287,94 @@ func TestOrchAskTrust(t *testing.T) {
 	}
 	if _, err := s.OrchAskApproval(ctx, orch, it.ID, "again"); code(err) != pipeline.CodeWrongStage {
 		t.Fatalf("after the OK: %v", err)
+	}
+}
+
+// A message turn sees the conversation so far: a thread's messages and the orchestrator's replies
+// in it, oldest first, and nothing from other threads; a DM message outside a thread, the DM's
+// last OrchConvDM entries of the last 24 hours.
+func TestOrchConversation(t *testing.T) {
+	s, clk := open(t)
+	ctx := context.Background()
+	msg := func(ch, ts, thread, text string) {
+		t.Helper()
+		if _, _, err := s.OrchMessage(ctx, OrchestratorMessage{Channel: ch, TS: ts, ThreadTS: thread, User: "U0APPROVER", Text: text, Approver: true}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	reply := func(ch, thread, text string) {
+		t.Helper()
+		if _, err := s.OrchReply(ctx, "orchestrator:loop", ch, thread, text, "r"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	msg("D1", "1.0", "", "an old one")
+	clk.Advance(25 * time.Hour)
+	msg("D1", "2.0", "", "what's the issue with #28?")
+	reply("D1", "2.0", "#28 fails verify; I recommend `loop rebuild 28`.")
+	msg("D1", "3.0", "", "something else")
+	reply("D1", "3.0", "other thread")
+	msg("D1", "2.1", "2.0", "okay, are you going to do that?")
+	msg("C9", "2.2", "2.0", "same ts, another channel")
+
+	texts := func(c []OrchConvLine) string {
+		var out []string
+		for _, l := range c {
+			out = append(out, l.From+": "+l.Text)
+		}
+		return strings.Join(out, " | ")
+	}
+	c, err := s.OrchConversation(ctx, "D1", "2.0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := texts(c), "you: what's the issue with #28? | orchestrator: #28 fails verify; I recommend `loop rebuild 28`. | you: okay, are you going to do that?"; got != want {
+		t.Fatalf("thread:\n got %s\nwant %s", got, want)
+	}
+	if c, err = s.OrchConversation(ctx, "D1", ""); err != nil {
+		t.Fatal(err)
+	}
+	if len(c) != 5 || c[0].Text != "what's the issue with #28?" {
+		t.Fatalf("DM, 24 h: %s", texts(c))
+	}
+	for i := range OrchConvDM + 5 {
+		msg("D1", fmt.Sprintf("4.%d", i), "", "more")
+	}
+	if c, _ = s.OrchConversation(ctx, "D1", ""); len(c) != OrchConvDM {
+		t.Fatalf("DM capped: %d lines", len(c))
+	}
+}
+
+// The snapshot of a message turn carries each trigger's conversation: the thread for a reply in a
+// thread, the DM's recent history for a DM message outside one.
+func TestOrchSnapshotConversations(t *testing.T) {
+	s, _ := open(t)
+	ctx := context.Background()
+	if _, _, err := s.OrchMessage(ctx, OrchestratorMessage{Channel: "D1", TS: "2.0", User: "U0APPROVER", Text: "what's wrong with #1?", Approver: true}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.OrchReply(ctx, "orchestrator:loop", "D1", "2.0", "#1 is stale: I recommend dropping it.", "r"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.OrchMessage(ctx, OrchestratorMessage{Channel: "D1", TS: "2.1", ThreadTS: "2.0", User: "U0APPROVER", Text: "yes do that", Approver: true}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.OrchMessage(ctx, OrchestratorMessage{Channel: "D1", TS: "3.0", User: "U0APPROVER", Text: "and the rest?", Approver: true}); err != nil {
+		t.Fatal(err)
+	}
+	claimKinds(t, s, "o", pipeline.WorkOrchestrate)
+	snap, err := s.OrchSnapshot(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(snap.Conversations) != 2 {
+		t.Fatalf("conversations: %+v", snap.Conversations)
+	}
+	dm, th := snap.Conversations[0], snap.Conversations[1] // in trigger order: 2.0 (outside a thread) first
+	if th.Channel != "D1" || th.ThreadTS != "2.0" || len(th.Lines) != 3 || th.Lines[1].From != "orchestrator" || th.Lines[2].Text != "yes do that" {
+		t.Fatalf("thread: %+v", th)
+	}
+	if dm.ThreadTS != "" || len(dm.Lines) != 4 {
+		t.Fatalf("DM: %+v", dm)
 	}
 }

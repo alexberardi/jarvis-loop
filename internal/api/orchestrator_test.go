@@ -382,6 +382,38 @@ func TestOrchestratorNightClass(t *testing.T) {
 	}
 }
 
+// An add the approver asked for in Slack goes to POST /items on behalf of their message: it is
+// theirs (actor the approver, via the orchestrator), not one of the orchestrator's own filings.
+func TestUserAskedAddIsTheUsers(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	if err := e.store.RecordSlackMessage(ctx, "DORCH", "200.1", slack.Approver, "yes, file it"); err != nil {
+		t.Fatal(err)
+	}
+	var it struct {
+		ID int64 `json:"id"`
+	}
+	b, _ := json.Marshal(map[string]any{"title": "the fix you recommended", "ask": "fix it", "repo": "jarvis-server"})
+	req, _ := http.NewRequest("POST", e.srv.URL+"/items", strings.NewReader(string(b)))
+	req.Header.Set("Authorization", "Bearer "+orchTok)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set(OnBehalfHeader, "DORCH/200.1")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 201 {
+		raw, _ := io.ReadAll(resp.Body)
+		t.Fatalf("user-asked add: %d %s", resp.StatusCode, raw)
+	}
+	json.NewDecoder(resp.Body).Decode(&it)
+	d := e.get(it.ID)
+	if ev := d.Events[0]; ev.Actor != "slack:"+slack.Approver || ev.Data["via"] != orchActor {
+		t.Fatalf("added as %s via %v", ev.Actor, ev.Data["via"])
+	}
+}
+
 // The self-unstick routes (#25) are the orchestrator's alone, and loopd's checks refuse what is not
 // a narrow fix (the store tests cover the fixes themselves).
 func TestOrchestratorUnstickRoutes(t *testing.T) {
