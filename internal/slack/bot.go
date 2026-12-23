@@ -896,6 +896,8 @@ func (b *Bot) describe(ctx context.Context, e store.Event, d store.Detail) (Mess
 			text += ": '" + f("words", 300) + "'"
 		}
 		text += ". Done."
+	case pipeline.KindReviewed:
+		text = fmt.Sprintf("Reviewed by %s on the video review: as expected.", by)
 	case "reopened":
 		text = fmt.Sprintf("Reopened by %s: '%s'. Filed #%v (%s) with those words; this one is done.",
 			by, f("words", 300), e.Data["reopen_item"], pipeline.ReopenPriority)
