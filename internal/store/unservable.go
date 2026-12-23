@@ -10,7 +10,7 @@ import (
 
 // Event kinds of the unservable flag (docs/decisions/2026-10-17-unservable-items.md).
 const (
-	KindUnservable = "unservable" // data.missing: the resources (and the repo, #467) no runner offers
+	KindUnservable = "unservable" // data.missing: the resources (and the repo, #467) no runner offers; data.lacks: what each runner seen lacks ("mini: macos")
 	KindServable   = "servable"   // the flag cleared: a runner offers them now, or the item moved on
 )
 
@@ -114,8 +114,12 @@ func (s *Store) checkUnservable(tx *sql.Tx, now time.Time) error {
 			ON CONFLICT (item_id) DO UPDATE SET missing = excluded.missing, since = excluded.since`, c.id, m, now.UnixNano()); err != nil {
 			return err
 		}
+		data := map[string]any{"missing": missing}
+		if lacks := pipeline.RunnerLacks(c.res, c.repo, runners, now); len(lacks) > 0 {
+			data["lacks"] = lacks
+		}
 		if err := s.event(tx, Event{ItemID: c.id, Actor: "loopd", Kind: KindUnservable, From: c.stage, To: c.stage,
-			Data: map[string]any{"missing": missing}}); err != nil {
+			Data: data}); err != nil {
 			return err
 		}
 	}

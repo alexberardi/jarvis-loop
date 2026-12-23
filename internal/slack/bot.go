@@ -280,6 +280,10 @@ func (b *Bot) handleEvent(ctx context.Context, e store.Event) {
 			b.post(ctx, "request", requestMessage(e))
 			return
 		}
+		if e.Kind == store.KindOrchReply {
+			b.orchReply(ctx, e)
+			return
+		}
 		if e.Kind == store.KindGoalAwaiting {
 			b.post(ctx, "goal", goalMessage(e))
 			return
@@ -645,8 +649,13 @@ func (b *Bot) describe(ctx context.Context, e store.Event, d store.Detail) (Mess
 	}
 	if e.Kind == store.KindUnservable {
 		// loopd's own check (docs/decisions/2026-10-17-unservable-items.md): no claim can take it.
-		text := fmt.Sprintf("<@%s> %s waits in %s, but no runner seen in the last %dh offers %s. Bring up a runner with it, or change the item's resources; it is claimed as soon as a runner offers it.",
-			Approver, ref(id, it.Title), Escape(e.To), int(pipeline.RunnerSeenWindow.Hours()), b.field(strings.Join(listOf(e.Data, "missing"), " + "), 200, id))
+		// #22: name what to change where, so the message is the instructions.
+		seen := "No runner was seen at all."
+		if lacks := listOf(e.Data, "lacks"); len(lacks) > 0 {
+			seen = "What each runner seen lacks: " + b.field(strings.Join(lacks, "; "), 400, id) + "."
+		}
+		text := fmt.Sprintf("<@%s> %s waits in %s, but no runner seen in the last %dh offers %s. %s To fix it, add the repo to `repos` and each resource to `capabilities` in a runner's runner.json and restart that runner, or change what the item needs: `loop resources %d <list|none>`. It is claimed as soon as a runner offers it.",
+			Approver, ref(id, it.Title), Escape(e.To), int(pipeline.RunnerSeenWindow.Hours()), b.field(strings.Join(listOf(e.Data, "missing"), " + "), 200, id), seen, id)
 		return Message{Text: text}, true
 	}
 	if e.Kind == store.KindDependencyReopened {
@@ -1371,6 +1380,10 @@ func (b *Bot) onMessage(ctx context.Context, m slackEvent) {
 			}
 			return
 		}
+		if IsQuestion(text) {
+			b.askOrchestrator(ctx, m, id, text)
+			return
+		}
 		if _, err := b.c.Store.Answer(ctx, actorPrefix+m.User, id, text); err != nil {
 			b.threadReply(ctx, m.ThreadTS, "Could not record that answer: "+Escape(errMessage(err)))
 		}
@@ -1393,6 +1406,11 @@ func (b *Bot) onMessage(ctx context.Context, m slackEvent) {
 			b.startApproval(ctx, d.Item, text, m.ThreadTS)
 		default:
 			b.threadReply(ctx, m.ThreadTS, "Not taken as an approval; the item stays held. Reply 'approve' or use the button, or say what to change to send it back to build.")
+		}
+	default:
+		// No stage step takes a reply here: the approver's is a message to the orchestrator (#22).
+		if IsApprover(m.User) && text != "" {
+			b.askOrchestrator(ctx, m, id, text)
 		}
 	}
 }
