@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -353,6 +354,36 @@ func TestNightStepStays(t *testing.T) {
 	stayed := nightEvents(t, s, it.ID, KindOrchNightStayed)
 	if len(stayed) != 1 || !strings.Contains(str(stayed[0].Data, "why"), "your hand first") {
 		t.Fatalf("stayed %+v", stayed)
+	}
+	if n := len(nightEvents(t, s, it.ID, KindOrchNightAction)); n != 0 {
+		t.Fatalf("%d night actions", n)
+	}
+}
+
+// A classed escalation whose step the loop does on Accept (step_action) is the user's yes too:
+// the night shift neither answers it nor runs the action (#40).
+func TestNightStepActionStays(t *testing.T) {
+	s, clk := open(t)
+	nightMode(t, s, pipeline.NightAlways)
+	it := toNeedsYou(t, s, pipeline.VerifyFailed)
+	before := it.Resources
+	clk.Advance(pipeline.OrchEscalateEvery)
+	esc, err := s.OrchEscalateStep(context.Background(), orch, it.ID, "verify failed on the emulator", "retry without the emulator",
+		"the emulator is not needed", pipeline.ClassVerifyFlake, "", "", &StepAction{Kind: StepResources, Resources: "emulator"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if esc.Data["act_at"] != nil {
+		t.Fatalf("a step_action escalation says when the night shift acts: %+v", esc.Data)
+	}
+	clk.Advance(pipeline.NightGrace + time.Minute)
+	tick(t, s)
+	got, err := s.GetItem(context.Background(), it.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Item.Stage != pipeline.NeedsYou || !slices.Equal(got.Item.Resources, before) {
+		t.Fatalf("acted on a step_action escalation: %s %v (was %v)", got.Item.Stage, got.Item.Resources, before)
 	}
 	if n := len(nightEvents(t, s, it.ID, KindOrchNightAction)); n != 0 {
 		t.Fatalf("%d night actions", n)
