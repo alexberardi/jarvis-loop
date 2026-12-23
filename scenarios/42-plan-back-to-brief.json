@@ -1,6 +1,6 @@
 {
   "name": "plan-back-to-brief",
-  "about": "Plans, scenario 5 (docs/phases/07-planning.md) through the real runner: engineering's first turn returns back_to_brief; the plan goes back to brief and the product session resumes (--resume) with the reason at the start of its turn; after the revised brief is approved, the blueprint stage restarts and engineering resumes its own session.",
+  "about": "Plans, scenario 5 (docs/phases/07-planning.md) through the real runner: engineering's first turn returns back_to_brief; the plan goes back to brief and the product session resumes (--resume) with the reason at the start of its turn; after the revised brief is approved (the spec docs item #1, still in triage, is kept, not filed again), the blueprint stage restarts and engineering resumes its own session.",
   "stages": ["plan"],
   "steps": [
     {"do": "plan", "plan": "p", "title": "Pantry list", "priority": "P2", "text": "a pantry list that syncs offline"},
@@ -25,7 +25,9 @@
   "expect": {
     "plans": {"p": {"stage": "blueprint", "turn": "you", "turns": 4, "last_turn": "done", "docs": {"brief": 2, "blueprint": 1}}},
     "run_files": [{"plan": "p", "stage": "engineering", "run": 2, "file": "argv.json", "text": "\"--resume\",\"fake-session-P1-engineering\""}],
-    "events": [{"plan": "p", "kind": "plan_approved", "data": {"kind": "^brief$"}, "count": 2}],
+    "events": [{"plan": "p", "kind": "plan_approved", "data": {"kind": "^brief$"}, "count": 2},
+               {"plan": "p", "kind": "plan_approved", "data": {"kind": "^brief$", "spec_item": "^1$", "spec_item_kept": "^true$"}, "count": 1},
+               {"kind": "created", "actor": "loopd", "count": 1}],
     "agent_runs": {"product": 2, "engineering": 2}
   }
 }

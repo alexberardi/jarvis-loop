@@ -141,7 +141,7 @@ func TestPlanConversationAndHandoff(t *testing.T) {
 	// the user's local day.
 	spec, err := s.GetItem(ctx, a.SpecItem)
 	if err != nil || spec.Item.PlanID != p.ID || spec.Item.PlanPiece != 0 || spec.Item.Repo != planRepo || spec.Item.Source != pipeline.SourcePlan ||
-		!strings.Contains(spec.Item.Ask, "brief v2") || !strings.Contains(spec.Item.Ask, "docs/decisions/2026-10-14-pantry-list.md") {
+		!strings.Contains(spec.Item.Ask, "docs/decisions/2026-10-14-pantry-list.md") {
 		t.Fatalf("spec item %+v %v", spec.Item, err)
 	}
 	d, _ = s.GetPlan(ctx, p.ID)
@@ -439,6 +439,82 @@ func TestPlanBackToBrief(t *testing.T) {
 	c = claimTurn(t, s, "agent-1")
 	if c == nil || c.Turn.Persona != pipeline.PersonaProduct || c.Turn.BackToBrief != "needs a new service" {
 		t.Fatalf("product turn %+v", c)
+	}
+
+	// The user approves the revised brief: the spec item still in triage is kept (its build reads
+	// the latest approved brief), not filed again.
+	reapprove := func(brief string) PlanApproved {
+		t.Helper()
+		result(t, s, c, pipeline.TurnResult{Reply: "revised", Brief: brief, Ready: true})
+		a, err := s.ApprovePlan(ctx, user, p.ID, pipeline.DocBrief, latestSHA(t, s, p.ID, pipeline.DocBrief, 0), "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return a
+	}
+	specs := func() []pipeline.Item {
+		t.Helper()
+		rows, err := s.ListItems(ctx, "", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []pipeline.Item
+		for _, r := range rows {
+			if it, _ := s.GetItem(ctx, r.ID); it.Item.PlanID == p.ID && it.Item.PlanPiece == 0 {
+				out = append(out, it.Item)
+			}
+		}
+		return out
+	}
+	a := reapprove("the brief, v2")
+	got := specs()
+	if len(got) != 1 || a.SpecItem != got[0].ID || got[0].Stage != pipeline.Triage ||
+		!strings.Contains(got[0].Ask, "latest approved version") || strings.Contains(got[0].Ask, "brief v") {
+		t.Fatalf("after the re-approval: spec %d, items %+v", a.SpecItem, got)
+	}
+	d, _ = s.GetPlan(ctx, p.ID)
+	if ev := d.Events[len(d.Events)-2]; ev.Kind != "plan_approved" || ev.Data["spec_item_kept"] != true {
+		t.Fatalf("approval event %+v", ev)
+	}
+
+	// Once that item is built (merged here by hand), a third approval files an update of it.
+	if _, err := s.w.Exec(`UPDATE items SET stage = 'done' WHERE id = ?`, got[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	c = claimTurn(t, s, "agent-1")
+	result(t, s, c, pipeline.TurnResult{Reply: "Still bigger.", BackToBrief: "needs two services"})
+	c = claimTurn(t, s, "agent-1")
+	a = reapprove("the brief, v3")
+	got = specs()
+	if len(got) != 2 || a.SpecItem != got[1].ID || !strings.HasPrefix(got[1].Title, "Update spec and decisions: ") ||
+		got[1].Stage != pipeline.Triage || len(got[1].DependsOn) != 0 {
+		t.Fatalf("after the third approval: spec %d, items %+v", a.SpecItem, got)
+	}
+}
+
+// Dropping a plan before its split drops its unmerged spec docs item: it would land a spec for a
+// feature the user dropped.
+func TestPlanDropDropsItsSpecItem(t *testing.T) {
+	s, _ := openPlans(t)
+	ctx := context.Background()
+	p := newPlan(t, s, "Gone", "")
+	toBlueprint(t, s, p)
+	d, _ := s.GetPlan(ctx, p.ID)
+	if len(d.Items) != 1 || d.Items[0].Piece != 0 {
+		t.Fatalf("items %+v", d.Items)
+	}
+	spec := d.Items[0].ID
+	if _, err := s.DropPlan(ctx, user, p.ID, "never mind"); err != nil {
+		t.Fatal(err)
+	}
+	it, err := s.GetItem(ctx, spec)
+	if err != nil || it.Item.Stage != pipeline.Closed {
+		t.Fatalf("spec item %+v %v", it.Item, err)
+	}
+	d, _ = s.GetPlan(ctx, p.ID)
+	ev := d.Events[len(d.Events)-1]
+	if ev.Kind != "plan_dropped" || eventID(ev.Data["spec_item_dropped"]) != spec {
+		t.Fatalf("drop event %+v", ev)
 	}
 }
 

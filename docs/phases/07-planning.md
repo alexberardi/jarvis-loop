@@ -297,6 +297,14 @@ the blueprint does not wait on it. The thread names it ("Filed #N to add the spe
 to <repo> …"); the split message lists the pieces only, each linked to its board page. A plan with
 no repo files none. Scenario `107-plan-one-question`.
 
+The item is filed once per plan. When engineering sends the plan back and the user approves the
+brief again, a spec item still in triage is kept (its build reads the latest approved brief; the
+thread says "#N, still in triage, adds the spec … from this version"); one already past triage or
+merged gets an **"Update spec and decisions"** item (after the earlier one, if that has not merged
+yet); a dropped one, a new one. Scenario `42-plan-back-to-brief`. Dropping a plan before its split
+drops its spec item too unless it has merged (the thread says so): no spec lands for a feature the
+user dropped. A split plan's items, the spec item included, stay. Scenario `108-plan-drop-drops-spec`.
+
 ## Harness (loop-sandbox scenarios, test-first)
 
 1. Dependencies: B depends on A → B not claimed until A is merged (qa or done; docs/decisions/2026-10-18-deps-at-merge.md), and flagged if A is reopened; A dropped → B to needs-you.

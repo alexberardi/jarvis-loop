@@ -275,8 +275,17 @@ func (b *Bot) describePlan(e store.Event, d store.PlanDetail) (Message, bool) {
 		text = fmt.Sprintf("%s v%d approved by %s → %s.", capitalize(kind), eventInt(e.Data, "version"), who(e.Actor), e.To)
 		if kind == pipeline.DocBrief {
 			if id := eventInt(e.Data, "spec_item"); id > 0 && len(p.Repos) > 0 {
-				text += fmt.Sprintf(" Filed %s to add the spec and its decisions to %s through review and land.",
-					b.itemLink(id), Escape(p.Repos[0]))
+				switch {
+				case e.Data["spec_item_kept"] == true:
+					text += fmt.Sprintf(" %s, still in triage, adds the spec and its decisions to %s from this version.",
+						b.itemLink(id), Escape(p.Repos[0]))
+				case e.Data["spec_item_update"] == true:
+					text += fmt.Sprintf(" Filed %s to update the spec and its decisions in %s through review and land.",
+						b.itemLink(id), Escape(p.Repos[0]))
+				default:
+					text += fmt.Sprintf(" Filed %s to add the spec and its decisions to %s through review and land.",
+						b.itemLink(id), Escape(p.Repos[0]))
+				}
 			}
 			text += " The engineering agent writes the blueprint next."
 		}
@@ -288,7 +297,9 @@ func (b *Bot) describePlan(e store.Event, d store.PlanDetail) (Message, bool) {
 			text += ": '" + b.planField(w, 300, p.ID) + "'"
 		}
 		text += "."
-		if len(d.Items) > 0 {
+		if id := eventInt(e.Data, "spec_item_dropped"); id > 0 {
+			text += fmt.Sprintf(" Its spec docs item %s is dropped too.", b.itemLink(id))
+		} else if len(d.Items) > 0 {
 			text += " The items it filed stay."
 		}
 	case "plan_done":

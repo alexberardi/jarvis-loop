@@ -350,7 +350,7 @@ type PlanApproved struct {
 
 // ApprovePlan is the user approving a plan's brief or blueprint, bound to the sha256 of the
 // version they saw (pipeline.ApplyPlanApprove). The brief's approval files the spec docs item
-// (pipeline.SpecDocsItem) and queues engineering's first turn; the blueprint's runs the hand-off in the same transaction: one item per piece, the
+// (fileSpecItem) and queues engineering's first turn; the blueprint's runs the hand-off in the same transaction: one item per piece, the
 // dependencies mapped from piece numbers to the new ids, plan → split. A refusal files nothing.
 func (s *Store) ApprovePlan(ctx context.Context, actor string, id int64, kind, sha, words string) (PlanApproved, error) {
 	var out PlanApproved
@@ -383,11 +383,8 @@ func (s *Store) ApprovePlan(ctx context.Context, actor string, id int64, kind, s
 		out.Plan = a.Plan
 		data := map[string]any{"kind": kind, "version": a.Doc.Version, "sha256": a.Doc.SHA256, "words": strings.TrimSpace(words)}
 		if kind == pipeline.DocBrief {
-			if it, ok := pipeline.SpecDocsItem(a.Plan, a.Doc, now.In(usageZone()).Format("2006-01-02"), now); ok {
-				if err := s.insertItem(tx, "loopd", &it); err != nil {
-					return err
-				}
-				out.SpecItem, data["spec_item"] = it.ID, it.ID
+			if err := s.fileSpecItem(tx, a.Plan, now, &out, data); err != nil {
+				return err
 			}
 		}
 		if err := s.planEvent(tx, id, actor, "plan_approved", p.Stage, a.Plan.Stage, data); err != nil {
@@ -413,6 +410,52 @@ func (s *Store) ApprovePlan(ctx context.Context, actor string, id int64, kind, s
 		return out, s.refusePlan(ctx, actor, id, "approve "+kind, err)
 	}
 	return out, nil
+}
+
+// fileSpecItem files the spec docs item when a brief is approved (pipeline.SpecDocsItem), once per
+// plan: after engineering sent the plan back and the user approved the brief again, an earlier
+// item still in triage is kept (its build reads the latest approved brief); one already past
+// triage or merged gets an "Update spec and decisions" item after it; a dropped one, a new one.
+// It names what it did in the plan_approved event's data.
+func (s *Store) fileSpecItem(tx *sql.Tx, p pipeline.Plan, now time.Time, out *PlanApproved, data map[string]any) error {
+	prev, err := lastSpecItem(tx, p.ID)
+	if err != nil {
+		return err
+	}
+	if prev != nil && prev.Stage == pipeline.Triage {
+		out.SpecItem, data["spec_item"], data["spec_item_kept"] = prev.ID, prev.ID, true
+		return nil
+	}
+	update := prev != nil && prev.Stage != pipeline.Closed
+	it, ok := pipeline.SpecDocsItem(p, now.In(usageZone()).Format("2006-01-02"), update, now)
+	if !ok {
+		return nil
+	}
+	if update && prev.Stage != pipeline.QA && prev.Stage != pipeline.Done {
+		it.DependsOn = []int64{prev.ID} // it revises what that one adds
+	}
+	if err := s.insertItem(tx, "loopd", &it); err != nil {
+		return err
+	}
+	out.SpecItem, data["spec_item"] = it.ID, it.ID
+	if update {
+		data["spec_item_update"] = true
+	}
+	return nil
+}
+
+// lastSpecItem is a plan's latest spec docs item (piece 0), or nil.
+func lastSpecItem(tx *sql.Tx, planID int64) (*pipeline.Item, error) {
+	var id int64
+	err := tx.QueryRow(`SELECT id FROM items WHERE plan_id = ? AND plan_piece = 0 ORDER BY id DESC LIMIT 1`, planID).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	it, err := loadItem(tx, id)
+	return &it, err
 }
 
 // handOff files a split plan's items, returned in piece order. Pieces are inserted dependencies
@@ -520,7 +563,22 @@ func (s *Store) DropPlan(ctx context.Context, actor string, id int64, words stri
 			return err
 		}
 		out = np
-		return s.planEvent(tx, id, actor, "plan_dropped", p.Stage, np.Stage, map[string]any{"words": strings.TrimSpace(words)})
+		data := map[string]any{"words": strings.TrimSpace(words)}
+		// A plan dropped before its split drops its spec docs item too, unless it was merged: the
+		// docs would land a spec for a feature the user dropped. A split plan's items stay.
+		if p.Stage.Talking() {
+			spec, err := lastSpecItem(tx, id)
+			if err != nil {
+				return err
+			}
+			if spec != nil && !slices.Contains([]pipeline.Stage{pipeline.QA, pipeline.Done, pipeline.Closed}, spec.Stage) {
+				if _, err := s.dropItem(tx, actor, spec.ID, fmt.Sprintf("its plan P%d was dropped", id)); err != nil {
+					return err
+				}
+				data["spec_item_dropped"] = spec.ID
+			}
+		}
+		return s.planEvent(tx, id, actor, "plan_dropped", p.Stage, np.Stage, data)
 	})
 	if err != nil {
 		return out, s.refusePlan(ctx, actor, id, "drop", err)

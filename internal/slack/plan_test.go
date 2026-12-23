@@ -460,3 +460,26 @@ func TestPlanReadyLinksTheCritique(t *testing.T) {
 		t.Fatalf("a critique link with no critique: %s", text)
 	}
 }
+
+// A re-approved brief names the spec item it kept or the update it filed; a plan dropped before
+// its split names the spec item it dropped.
+func TestPlanSpecItemLines(t *testing.T) {
+	e := newPlanEnv(t)
+	d := store.PlanDetail{Plan: pipeline.Plan{ID: 4, Repos: []string{"alexberardi/jarvis-loop"}}}
+	for _, tc := range []struct {
+		ev   store.Event
+		want string
+	}{
+		{store.Event{Kind: "plan_approved", Actor: "user:x", To: "blueprint", Data: map[string]any{"kind": "brief", "version": 2.0, "spec_item": 7.0, "spec_item_kept": true}},
+			"#7, still in triage, adds the spec and its decisions to alexberardi/jarvis-loop from this version."},
+		{store.Event{Kind: "plan_approved", Actor: "user:x", To: "blueprint", Data: map[string]any{"kind": "brief", "version": 3.0, "spec_item": 9.0, "spec_item_update": true}},
+			"Filed #9 to update the spec and its decisions in alexberardi/jarvis-loop through review and land."},
+		{store.Event{Kind: "plan_dropped", Actor: "user:x", Data: map[string]any{"spec_item_dropped": 7.0}},
+			"Its spec docs item #7 is dropped too."},
+	} {
+		m, ok := e.b.describePlan(tc.ev, d)
+		if !ok || !strings.Contains(m.Text, tc.want) {
+			t.Errorf("%s: %q, want it to contain %q", tc.ev.Kind, m.Text, tc.want)
+		}
+	}
+}

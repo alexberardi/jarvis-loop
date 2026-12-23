@@ -399,8 +399,7 @@ func TestChooseWork(t *testing.T) {
 func TestSpecDocsItem(t *testing.T) {
 	now := time.Unix(100, 0).UTC()
 	p := Plan{ID: 7, Title: "Pantry list", Priority: "P2", Stage: PlanBlueprint, Repos: []string{"alexberardi/jarvis-server", "alexberardi/jarvis-loop"}}
-	doc := PlanDoc{Kind: DocBrief, Version: 3, SHA256: "abcdef0123456789"}
-	it, ok := SpecDocsItem(p, doc, "2026-12-22", now)
+	it, ok := SpecDocsItem(p, "2026-12-22", false, now)
 	if !ok {
 		t.Fatal("no item")
 	}
@@ -408,19 +407,23 @@ func TestSpecDocsItem(t *testing.T) {
 		it.Feature != "pantry-list" || it.Builder != BuilderClaude || it.Stage != Triage {
 		t.Errorf("item %+v", it)
 	}
-	for _, s := range []string{"Spec and decisions: Pantry list"} {
-		if it.Title != s {
-			t.Errorf("title %q", it.Title)
-		}
+	if it.Title != "Spec and decisions: Pantry list" {
+		t.Errorf("title %q", it.Title)
 	}
-	for _, s := range []string{"brief v3", "abcdef0", "`.loop/context/brief.md`", "docs/decisions/2026-12-22-pantry-list.md", "pantry-list.md", "Decisions"} {
+	for _, s := range []string{"`.loop/context/brief.md`", "docs/decisions/2026-12-22-pantry-list.md", "pantry-list.md", "Decisions"} {
 		if !strings.Contains(it.Ask, s) {
 			t.Errorf("ask lacks %q: %s", s, it.Ask)
 		}
 	}
+	// After a re-approved brief whose spec was already built: an update of the same docs.
+	up, ok := SpecDocsItem(p, "2026-12-23", true, now)
+	if !ok || up.Title != "Update spec and decisions: Pantry list" || up.PlanID != 7 || up.PlanPiece != 0 ||
+		!strings.Contains(up.Ask, "pantry-list.md") || !strings.Contains(up.Ask, "docs/decisions/2026-12-23-pantry-list.md") {
+		t.Errorf("update item %+v", up)
+	}
 	// A plan with no repo has nowhere to put the docs: no item.
 	p.Repos = nil
-	if _, ok := SpecDocsItem(p, doc, "2026-12-22", now); ok {
+	if _, ok := SpecDocsItem(p, "2026-12-22", false, now); ok {
 		t.Error("an item for a plan with no repo")
 	}
 }
