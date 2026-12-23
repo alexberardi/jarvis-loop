@@ -136,6 +136,7 @@ func (b *Bot) Run(ctx context.Context) {
 	if err := b.EnsureControl(ctx); err != nil {
 		b.c.Log.Error("slack: control message", "err", err.Error())
 	}
+	b.CatchUp(ctx)
 	t := time.NewTicker(b.c.TickEvery)
 	defer t.Stop()
 	for {
@@ -146,6 +147,35 @@ func (b *Bot) Run(ctx context.Context) {
 			b.handleEvent(ctx, e)
 		case <-t.C:
 			b.Tick(ctx)
+		}
+	}
+}
+
+// CatchUp gives each item waiting on the user (needs_you, held, qa) that has no thread yet its
+// thread and its action message, by replaying the event that put it in that stage: items that
+// got there while Slack was off would otherwise wait unseen until their next event.
+func (b *Bot) CatchUp(ctx context.Context) {
+	for _, stage := range []pipeline.Stage{pipeline.NeedsYou, pipeline.Held, pipeline.QA} {
+		rows, err := b.c.Store.ListItems(ctx, string(stage), "")
+		if err != nil {
+			b.c.Log.Error("slack: catch up", "stage", string(stage), "err", err.Error())
+			continue
+		}
+		for _, r := range rows {
+			if _, ts, err := b.c.Store.SlackThread(ctx, r.ID); err != nil || ts != "" {
+				continue
+			}
+			d, err := b.c.Store.GetItem(ctx, r.ID)
+			if err != nil || d.Item.Stage != stage {
+				continue
+			}
+			for i := len(d.Events) - 1; i >= 0; i-- {
+				// A deploy keeps the item in qa but is what asks for the check (QA after deploy).
+				if ev := d.Events[i]; ev.To == string(stage) && (ev.From != ev.To || ev.Kind == "deployed") {
+					b.handleEvent(ctx, ev)
+					break
+				}
+			}
 		}
 	}
 }
