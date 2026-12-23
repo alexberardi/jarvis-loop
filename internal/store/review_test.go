@@ -8,33 +8,32 @@ import (
 	"github.com/alexberardi/jarvis-loop/internal/pipeline"
 )
 
-
 func TestDoneBetween(t *testing.T) {
 	s, clk := open(t)
 	ctx := context.Background()
-	
-	// Use toMerged to get an item in 'done' stage.
-	// toMerged advances the clock and returns the item.
+
+	// toMerged leaves an item in done.
 	a := toMerged(t, s, runner, nil, nil)
 	t1 := clk.Now()
-	
+
 	clk.Advance(time.Hour)
 	b := toMerged(t, s, runner, nil, nil)
 	t2 := clk.Now()
-	
+
 	// Add an item that is still open.
 	add(t, s, "still open", "")
 
 	// Case 1: DoneBetween(t1.Add(-time.Minute), t2.Add(time.Minute)) -> IDs [a, b], got[0].At == t1
-	// Note: toMerged might advance the clock. Let's check.
-	// If toMerged advances clock, t1 and t2 will be the 'at' times of the events.
-	
+
 	res, err := s.DoneBetween(ctx, t1.Add(-time.Minute), t2.Add(time.Minute))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(res) != 2 {
 		t.Fatalf("want 2 items, got %d", len(res))
+	}
+	if res[0].ID != a.ID || res[1].ID != b.ID {
+		t.Errorf("want [%d %d], got [%d %d]", a.ID, b.ID, res[0].ID, res[1].ID)
 	}
 	if !res[0].At.Equal(t1) {
 		t.Errorf("want first item at %v, got %v", t1, res[0].At)

@@ -94,7 +94,7 @@ func ReviewOf(d Detail) DayReview {
 			outcome := e.Outcome
 			if outcome == string(pipeline.QAPassed) || outcome == string(pipeline.QAReopen) || outcome == string(pipeline.QANeedsUser) {
 				qa = true
-				if s, ok := e.Data["summary"].(string); ok && s != "" {
+				if s := str(e.Data, "summary"); s != "" {
 					r.Summary = s
 				}
 			}
