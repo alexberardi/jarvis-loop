@@ -113,6 +113,16 @@ through a spool in the agent's worktree (the agent sandbox is not loosened; `all
 is ignored on Linux). `excludedCommands` stays empty.
 See `2026-10-16-harness-broker.md`.
 
+**Since 2026-12-22** (item #21): the agent sandbox sets `allowLocalBinding: true`. On macOS (the
+mini) Seatbelt refused every bind without it, so `listen tcp 127.0.0.1:0` panicked jarvis-server's
+socket tests and httptest servers in build; on Linux it changes nothing (each command already has
+its own loopback). On macOS it is not per command: Claude Code's profile also allows connecting to
+any loopback port on the host, so an agent there can reach a host service listening on
+127.0.0.1 (none of the runner's is open: the qwen proxy needs the run's token, loopd is remote).
+Unix sockets stay closed (`allowUnixSockets`/`allowAllUnixSockets` never set): tests that need
+them, and the harness lanes (`scripts/sandbox`, the emulator), run in verify or through
+`loop-harness`, outside the agent sandbox.
+
 ## The runner
 
 - **Claims only `build`**: new optional `stages` on `POST /claim` (validated work stages;

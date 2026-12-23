@@ -179,6 +179,9 @@ func GenerateSettings(in SettingsInput) ([]byte, error) {
 			"allowedDomains":  uniq(append(append([]string{}, DefaultDomains...), in.AllowedDomains...)),
 			"deniedDomains":   denied,
 			"strictAllowlist": true,
+			// Loopback TCP binds (127.0.0.1:0 in tests): macOS's Seatbelt refuses them without it;
+			// on Linux every command has its own loopback already. Unix sockets stay closed.
+			"allowLocalBinding": true,
 		},
 	}
 	if len(in.ExcludedCommands) > 0 {
