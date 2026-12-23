@@ -9,8 +9,9 @@
 {{template "style"}}
 {{template "working-style"}}
 <style>
-.lanes { display: flex; gap: 16px; overflow-x: auto; scroll-snap-type: x mandatory; padding-bottom: 8px; align-items: flex-start; }
-.lane { flex: 0 0 min(85vw, 300px); scroll-snap-align: start; background: var(--lane); border: 1px solid var(--line); border-radius: 8px; padding: 8px; }
+/* The board fits the window: each lane scrolls down on its own, so the sideways scrollbar is always in view. */
+.lanes { display: flex; gap: 16px; overflow-x: auto; scroll-snap-type: x proximity; padding-bottom: 8px; align-items: flex-start; height: calc(100vh - 24px); height: calc(100dvh - 24px); min-height: 360px; }
+.lane { flex: 0 0 min(85vw, 300px); scroll-snap-align: start; max-height: 100%; overflow-y: auto; box-sizing: border-box; background: var(--lane); border: 1px solid var(--line); border-radius: 8px; padding: 8px; }
 .lane h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin: 4px 4px 8px; }
 .card { background: var(--card); border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; margin-bottom: 8px; }
 .card .title { font-weight: 600; text-decoration: none; color: var(--fg); display: block; }
