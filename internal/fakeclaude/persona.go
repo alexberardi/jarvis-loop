@@ -91,8 +91,28 @@ type pSnapshot struct {
 		Item   pItem    `json:"item"`
 		Events []pEvent `json:"events"`
 	} `json:"triggered"`
-	Notebook    []pEvent `json:"notebook"`
-	Escalations []pEvent `json:"escalations"`
+	Notebook      []pEvent        `json:"notebook"`
+	Escalations   []pEvent        `json:"escalations"`
+	Conversations []pConversation `json:"conversations"`
+}
+
+type pConversation struct {
+	Channel  string `json:"channel"`
+	ThreadTS string `json:"thread_ts"`
+	Lines    []struct {
+		From string `json:"from"`
+		Text string `json:"text"`
+	} `json:"lines"`
+}
+
+// conversation is the snapshot's conversation for a message trigger: its thread, or the DM's.
+func (snap pSnapshot) conversation(tr pTrigger) *pConversation {
+	for i, c := range snap.Conversations {
+		if c.Channel == tr.Channel && (c.ThreadTS == tr.ThreadTS || tr.ThreadTS == "" && c.ThreadTS == tr.TS) {
+			return &snap.Conversations[i]
+		}
+	}
+	return nil
 }
 
 func act(kind string, kv ...any) map[string]any {
@@ -295,7 +315,7 @@ func personaActions(turn string, raw []byte) []any {
 			if tr.Reason != "message" || tr.Channel == "" {
 				continue
 			}
-			text, more := personaReply(tr, snap.Items)
+			text, more := personaReply(tr, snap.Items, snap.conversation(tr))
 			actions = append(actions, more...)
 			thread := tr.ThreadTS
 			if thread == "" {
@@ -341,11 +361,35 @@ func personaActions(turn string, raw []byte) []any {
 var (
 	approveQ = regexp.MustCompile(`(?i)\bapprove #(\d+)`)
 	dropQ    = regexp.MustCompile(`(?i)\bdrop #(\d+)`)
+	wrongQ   = regexp.MustCompile(`(?i)what'?s (wrong|the issue) with #(\d+)`)
+	// yesQ is the approver saying yes to its recommendation (the skill's "A yes acts now").
+	yesQ       = regexp.MustCompile(`(?i)^\s*(yes|ok(ay)?|do it|go ahead)\b|are you going to do that`)
+	recommendQ = regexp.MustCompile("I recommend dropping it \\(`drop #(\\d+)`\\)")
 )
 
 // personaReply answers a message from the snapshot, and the actions it takes for it: only the
 // approver's words make it act, and an approval is the approver's button (ask_approval posts it).
-func personaReply(tr pTrigger, items []pItem) (string, []any) {
+func personaReply(tr pTrigger, items []pItem, conv *pConversation) (string, []any) {
+	if m := wrongQ.FindStringSubmatch(tr.Text); m != nil {
+		return fmt.Sprintf("#%s has had no work for a while and nothing waits on it: I recommend dropping it (`drop #%s`). Say yes and I will.", m[2], m[2]), nil
+	}
+	if yesQ.MatchString(tr.Text) && tr.Approver {
+		// What it recommended last in this conversation, whatever session said it.
+		var id string
+		if conv != nil {
+			for _, l := range conv.Lines {
+				if m := recommendQ.FindStringSubmatch(l.Text); l.From == "orchestrator" && m != nil {
+					id = m[1]
+				}
+			}
+		}
+		if id == "" {
+			return "I have no recommendation in this conversation to act on: what should I do?", nil
+		}
+		return fmt.Sprintf("Dropping #%s for you, as you said:", id),
+			[]any{act("for_user", "message", tr.Channel+"/"+tr.TS, "method", "POST", "path", "/items/"+id+"/drop",
+				"body", map[string]any{"words": tr.Text}, "reason", "you said yes to dropping #"+id)}
+	}
 	if m := approveQ.FindStringSubmatch(tr.Text); m != nil {
 		if !tr.Approver {
 			return "Only the approver can have me do that.", nil

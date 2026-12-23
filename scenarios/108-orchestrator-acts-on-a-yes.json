@@ -1,0 +1,32 @@
+{
+  "name": "orchestrator-acts-on-a-yes",
+  "about": "The orchestrator remembers the conversation and acts on a yes (#30): each message turn's snapshot has the conversation so far (both sides, from loopd's orchestrator.message and orchestrator.reply events, so a new session sees it too). The approver asks in a DM what is wrong with #1 and gets a recommendation; their next DM, 'yes do that', makes the turn drop #1 for them (for_user, on behalf of that message), and the reply lists the call with its result.",
+  "stages": ["build", "review", "land", "orchestrate"],
+  "steps": [
+    {"do": "add", "item": "a", "title": "An old idea nobody needs"},
+    {"do": "triage", "item": "a"},
+    {"do": "ci", "main": {"ci": "pass"}},
+    {"do": "script", "for": "orchestrate", "play": "persona"},
+
+    {"do": "tell_orchestrator", "as": "approver", "where": "dm", "text": "what's wrong with #1?"},
+    {"do": "runner", "claims": "orchestrator"},
+    {"do": "runner_idle"},
+    {"do": "expect", "stage": {"a": "build"},
+     "messages": [
+       {"channel": "dm", "from": "approver", "text": "^what's wrong with #1\\?$"},
+       {"channel": "dm", "from": "orchestrator", "text": "^#1 has had no work for a while and nothing waits on it: I recommend dropping it \\(`drop #1`\\)\\. Say yes and I will\\.$"}
+     ]},
+
+    {"do": "tell_orchestrator", "as": "approver", "where": "dm", "text": "yes do that"},
+    {"do": "runner", "claims": "orchestrator"},
+    {"do": "runner_idle"},
+    {"do": "expect", "stage": {"a": "closed"},
+     "events": [{"item": "a", "kind": "dropped", "actor": "approver", "data": {"via": "^orchestrator:loop$", "words": "^yes do that$"}, "count": 1}],
+     "messages": [
+       {"channel": "dm", "from": "orchestrator", "text": "^Dropping #1 for you, as you said:\\n`POST /items/1/drop`: done$"}
+     ]}
+  ],
+  "expect": {
+    "agent_runs": {"orchestrate": 2}
+  }
+}

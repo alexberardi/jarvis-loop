@@ -129,6 +129,17 @@ type OrchSnapshot struct {
 	// Goals are the goals not done or dropped (goals.go): what each feature must show, and how far
 	// its items are. Approving one is the user's alone.
 	Goals []OrchSnapGoal `json:"goals"`
+	// Conversations are the conversations so far of the turn's message triggers (both sides, from
+	// loopd's events): what a reply like "yes, do that" refers to, whatever session the turn is in.
+	Conversations []OrchSnapConversation `json:"conversations"`
+}
+
+// OrchSnapConversation is one message trigger's conversation: its channel, the thread ("" for a
+// DM's recent history) and the lines, oldest first (OrchConversation).
+type OrchSnapConversation struct {
+	Channel  string         `json:"channel"`
+	ThreadTS string         `json:"thread_ts,omitempty"`
+	Lines    []OrchConvLine `json:"lines"`
 }
 
 // OrchSnapGoal is a goal as the orchestrator and the brief see it: its status, how many scenarios
@@ -164,7 +175,7 @@ const (
 func (s *Store) OrchSnapshot(ctx context.Context) (OrchSnapshot, error) {
 	now := s.clock.Now()
 	snap := OrchSnapshot{At: now, Day: s.orchDay(now), Items: []OrchSnapItem{}, Runners: []OrchSnapRunner{},
-		Triggered: []OrchSnapTriggered{}, Escalations: []Event{}, Replies: []Event{}}
+		Triggered: []OrchSnapTriggered{}, Escalations: []Event{}, Replies: []Event{}, Conversations: []OrchSnapConversation{}}
 	ctl, err := s.loadControl(s.r)
 	if err != nil {
 		return snap, err
@@ -318,6 +329,25 @@ func (s *Store) OrchSnapshot(ctx context.Context) (OrchSnapshot, error) {
 				}
 			}
 			snap.Triggered = append(snap.Triggered, trig)
+		}
+		// A thread's conversation is that thread; a DM message outside a thread gets the DM's.
+		convSeen := map[string]bool{}
+		for _, tr := range snap.Turn.Triggers {
+			if tr.Reason != pipeline.TriggerMessage || tr.Channel == "" {
+				continue
+			}
+			thread := tr.ReplyThread()
+			if tr.ThreadTS == "" && strings.HasPrefix(tr.Channel, "D") {
+				thread = ""
+			}
+			if k := tr.Channel + "/" + thread; !convSeen[k] {
+				convSeen[k] = true
+				lines, err := s.OrchConversation(ctx, tr.Channel, thread)
+				if err != nil {
+					return snap, err
+				}
+				snap.Conversations = append(snap.Conversations, OrchSnapConversation{Channel: tr.Channel, ThreadTS: thread, Lines: lines})
+			}
 		}
 	}
 

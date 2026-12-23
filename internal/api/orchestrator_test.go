@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/alexberardi/jarvis-loop/internal/pipeline"
 	"github.com/alexberardi/jarvis-loop/internal/slack"
 	"github.com/alexberardi/jarvis-loop/internal/store"
 )
@@ -379,5 +380,42 @@ func TestOrchestratorNightClass(t *testing.T) {
 	e.do(orchTok, "GET", "/night", nil, 200, &n)
 	if n.Mode != "auto" || len(n.ClassesOff) != 1 || n.ClassesOff[0] != "ticket_limit" || n.On == nil {
 		t.Fatalf("night %+v", n)
+	}
+}
+
+// The orchestrator's daily add cap is for its own filings: an add the approver asked for in Slack
+// goes to POST /items on behalf of their message, as theirs, and the cap does not count or stop it.
+func TestUserAskedAddOutsideOrchCap(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	for i := range pipeline.OrchAddsPerDay {
+		e.do(orchTok, "POST", "/orchestrator/items", map[string]any{"title": fmt.Sprintf("finding %d", i), "repo": "jarvis-server",
+			"signature": "sig " + strings.Repeat("x", i+1), "reason": "r"}, 201, nil)
+	}
+	e.refused(orchTok, "POST", "/orchestrator/items", map[string]any{"title": "one more", "repo": "jarvis-server", "signature": "sig y", "reason": "r"}, 409, "limit")
+	if err := e.store.RecordSlackMessage(ctx, "DORCH", "200.1", slack.Approver, "yes, file it"); err != nil {
+		t.Fatal(err)
+	}
+	var it struct {
+		ID int64 `json:"id"`
+	}
+	b, _ := json.Marshal(map[string]any{"title": "the fix you recommended", "ask": "fix it", "repo": "jarvis-server"})
+	req, _ := http.NewRequest("POST", e.srv.URL+"/items", strings.NewReader(string(b)))
+	req.Header.Set("Authorization", "Bearer "+orchTok)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set(OnBehalfHeader, "DORCH/200.1")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 201 {
+		raw, _ := io.ReadAll(resp.Body)
+		t.Fatalf("user-asked add over the cap: %d %s", resp.StatusCode, raw)
+	}
+	json.NewDecoder(resp.Body).Decode(&it)
+	d := e.get(it.ID)
+	if ev := d.Events[0]; ev.Actor != "slack:"+slack.Approver || ev.Data["via"] != orchActor {
+		t.Fatalf("added as %s via %v", ev.Actor, ev.Data["via"])
 	}
 }

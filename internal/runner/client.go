@@ -24,6 +24,9 @@ type Client struct {
 	Base  string
 	Token string
 	HTTP  *http.Client
+	// OnBehalf names the approver's Slack message ("<channel>/<ts>") an orchestrator call acts on
+	// (loopd's X-Loop-On-Behalf); empty for every other call.
+	OnBehalf string
 }
 
 // APIError is a loopd error answer.
