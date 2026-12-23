@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/alexberardi/jarvis-loop/internal/fakeclaude"
@@ -94,11 +96,11 @@ func newUpgradeRig(t *testing.T) *upgradeRig {
 	writeBin(t, u.bin, "loop-runner", script("old"))
 	writeBin(t, u.bin, "loop-guard", script("old"))
 	g.r.BinDir = u.bin
-	// The build prints the revision it was asked for, as the real stamp does.
+	// The build prints the revision it was asked for, as the real `loop-runner version` does.
 	g.r.UpgradeBuild = func(_ context.Context, rev, out string, names []string) error {
 		u.builds++
 		for _, n := range names {
-			writeBin(t, out, n, script(rev))
+			writeBin(t, out, n, script("loop-runner "+rev))
 		}
 		return nil
 	}
@@ -118,7 +120,7 @@ func TestUpgradeToLoopdsNewerBuild(t *testing.T) {
 	u.loopdBuild.Set(u.after, "")
 	u.r.Revision = u.before
 	u.r.Upgrade(u.ctx)
-	if got := readFile(t, filepath.Join(u.bin, "loop-runner")); got != string(script(u.after)) {
+	if got := readFile(t, filepath.Join(u.bin, "loop-runner")); got != string(script("loop-runner "+u.after)) {
 		t.Fatalf("loop-runner not swapped: %q; log:\n%s", got, u.logs.String())
 	}
 	for _, n := range []string{"loop-runner", "loop-guard"} {
@@ -142,6 +144,71 @@ func TestUpgradeToLoopdsNewerBuild(t *testing.T) {
 	}
 	if back, _ := CheckRollback(u.bin, u.after); back {
 		t.Fatal("rolled back a confirmed build")
+	}
+}
+
+// A runner with a live run upgrades nothing; once idle, it does.
+func TestUpgradeWaitsForTheLiveRuns(t *testing.T) {
+	u := newUpgradeRig(t)
+	u.loopdBuild.Set(u.after, "")
+	u.r.Revision = u.before
+	check := func(what string) {
+		t.Helper()
+		u.r.Upgrade(u.ctx)
+		if got := readFile(t, filepath.Join(u.bin, "loop-runner")); u.builds != 0 || got != string(script("old")) || u.r.Draining() {
+			t.Fatalf("%s: built %d, loop-runner %q, draining %v", what, u.builds, got, u.r.Draining())
+		}
+	}
+	u.r.runMu.RLock() // a claim with its run in flight
+	check("live run")
+	u.r.runMu.RUnlock()
+	u.r.live = map[int64]*liveRun{7: {lease: "l", ended: make(chan struct{})}} // a run's cleanup
+	check("run still ending")
+	u.r.live = nil
+	u.r.Upgrade(u.ctx)
+	if u.builds != 1 || !u.r.Draining() {
+		t.Fatalf("idle: built %d, draining %v", u.builds, u.r.Draining())
+	}
+}
+
+// An upgrade holds the claims off: no lane claims while it builds and swaps.
+func TestNoClaimDuringAnUpgrade(t *testing.T) {
+	u := newUpgradeRig(t)
+	id := u.toBuild("an item")
+	u.r.runMu.Lock()
+	if claimed, err := u.r.ClaimAndRun(u.ctx); claimed || err != nil {
+		t.Fatalf("claimed during an upgrade: %v %v", claimed, err)
+	}
+	u.r.runMu.Unlock()
+	if !u.runOnce() || u.item(id).Item.Stage == "build" {
+		t.Fatalf("not claimed once the upgrade let go: stage %s", u.item(id).Item.Stage)
+	}
+}
+
+// The real build path: the mirror holds this repo, buildFromMirror builds the shipped binaries at
+// HEAD with CGO off, and the real loop-runner passes the smoke test and is swapped in.
+func TestUpgradeBuildsTheRealLoopRunner(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds the loop's binaries")
+	}
+	u := newUpgradeRig(t)
+	top := gitT(t, ".", "rev-parse", "--show-toplevel")
+	rev := gitT(t, top, "rev-parse", "HEAD")
+	key, repo := u.r.loopRepo()
+	mirror := u.r.mirrorPath(key)
+	os.RemoveAll(mirror)
+	gitT(t, top, "clone", "-q", "--mirror", top, mirror)
+	u.r.UpgradeBuild = nil
+	names, step, err := u.r.upgradeTo(u.ctx, key, repo, rev)
+	if err != nil {
+		t.Fatalf("step %q: %v", step, err)
+	}
+	if len(names) != 2 {
+		t.Fatalf("swapped %v", names)
+	}
+	out, err := exec.Command(filepath.Join(u.bin, "loop-runner"), "version").Output()
+	if err != nil || strings.TrimSpace(string(out)) != "loop-runner "+rev {
+		t.Fatalf("swapped-in loop-runner says %q (%v), want loop-runner %s", out, err, rev)
 	}
 }
 

@@ -18,10 +18,11 @@ the deploy itself.
    false`) because the image carries `.git` for the vcs stamp.
 2. **Runners follow loopd**, not GitHub: loopd's `GET /version` (polled every `poll_seconds`) is the
    deployed main. When it is a strict descendant of the runner's own build in its mirror of
-   jarvis-loop, the runner:
+   jarvis-loop, and the runner is idle (no live run or lease; it claims nothing while it builds
+   and swaps), it:
    - clones the mirror at that revision and runs `CGO_ENABLED=0 go build` for each shipped binary
      next to `loop-runner` (`loop-runner`, `loop`, `loop-guard`, `loop-harness`, `loop-sandbox`, as present);
-   - smoke-tests it: the new `loop-runner version` must print the revision;
+   - smoke-tests it: the new `loop-runner version` must print `loop-runner <revision>`;
    - renames each old binary to `<name>.prev` and the new one in (one directory, so a rename);
    - records the upgrade in `loop-runner.upgrade.json` next to the binaries and drains (the
      `loop-runner drain` path: the service manager starts the new build once the live runs end).

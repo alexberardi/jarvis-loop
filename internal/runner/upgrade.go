@@ -129,7 +129,7 @@ func (r *Runner) upgradeLoop(ctx context.Context) {
 
 // Upgrade is one pass: tell loopd a failure still untold, confirm this build once it reaches
 // loopd, report a failed loop deploy (a runner that lands), and upgrade to loopd's revision when
-// it is newer than this build. It drains after a swap.
+// it is newer than this build and no run is live. It drains after a swap.
 func (r *Runner) Upgrade(ctx context.Context) {
 	if r.BinDir == "" || r.Draining() {
 		return
@@ -177,6 +177,20 @@ func (r *Runner) Upgrade(ctx context.Context) {
 		return // never a downgrade, nor a side branch
 	}
 	log := r.Log.With("revision", short7(rev), "runner_revision", short7(r.Revision))
+	// Only an idle runner upgrades: live runs exec loop-guard and loop on every tool call. Holding
+	// runMu keeps new claims off (claimAndRunIn) until the drain stops them for good.
+	if !r.runMu.TryLock() {
+		log.Debug("upgrade: waiting for the live runs to end")
+		return
+	}
+	defer r.runMu.Unlock()
+	r.liveMu.Lock()
+	busy := len(r.live) > 0
+	r.liveMu.Unlock()
+	if busy {
+		log.Debug("upgrade: waiting for the live runs' cleanup to end")
+		return
+	}
 	log.Info("upgrade: loopd runs a newer build; building it")
 	names, step, err := r.upgradeTo(ctx, key, repo, rev)
 	if err != nil {
@@ -250,7 +264,8 @@ func (r *Runner) upgradeTo(ctx context.Context, key string, repo RepoConfig, rev
 	if err != nil {
 		return nil, "smoke test (loop-runner version)", err
 	}
-	if v := strings.TrimSpace(string(got)); v != rev {
+	// `loop-runner version` prints "loop-runner <rev>" (cmd/loop-runner).
+	if v := strings.TrimSpace(string(got)); strings.TrimPrefix(v, "loop-runner ") != rev {
 		return nil, "smoke test (loop-runner version)", fmt.Errorf("the new build says %q, want %s", v, rev)
 	}
 	for _, n := range names {

@@ -47,7 +47,7 @@ jobs:
             echo "main moved on to $main; its CI deploys it"
             echo "skip=true" >> "$GITHUB_OUTPUT"
           fi
-      - uses: superfly/flyctl-actions/setup-flyctl@master
+      - uses: superfly/flyctl-actions/setup-flyctl@ed8efb33836e8b2096c7fd3ba1c8afe303ebbff1 # 1.6
         if: steps.head.outputs.skip != 'true'
       - name: flyctl deploy (twice)
         if: steps.head.outputs.skip != 'true'

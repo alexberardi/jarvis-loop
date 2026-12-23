@@ -101,6 +101,8 @@ type Runner struct {
 	draining atomic.Bool
 	waits    waitSet // what Run waits on, for the drain's log
 
+	// runMu is read-held by each claim until its run ends, and held by an upgrade's build and swap.
+	runMu  sync.RWMutex
 	liveMu sync.Mutex
 	live   map[int64]*liveRun // item -> its agent run on this runner, until its cleanup ends (#453)
 }
@@ -299,6 +301,10 @@ func (r *Runner) claimAndRunIn(claimCtx, ctx context.Context, stages []string) (
 	if r.Draining() {
 		return false, nil
 	}
+	if !r.runMu.TryRLock() {
+		return false, nil // an upgrade is swapping the binaries; the drain follows
+	}
+	defer r.runMu.RUnlock()
 	if why := r.Paused(); why != "" {
 		if !slices.Contains(stages, StageLand) {
 			return false, nil
