@@ -1483,8 +1483,9 @@ func (r *Runner) flushRefusals(ctx context.Context, ru *run) {
 			// stay there too: loopd's events API is per item.
 			continue
 		}
+		vals := runSecrets(ru)
 		err := r.Client.Event(ctx, ru.item.ID, "guard_refused", map[string]any{
-			"rule": ref.Rule, "tool": ref.Tool, "reason": clip(ref.Reason, 300), "target": clip(ref.Target, 300), "at": ref.At})
+			"rule": ref.Rule, "tool": ref.Tool, "reason": clip(redactValues(ref.Reason, vals), 300), "target": clip(redactValues(ref.Target, vals), 300), "at": ref.At})
 		if err != nil {
 			r.Log.Warn("guard_refused event", "item", ru.item.ID, "err", err)
 		}
@@ -1503,6 +1504,12 @@ func (r *Runner) advance(ctx context.Context, ru *run, outcome string, fields ma
 	if ru.trustCarried != "" {
 		fields[pipeline.FieldTrustCarried] = ru.trustCarried
 		fields[pipeline.FieldTrustDiffSHA] = ru.trustDiffSHA
+	}
+	// Every QA report passes here: no value of its staging env file reaches loopd (qaredact.go).
+	if vals := runSecrets(ru); len(vals) > 0 {
+		for k, v := range fields {
+			fields[k] = redactValues(v, vals)
+		}
 	}
 	if err := r.Client.Advance(ctx, ru.item.ID, outcome, fields, paths); err != nil {
 		r.Log.Error("advance", "item", ru.item.ID, "outcome", outcome, "err", err)

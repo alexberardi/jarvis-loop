@@ -2,10 +2,17 @@ package runner
 
 import (
 	"bytes"
+	"context"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 )
 
 func TestQARedact(t *testing.T) {
@@ -72,5 +79,38 @@ func TestQARedact(t *testing.T) {
 	}
 	if b, _ := os.ReadFile(mp4); string(b) != video {
 		t.Error("the video changed")
+	}
+}
+
+// A QA run whose agent saw the env file's values (a harness command wrote them where it reads):
+// whatever its report path, failed or over its time cap, no value reaches loopd.
+func TestQAReportRedacted(t *testing.T) {
+	dir := t.TempDir()
+	env := filepath.Join(dir, "staging-qa.env")
+	os.WriteFile(env, []byte("QA_PASSWORD=hunter2hunter2\n"), 0o600)
+	var mu sync.Mutex
+	var got strings.Builder
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		b, _ := io.ReadAll(req.Body)
+		mu.Lock()
+		got.WriteString(req.URL.Path + " " + string(b) + "\n")
+		mu.Unlock()
+		w.Write([]byte("{}"))
+	}))
+	defer srv.Close()
+	cfg := &Config{QATargets: map[string]QATarget{"srv": {Kind: QATargetStaging, URLEnv: "U", EnvFile: env}}, Repos: map[string]RepoConfig{"srv": {Slug: "o/srv"}}}
+	r := &Runner{Client: &Client{Base: srv.URL, HTTP: srv.Client()}, Clock: NewFakeClock(time.Unix(0, 0)), Log: slog.New(slog.DiscardHandler)}
+	wt := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "refusals.jsonl"), []byte(`{"rule":"r","tool":"Bash","reason":"no","target":"echo hunter2hunter2"}`+"\n"), 0o600)
+	ru := &run{stage: StageQA, item: Item{ID: 3}, repoKey: "srv", cfg: cfg, wt: wt, dir: dir}
+	leak := outcome{exitCode: 1, stats: streamStats{lastText: "the password is hunter2hunter2"}}
+	r.fail(context.Background(), ru, leak, "failed with hunter2hunter2")
+	capped := leak
+	capped.reason, capped.detail = endTimeCap, "time cap (1 minutes)"
+	r.report(context.Background(), ru, capped, r.Log)
+	mu.Lock()
+	defer mu.Unlock()
+	if s := got.String(); strings.Contains(s, "hunter2hunter2") || strings.Count(s, "/advance") != 2 || !strings.Contains(s, "guard_refused") {
+		t.Fatalf("reached loopd:\n%s", s)
 	}
 }

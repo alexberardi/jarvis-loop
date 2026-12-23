@@ -54,6 +54,14 @@ func qaSecrets(t QATarget) []string {
 	return envFileSecrets(t.EnvFile)
 }
 
+// runSecrets are the values run's reports must not carry: a QA run's env file values, else none.
+func runSecrets(ru *run) []string {
+	if ru.stage != StageQA {
+		return nil
+	}
+	return qaSecrets(ru.cfg.QATargetFor(ru.repoKey))
+}
+
 func redactValues(s string, vals []string) string {
 	for _, v := range vals {
 		s = strings.ReplaceAll(s, v, redacted)

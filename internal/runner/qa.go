@@ -153,12 +153,9 @@ func (r *Runner) reportQA(ctx context.Context, ru *run, out outcome, raw []byte)
 		r.reject(ctx, ru, out, "evidence: "+err.Error())
 		return
 	}
-	if secrets := qaSecrets(ru.cfg.QATargetFor(ru.repoKey)); len(secrets) > 0 {
-		if err := redactEvidence(files, secrets); err != nil {
-			r.reject(ctx, ru, out, "evidence: "+err.Error())
-			return
-		}
-		v.Summary, v.FailingStep, v.Reason = redactValues(v.Summary, secrets), redactValues(v.FailingStep, secrets), redactValues(v.Reason, secrets)
+	if err := redactEvidence(files, runSecrets(ru)); err != nil {
+		r.reject(ctx, ru, out, "evidence: "+err.Error())
+		return
 	}
 	ev := v
 	ev.Notes = ""
