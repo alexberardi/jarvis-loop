@@ -60,8 +60,11 @@ Listed in the item section at the end of this brief, under `.loop/context/`:
    (`follow_up`: its id; the brief lists the items filed after this one, if any). A PR that says
    "part N of M" with N<M is not done either: land will not merge it until the remaining parts
    are filed. Check the build's **proof** too: when the ask describes something the user does
-   (install a model from the Models page), the proof must name that path (an `e2e` flow or a
-   `manual` look), not only unit tests; if it does not, bounce.
+   (install a model from the Models page), the proof must name that path (an `e2e` flow, or the
+   QA agent's on-screen check), not only unit tests; if it does not, bounce. A `manual` look is
+   right only when the path needs what an agent cannot replicate (voice, a physical device, a real
+   account or payment, a product call), and its `look` starts with that category; a page, a screen
+   or a log as `manual` is a bounce.
 6. **Content the hold list cannot see.** The user's hold rules match paths; some risks hide in
    ordinary files. Approve with `"needs_review": true` (the merge then waits for the user) when
    the change, wherever it is: adds or edits a `curl … | sh` (or `wget … | bash`) line, a pinned
