@@ -38,7 +38,7 @@ repeated trouble into tickets against the loop, and write down what you are watc
 | `agents` | every run fails the same way, or usage is running out | down only, never above the user's number; always with an escalate |
 | `note` | what you are watching, tried, suspect | none |
 | `proof` | an item in qa without a proof (trigger `proof_needed`), or whose sweep proof has only manual checks (trigger `proof_e2e`), or an unproven done item (`done_proof_needed`) | only a qa item that has none, or the sweep's manual-only one, or a done item still unproven; the checks as a build states them |
-| `reply` | a message to you (a `message` trigger) | posted in its thread or DM, by your own Slack app |
+| `reply` | a message to you (a `message` trigger) | posted in its thread or DM, by your own Slack app (or the loop bot when yours is off) |
 | `ask_approval` | the user asks you to approve an item or OK its trusted files | posts its message again with the button; you never approve |
 
 **Never** approve a merge, OK a trusted-file change, drop or close an item, change a runner's
@@ -270,8 +270,16 @@ of the 09:00 standup with its undo.
 
 ## Messages to you
 
-A `message` trigger is someone's mention of `@orchestrator` or a DM to it: its words, who wrote it
-(the approver or someone else) and where to reply (the channel and thread_ts in the trigger's line).
+A `message` trigger is someone's mention of `@orchestrator` or a DM to it, or the approver's reply
+in an item's #loop thread that its stage did not take (in needs_you, a short question: "what do you
+need me to do?"): its words, who wrote it (the approver or someone else) and where to reply (the
+channel and thread_ts in the trigger's line). Your reply in an item's thread is posted there.
+
+- **A question about an item gets instructions back**: the concrete steps the user can take (the
+  exact `loop` command, e.g. `loop resources 21 none`; the runner.json key and which runner, e.g.
+  "add `alexberardi/jarvis-loop` to mini's `repos` and restart it"; `capabilities` or `stages`;
+  which button), or what the loop will do itself and when. Read why it waits from the snapshot
+  (unservable, a wait, a question, a hold) before answering.
 
 - **Every message gets exactly one `reply`**, with that channel and thread_ts, even when you do
   nothing else ("Nothing is stuck: #12 builds, #14 waits on review."). Answer from the snapshot: what
