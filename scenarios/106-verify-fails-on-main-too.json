@@ -1,0 +1,40 @@
+{
+  "name": "verify-fails-on-main-too",
+  "about": "#24, a verify failure that main also has is not the item's fault: the mobile repo's unit tests fail TestCameraHLS on every commit, main included. Item a's verify fails it; the runner runs the step on the change's merge base, which fails the same tests, so the step counts as passed ('fails on main too: ...'), the PR opens and the item goes to review, with no bounce and nothing for the user. loopd files one P1 finding for the repo, runner and tests (it freezes nothing). Item b (triaged with a, on the same base) takes the runner's cached base result (no second base run) and reuses the finding: one finding, two sightings (docs/decisions/2026-12-22-verify-fails-on-main-too.md).",
+  "stages": ["build"],
+  "steps": [
+    {"do": "add", "item": "a", "via": "slack", "title": "show the pairing code larger", "text": "[mobile] show the pairing code larger"},
+    {"do": "add", "item": "b", "via": "slack", "title": "show the node name", "text": "[mobile] show the node name"},
+    {"do": "triage", "item": "a"},
+    {"do": "triage", "item": "b"},
+    {"do": "verify", "outcome": "fails_on_main"},
+    {"do": "runner", "claims": "a"},
+    {"do": "expect",
+     "stage": {"a": "review"},
+     "events": [
+       {"item": "a", "kind": "advanced", "outcome": "pr_opened", "actor": "runner",
+        "data": {"fails_on_main": "^TestCameraHLS, ex/camera$", "fails_on_main_steps": "^\"unit tests\"$",
+                 "fails_on_main_log": "^verify-1-unit-tests-base\\.log$", "red_main_reused": "false"}, "count": 1},
+       {"kind": "created", "data": {"title": "^main red on runner sandbox in sandbox/jarvis-node-mobile: TestCameraHLS, ex/camera$", "priority": "^P1$", "source": "^finding$"}, "count": 1},
+       {"item": "a", "kind": "evidence", "actor": "runner", "data": {"name": "^verify-1-unit-tests-base\\.log$"}, "count": 1}],
+     "pr": {"a": {"repo": "sandbox/jarvis-node-mobile",
+       "body": "- unit tests: passed \\(fails on main too: TestCameraHLS, ex/camera; exit 1, 0s\\); `verify-1-unit-tests\\.log`, `verify-1-unit-tests-base\\.log`"}},
+     "no_events": [
+       {"item": "a", "kind": "advanced", "outcome": "verify_failed"},
+       {"item": "a", "kind": "advanced", "outcome": "failed"}],
+     "run_files": [
+       {"item": "a", "stage": "build", "run": 1, "file": "verify/verify-1-unit-tests/base-output.log", "text": "--- FAIL: TestCameraHLS"}],
+     "absent": ["work/1-verify-base"]},
+
+    {"do": "runner", "claims": "b"},
+    {"do": "runner_idle"},
+    {"do": "expect",
+     "stage": {"a": "review", "b": "review"},
+     "events": [
+       {"item": "b", "kind": "advanced", "outcome": "pr_opened", "actor": "runner", "data": {"red_main_reused": "true"}, "count": 1},
+       {"kind": "created", "data": {"title": "^main red on runner "}, "count": 1},
+       {"kind": "red_main_seen", "count": 2}],
+     "pr": {"b": {"body": "- unit tests: passed \\(fails on main too: TestCameraHLS, ex/camera; exit 1, 0s\\)"}},
+     "no_events": [{"item": "b", "kind": "advanced", "outcome": "verify_failed"}]}
+  ]
+}

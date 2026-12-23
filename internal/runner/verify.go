@@ -62,11 +62,15 @@ type VerifyResult struct {
 	// suspects that did not confirm (not counted).
 	Regressed []string
 	Flaky     []string
+	// FailsOnBase are what the step failed that failed on the change's merge base BaseSHA too, on
+	// this runner (basecheck.go): main's failure, not the change's, so the step counts as passed.
+	FailsOnBase []string
+	BaseSHA     string
 }
 
 // Passed reports whether the step passed (a skipped step passes).
 func (v VerifyResult) Passed() bool {
-	return v.Skipped != "" || v.Err == "" && !v.TimedOut && v.ExitCode == 0
+	return v.Skipped != "" || len(v.FailsOnBase) > 0 || v.Err == "" && !v.TimedOut && v.ExitCode == 0
 }
 
 // Status is the step's result in a few words.
@@ -75,6 +79,13 @@ func (v VerifyResult) Status() string {
 		w := v
 		w.Retried = ""
 		return w.Status() + " on the second try (the first " + v.Retried + ")"
+	}
+	if len(v.FailsOnBase) > 0 {
+		how := fmt.Sprintf("exit %d, %s", v.ExitCode, duration(v.Seconds))
+		if v.TimedOut {
+			how = "timed out after " + duration(v.Seconds)
+		}
+		return fmt.Sprintf("passed (fails on main too: %s; %s)", clip(strings.Join(v.FailsOnBase, ", "), 300), how)
 	}
 	switch {
 	case v.Skipped != "":
@@ -409,7 +420,7 @@ func (r *Runner) verifySteps(ctx context.Context, ru *run, steps []VerifyStep, h
 				limit, capped = left, true
 			}
 		}
-		res, err := r.verifyStep(ctx, ru, offset+i+1, st, head, limit)
+		res, err := r.verifyStep(ctx, ru, offset+i+1, st, head, limit, deadline)
 		if err == nil && canPurge(ru, st) && verifyEnvFailure(res) {
 			// The sandbox did not come up (a home left over, a seeding error): purge and try once
 			// more before blaming the change (#327).
@@ -422,7 +433,7 @@ func (r *Runner) verifySteps(ctx context.Context, ru *run, steps []VerifyStep, h
 				capped = limit < st.Timeout()
 				limit = min(limit, st.Timeout())
 			}
-			res, err = r.verifyStep(ctx, ru, offset+i+1, st, head, limit)
+			res, err = r.verifyStep(ctx, ru, offset+i+1, st, head, limit, deadline)
 			res.Retried = first
 		}
 		if err != nil {
@@ -557,7 +568,7 @@ func anyMatch(globs []string, paths []pipeline.ChangedPath) bool {
 
 // verifyStep runs one step: in the worktree, or a fresh checkout of another configured repo at its
 // base; output to a log in the run dir; files from LOOP_EVIDENCE_DIR collected.
-func (r *Runner) verifyStep(ctx context.Context, ru *run, n int, st VerifyStep, head string, limit time.Duration) (VerifyResult, error) {
+func (r *Runner) verifyStep(ctx context.Context, ru *run, n int, st VerifyStep, head string, limit time.Duration, deadline time.Time) (VerifyResult, error) {
 	res := VerifyResult{Name: st.Name}
 	tag := fmt.Sprintf("verify-%d-%s", n, Slug(st.Name))
 	dir := filepath.Join(ru.dir, "verify", tag)
@@ -636,6 +647,13 @@ func (r *Runner) verifyStep(ctx context.Context, ru *run, n int, st VerifyStep, 
 	for _, f := range files {
 		f.Name = tag + "-" + safeName(f.Name)
 		res.Evidence = append(res.Evidence, f)
+	}
+	if !res.Passed() && res.Err == "" && res.Masked == "" && st.Pipeline == nil && st.Repo == "" && !verifyEnvFailure(res) {
+		// Does main fail it too? (A pipeline step compares with the base itself; another repo's
+		// checkout is at its base already.)
+		if err := r.checkBase(ctx, ru, st, head, dir, tag, string(b), limit, deadline, &res); err != nil {
+			return res, err
+		}
 	}
 	r.Log.Info("verify ended", "item", ru.item.ID, "step", st.Name, "status", res.Status())
 	return res, nil
