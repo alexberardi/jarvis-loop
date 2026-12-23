@@ -58,6 +58,11 @@ type Runner struct {
 	// With the revision loopd reports for itself, it says which qa items of a qa_after_deploy
 	// repo are deployed: both builds must contain the merge (deploy.go).
 	Revision string
+	// BinDir is the directory of this runner's binaries, which it upgrades in place to loopd's
+	// newer build (upgrade.go); "" never upgrades (tests, --once, --dry-run).
+	BinDir string
+	// UpgradeBuild builds rev's binaries named into out; nil builds them from the mirror.
+	UpgradeBuild func(ctx context.Context, rev, out string, names []string) error
 	// HeartbeatEvery and KillGrace default to 60 s and 10 s.
 	HeartbeatEvery time.Duration
 	KillGrace      time.Duration
@@ -162,6 +167,9 @@ func (r *Runner) Run(ctx context.Context) error {
 	// asks loopd every poll; without a qa_after_deploy repo there is nothing to ask about.
 	if r.hasQAAfterDeployRepo() {
 		loop("deployed-report loop", func() { r.reportDeployedLoop(claimCtx) })
+	}
+	if r.BinDir != "" {
+		loop("upgrade loop", func() { r.upgradeLoop(claimCtx) })
 	}
 	if r.Land != nil {
 		loop("held-watch loop", func() { r.heldWatchLoop(claimCtx) })

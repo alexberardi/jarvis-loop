@@ -3,7 +3,9 @@ package store
 import (
 	"context"
 	"database/sql"
+	"regexp"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/alexberardi/jarvis-loop/internal/pipeline"
@@ -53,4 +55,31 @@ func (s *Store) RunnerStates(ctx context.Context) ([]RunnerState, error) {
 		out = append(out, r)
 	}
 	return out, rows.Err()
+}
+
+// KindLoopFailed is a deploy of loopd or a runner's self-upgrade that failed twice
+// (docs/decisions/2026-12-23-loop-deploys-itself.md), on no item: data.what ("deploy" or
+// "upgrade"), data.step (the step that failed) and data.revision. The bot posts it as one line.
+const KindLoopFailed = "loop_failed"
+
+var (
+	loopFailedWhat = map[string]bool{"deploy": true, "upgrade": true}
+	revisionRe     = regexp.MustCompile(`^[0-9a-f]{7,40}$`)
+)
+
+// LoopFailed records that runnerName saw the loop's deploy or its own upgrade fail twice at step.
+func (s *Store) LoopFailed(ctx context.Context, runnerName, what, step, revision string) error {
+	step = strings.TrimSpace(step)
+	switch {
+	case !loopFailedWhat[what]:
+		return &pipeline.Error{Code: pipeline.CodeInvalidField, Message: "what must be \"deploy\" or \"upgrade\", got " + strconv.Quote(what)}
+	case step == "" || len(step) > 100 || strings.ContainsAny(step, "\n\r"):
+		return &pipeline.Error{Code: pipeline.CodeInvalidField, Message: "step must be one line of at most 100 bytes"}
+	case !revisionRe.MatchString(revision):
+		return &pipeline.Error{Code: pipeline.CodeInvalidField, Message: "revision must be a commit sha"}
+	}
+	return s.tx(ctx, func(tx *sql.Tx) error {
+		return s.event(tx, Event{Actor: "runner:" + runnerName, Kind: KindLoopFailed,
+			Data: map[string]any{"what": what, "step": step, "revision": revision}})
+	})
 }

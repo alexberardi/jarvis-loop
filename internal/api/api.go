@@ -55,6 +55,7 @@ func (s *server) routes() *http.ServeMux {
 	route("POST /claim", runner, s.claim)
 	route("POST /leases/{id}/heartbeat", runner, s.heartbeat)
 	route("POST /runners/self/state", runner, s.runnerState)
+	route("POST /runners/self/loop-failed", runner, s.loopFailed)
 	route("POST /items/{id}/advance", runner, s.advance)
 	route("POST /items/{id}/evidence", runner, s.uploadEvidence)
 	route("POST /items/{id}/events", runner, s.runnerEvent)
@@ -517,6 +518,24 @@ func (s *server) runnerState(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"state": body.State})
+}
+
+// loopFailed records a deploy of loopd, or the runner's own upgrade, that failed twice: the bot
+// posts it as one line in #loop (docs/decisions/2026-12-23-loop-deploys-itself.md).
+func (s *server) loopFailed(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		What     string `json:"what"`
+		Step     string `json:"step"`
+		Revision string `json:"revision"`
+	}
+	if !decode(w, r, &body) {
+		return
+	}
+	if err := s.st.LoopFailed(r.Context(), PrincipalFrom(r.Context()).Name, body.What, body.Step, body.Revision); err != nil {
+		s.fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"ok": "recorded"})
 }
 
 func (s *server) heartbeat(w http.ResponseWriter, r *http.Request) {

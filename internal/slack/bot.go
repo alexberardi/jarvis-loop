@@ -284,6 +284,10 @@ func (b *Bot) handleEvent(ctx context.Context, e store.Event) {
 			b.orchReply(ctx, e)
 			return
 		}
+		if e.Kind == store.KindLoopFailed {
+			b.post(ctx, "loop failed", loopFailedMessage(e))
+			return
+		}
 		if e.Kind == store.KindGoalAwaiting {
 			b.post(ctx, "goal", goalMessage(e))
 			return

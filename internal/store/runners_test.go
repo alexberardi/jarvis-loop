@@ -33,3 +33,28 @@ func TestRunnerDrainingUntilItClaims(t *testing.T) {
 		t.Fatalf("still %+v after a claim (%v)", got, err)
 	}
 }
+
+// A deploy or upgrade that failed twice is one event on no item; only a known what, a one-line
+// step and a commit sha get in (the bot posts them to Slack).
+func TestLoopFailed(t *testing.T) {
+	s, _ := open(t)
+	ctx := context.Background()
+	const sha = "0123456789abcdef0123456789abcdef01234567"
+	for _, c := range []struct{ what, step, rev string }{
+		{"reboot", "build", sha},
+		{"upgrade", "", sha},
+		{"upgrade", "build\nlog line", sha},
+		{"deploy", "flyctl deploy", "main; rm -rf"},
+	} {
+		if err := s.LoopFailed(ctx, "devbox", c.what, c.step, c.rev); code(err) != pipeline.CodeInvalidField {
+			t.Fatalf("%+v: %v", c, err)
+		}
+	}
+	if err := s.LoopFailed(ctx, "devbox", "deploy", "deploy: flyctl deploy", sha); err != nil {
+		t.Fatal(err)
+	}
+	e, ok, err := s.LastEvent(ctx, KindLoopFailed)
+	if err != nil || !ok || e.ItemID != 0 || e.Actor != "runner:devbox" || e.Data["step"] != "deploy: flyctl deploy" || e.Data["revision"] != sha {
+		t.Fatalf("%+v %v %v", e, ok, err)
+	}
+}

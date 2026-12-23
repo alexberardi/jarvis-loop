@@ -27,7 +27,7 @@ WantedBy=default.target
 |---|---|
 | Status, log | `systemctl --user status loop-runner`, `journalctl --user -u loop-runner -f` |
 | After editing `runner.json` | `loop-runner reload` |
-| Upgrade | build `./cmd/loop-runner`, `./cmd/loop-guard`, `./cmd/loop-harness` from main into `~/.local/bin`, then `loop-runner drain`: it exits 75 once its runs end and systemd starts the new binary |
+| Upgrade | automatic: once loopd runs a newer main, the runner builds it into `~/.local/bin` (old binaries kept as `<name>.prev`), drains, and rolls back if the new build fails to start twice ([decision](../decisions/2026-12-23-loop-deploys-itself.md)). By hand still works: build `./cmd/loop-runner`, `./cmd/loop-guard`, `./cmd/loop-harness` from main into `~/.local/bin`, then `loop-runner drain`: it exits 75 once its runs end and systemd starts the new binary |
 | Stop | `systemctl --user stop loop-runner` (ends live runs; their leases expire and the items go back) |
 
 The user's systemd instance runs while they are logged in (linger is off), which on the dev box is

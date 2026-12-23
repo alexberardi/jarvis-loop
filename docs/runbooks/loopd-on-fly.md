@@ -87,6 +87,11 @@ Once deployed, `fly logs` shows `slack orchestrator on … #loop, #loop-digest, 
 
 ## 4. Deploy and smoke-test, with prod still running
 
+After the first deploy, CI deploys every green main by itself (`.github/workflows/loop-deploy.yml`,
+[decision](../decisions/2026-12-23-loop-deploys-itself.md)), given the repo secret
+`FLY_API_TOKEN` (`fly tokens create deploy --app jarvis-loopd --expiry 8760h`). The command below is
+the manual path.
+
 ```sh
 fly deploy --app jarvis-loopd --strategy immediate
 ```
