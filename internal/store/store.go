@@ -906,6 +906,9 @@ func (s *Store) humanIn(tx *sql.Tx, actor string, id int64,
 	if err := saveItem(tx, tr.Item); err != nil {
 		return it, err
 	}
+	if err := endQALease(tx, tr, tr.Item.UpdatedAt); err != nil {
+		return it, err
+	}
 	if err := s.event(tx, transitionEvent(id, actor, tr)); err != nil {
 		return it, err
 	}
@@ -1267,6 +1270,27 @@ func waitingItems(tx *sql.Tx) ([]pipeline.Item, error) {
 func endLease(tx *sql.Tx, id string, at time.Time, reason string) error {
 	_, err := tx.Exec(`UPDATE leases SET ended_at = ?, end_reason = ?, activity = '' WHERE id = ? AND ended_at IS NULL`, at.UnixNano(), reason, id)
 	return err
+}
+
+// endQALease ends the live QA lease of an item the transition takes out of qa by another path
+// than the QA run (a proof, the user's Verified or Reopen): the run's heartbeat then stops it, and
+// its result is not refused after the fact (#54). The event names the run that was cut short.
+func endQALease(tx *sql.Tx, tr pipeline.Transition, now time.Time) error {
+	if tr.From != pipeline.QA || tr.To == pipeline.QA {
+		return nil
+	}
+	l, err := scanLease(tx.QueryRow(`SELECT `+leaseCols+` FROM leases WHERE item_id = ? AND ended_at IS NULL`, tr.Item.ID))
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if err := endLease(tx, l.ID, now, "superseded"); err != nil {
+		return err
+	}
+	tr.Data["lease"], tr.Data["runner"], tr.Data["agent"] = l.ID, l.Runner, l.Agent
+	return nil
 }
 
 // Sweep ends expired and overtime leases, and once a minute (of its clock) runs the orchestrator's

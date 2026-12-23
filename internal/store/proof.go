@@ -74,6 +74,9 @@ func (s *Store) ProofChecked(ctx context.Context, runnerName string, id int64, d
 		if err := saveItem(tx, tr.Item); err != nil {
 			return err
 		}
+		if err := endQALease(tx, tr, tr.Item.UpdatedAt); err != nil {
+			return err
+		}
 		out = transitionEvent(id, actor, tr)
 		if err := s.event(tx, out); err != nil {
 			return err

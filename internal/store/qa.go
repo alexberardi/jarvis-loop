@@ -72,6 +72,9 @@ func (s *Store) reopenTx(tx *sql.Tx, actor string, it pipeline.Item, tr pipeline
 		return old, filed, err
 	}
 	tr.Data["reopen_item"] = n.ID
+	if err := endQALease(tx, tr, now); err != nil {
+		return old, filed, err
+	}
 	if err := s.event(tx, transitionEvent(it.ID, actor, tr)); err != nil {
 		return old, filed, err
 	}
