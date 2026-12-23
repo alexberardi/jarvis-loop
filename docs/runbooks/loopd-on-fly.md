@@ -65,9 +65,16 @@ fly secrets set --app jarvis-loopd --stage \
   LOOP_SLACK_ENV="$(cat ~/.config/jarvis-harness/slack.env)"
 ```
 
-Leave `LOOP_ORCHESTRATOR_SLACK_ENV` unset: the @orchestrator Slack app stays off and the
-orchestrator lives in the Claude window
-([decision](../decisions/2026-12-22-slack-back-next-to-the-window.md)).
+`LOOP_ORCHESTRATOR_SLACK_ENV` turns on the @orchestrator Slack app (DMs, and mentions in #loop,
+#loop-digest and #plan; [decision](../decisions/2026-12-22-orchestrator-slack-on.md)). Hand it to
+fly on stdin, so the tokens stay out of argv:
+
+```sh
+{ printf 'LOOP_ORCHESTRATOR_SLACK_ENV="""\n'; cat ~/.config/jarvis-harness/orchestrator-slack.env; printf '"""\n'; } \
+  | fly secrets import --app jarvis-loopd --stage
+```
+
+Once deployed, `fly logs` shows `slack orchestrator on … #loop, #loop-digest, #plan, DMs`.
 
 - `--stage` holds them until the first deploy, so no machine restarts now.
 - **The tokens file is tab-separated** (`token<TAB>kind<TAB>name`). `"$(cat …)"` keeps the tabs;
