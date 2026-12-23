@@ -1,4 +1,5 @@
 *Standup* · Sun Oct 18 (New York) · since Sat 09:00
+Yesterday: 3 done, 2 with video: https://loop.example/board/review?day=2026-10-17
 
 *Night shift (2)* · what I did while you were away, and how to undo it
 • #21 sent it back to build to re-run verify on `abc1234` → build — scenario 12 regressed on the 9B model; the PR only touches docs/ · undo: `loop rebuild 21 --notes "…" (your notes replace mine)`

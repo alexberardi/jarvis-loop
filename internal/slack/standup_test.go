@@ -35,7 +35,8 @@ func TestStandupBoundary(t *testing.T) {
 func TestStandupText(t *testing.T) {
 	ny, _ := time.LoadLocation("America/New_York")
 	d := standupData{
-		At:     time.Date(2026, 10, 18, 9, 0, 0, 0, ny),
+		At:    time.Date(2026, 10, 18, 9, 0, 0, 0, ny),
+		YDone: 3, YVideo: 2, ReviewURL: "https://loop.example/board/review?day=2026-10-17",
 		Merged: []standupLine{{ID: 12, Title: "Round the kitchen timer"}},
 		Night: []nightLine{
 			{ID: 21, Action: "sent it back to build to re-run verify on `abc1234` → build", Reason: "scenario 12 regressed on the 9B model; the PR only touches docs/", Undo: `loop rebuild 21 --notes "…" (your notes replace mine)`},
@@ -75,6 +76,9 @@ func TestStandupText(t *testing.T) {
 		t.Errorf("standup differs from %s; review and rerun with -update:\n%s", path, got)
 	}
 	empty := standupText(standupData{At: d.At, Did: map[string]int{}, Cap: 150}, ny)
+	if strings.Contains(empty, "Yesterday:") {
+		t.Errorf("a standup with nothing done yesterday has a Yesterday line:\n%s", empty)
+	}
 	if strings.Contains(empty, "Night shift") {
 		t.Errorf("a standup with no night actions has a Night shift section:\n%s", empty)
 	}
@@ -129,6 +133,9 @@ func TestStandup(t *testing.T) {
 		t.Fatalf("standup: orchestrator %+v, loop bot %+v", posts, loop)
 	}
 	txt := allText(posts[0])
+	if strings.Contains(txt, "Yesterday:") {
+		t.Errorf("nothing reached done on Oct 13, yet:\n%s", txt)
+	}
 	for _, w := range []string{
 		"*Standup* · Wed Oct 14 (New York) · since Tue 09:00",
 		fmt.Sprintf("*Merged yesterday (1)*\n• #%d merged one\n", idM),
@@ -158,10 +165,16 @@ func TestStandup(t *testing.T) {
 	if _, err := e.st.Wait(e.ctx, "user:alex", idB, []int64{idQ}, nil, "needs its answer"); err != nil {
 		t.Fatal(err)
 	}
+	// Verified, it reaches done on Oct 14: the next standup reviews it.
+	if _, err := e.st.Verified(e.ctx, "user:alex", idM, "ok"); err != nil {
+		t.Fatal(err)
+	}
+	e.b.c.LinkBase = "https://loop.example/"
 	e.clk.Advance(24 * time.Hour)
 	e.b.Tick(e.ctx)
 	_, orch = e.orchCalls()
 	if posts := only(t, orch, "chat.postMessage"); len(posts) != 1 || !strings.Contains(allText(posts[0]), "*Standup* · Thu Oct 15") ||
+		!strings.Contains(allText(posts[0]), "Yesterday: 1 done, 0 with video: https://loop.example/board/review?day=2026-10-14\n") ||
 		strings.Contains(allText(posts[0]), "Merged yesterday") ||
 		!strings.Contains(allText(posts[0]), fmt.Sprintf("*Waiting over a day (1)*\n• #%d building one — parked, waiting on #%d · 24h\n", idB, idQ)) {
 		t.Fatalf("the next day's standup: %+v", posts)

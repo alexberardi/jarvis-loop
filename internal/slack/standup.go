@@ -59,6 +59,10 @@ type standupData struct {
 	Night []nightLine
 	// Done is where the done items' verification stands (docs/decisions/2026-10-18-done-proofs.md).
 	Done store.DoneReport
+	// YDone and YVideo are the items that reached done on the day before At (New York, midnight to
+	// midnight) and how many have a video; ReviewURL is that day's review page ("" without LinkBase).
+	YDone, YVideo int
+	ReviewURL     string
 }
 
 // nightLine is one night shift action in the standup.
@@ -72,6 +76,13 @@ func standupText(d standupData, loc *time.Location) string {
 	var sb strings.Builder
 	at := d.At.In(loc)
 	fmt.Fprintf(&sb, "*Standup* · %s (New York) · since %s 09:00\n", at.Format("Mon Jan 2"), at.AddDate(0, 0, -1).Format("Mon"))
+	if d.YDone > 0 {
+		fmt.Fprintf(&sb, "Yesterday: %d done, %d with video", d.YDone, d.YVideo)
+		if d.ReviewURL != "" {
+			sb.WriteString(": " + d.ReviewURL)
+		}
+		sb.WriteString("\n")
+	}
 	section := func(name string, lines []standupLine) {
 		if len(lines) == 0 {
 			return
@@ -209,6 +220,26 @@ func ageText(d time.Duration) string {
 // board as it is now.
 func (b *Bot) standupData(ctx context.Context, at time.Time) (standupData, error) {
 	d := standupData{At: at, Did: map[string]int{}}
+	y := at.In(b.c.Location)
+	to := time.Date(y.Year(), y.Month(), y.Day(), 0, 0, 0, 0, b.c.Location)
+	yFrom := time.Date(y.Year(), y.Month(), y.Day()-1, 0, 0, 0, 0, b.c.Location)
+	done, err := b.c.Store.DoneBetween(ctx, yFrom, to)
+	if err != nil {
+		return d, err
+	}
+	d.YDone = len(done)
+	for _, x := range done {
+		det, err := b.c.Store.GetItem(ctx, x.ID)
+		if err != nil {
+			return d, err
+		}
+		if store.ReviewOf(det).Video != nil {
+			d.YVideo++
+		}
+	}
+	if b.c.LinkBase != "" {
+		d.ReviewURL = strings.TrimRight(b.c.LinkBase, "/") + "/board/review?day=" + yFrom.Format("2006-01-02")
+	}
 	from := at.Add(-24 * time.Hour)
 	evs, err := b.c.Store.EventsBetween(ctx, from, at)
 	if err != nil {
