@@ -941,19 +941,20 @@ func TestQwenBuilderFallback(t *testing.T) {
 		"builder": "qwen", "session_id": "ses_abc"}, []string{"M x.go"}); err != nil {
 		t.Fatal(err)
 	}
-	// Review bounces qwen's PR (the second bounce: to the user): claude builds the rest.
+	// Review bounces qwen's PR: claude builds the rest. Neither qwen failure is the item's bounce
+	// (#29), so it goes back to build, not to the user.
 	got := step("reviewer", pipeline.Bounce, map[string]string{"notes": "fix it"}, nil, false)
-	if got.Builder != "claude" || got.BuildSession != "" || got.Stage != pipeline.NeedsYou || got.BuiltBy != "qwen" {
+	if got.Builder != "claude" || got.BuildSession != "" || got.Stage != pipeline.Build || got.BounceCount != 0 || got.BuiltBy != "qwen" {
 		t.Fatalf("review bounce: %+v", got)
 	}
 	d, _ = s.GetItem(ctx, it.ID)
 	if d.Item.Builder != "claude" || !hasEvent(d.Events, "builder_fallback") {
 		t.Fatalf("stored: builder %q, events %+v", d.Item.Builder, d.Events)
 	}
-	// The note is not a transition of its own: the bot must not post the needs-you message twice.
+	// The note is not a transition of its own: the bot must not post the stage move twice.
 	for _, e := range d.Events {
-		if e.Kind == "builder_fallback" && (e.From != string(pipeline.NeedsYou) || e.To != string(pipeline.NeedsYou)) {
-			t.Fatalf("builder_fallback %s -> %s, want needs_you -> needs_you", e.From, e.To)
+		if e.Kind == "builder_fallback" && (e.From != string(pipeline.Build) || e.To != string(pipeline.Build)) {
+			t.Fatalf("builder_fallback %s -> %s, want build -> build", e.From, e.To)
 		}
 	}
 	cards, _ := s.BoardItems(ctx)

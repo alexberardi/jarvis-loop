@@ -17,6 +17,24 @@ import (
 // DefaultQwenMinutes caps a qwen build run when qwen.max_minutes is not set.
 const DefaultQwenMinutes = 45
 
+// DefaultQwenContextTokens is the context window (n_ctx) of prod's engine for the background
+// model when qwen.context_tokens is not set. It is fixed there; this only mirrors it (#29).
+const DefaultQwenContextTokens = 32768
+
+// qwenOverheadTokens estimates what OpenCode sends besides the brief on every request: its system
+// prompt and its tools' schemas.
+const qwenOverheadTokens = 8000
+
+// QwenFits reports whether a build whose brief and context files are size bytes fits a window of
+// window tokens with headroom: the estimate (size/3 plus OpenCode's overhead) at most 60% of it,
+// the rest left for the agent's reads and replies.
+// shortcut: 3 bytes per token is a guess (conservative for code); use the engine's tokenize
+// endpoint if it misroutes.
+func QwenFits(size, window int) (tokens int, ok bool) {
+	tokens = size/3 + qwenOverheadTokens
+	return tokens, tokens*10 <= window*6
+}
+
 // QwenConfig is the runner config's qwen block. Absent, items with builder qwen build with claude.
 type QwenConfig struct {
 	// BaseURL is jarvisd's OpenAI-compatible route, up to the version (".../v1"): OpenCode's
@@ -29,6 +47,9 @@ type QwenConfig struct {
 	Model string `json:"model,omitempty"`
 	// MaxMinutes caps one qwen build run (default 45); loopd's max_run_minutes still applies.
 	MaxMinutes int `json:"max_minutes,omitempty"`
+	// ContextTokens is the model's context window on prod's engine (default 32768); a build whose
+	// brief and context will not fit it with headroom goes to claude (QwenFits).
+	ContextTokens int `json:"context_tokens,omitempty"`
 	// OpenCode is the opencode binary (default "opencode" on PATH; prefer the real binary over a
 	// mise shim, which wants to write its own state).
 	OpenCode string `json:"opencode,omitempty"`
@@ -68,6 +89,12 @@ func (q *QwenConfig) normalize() error {
 		return fmt.Errorf("config: qwen.max_minutes must be positive, not %d", q.MaxMinutes)
 	case q.MaxMinutes == 0:
 		q.MaxMinutes = DefaultQwenMinutes
+	}
+	switch {
+	case q.ContextTokens < 0:
+		return fmt.Errorf("config: qwen.context_tokens must be positive, not %d", q.ContextTokens)
+	case q.ContextTokens == 0:
+		q.ContextTokens = DefaultQwenContextTokens
 	}
 	if q.OpenCode == "" {
 		q.OpenCode = "opencode"

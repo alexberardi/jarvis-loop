@@ -3,6 +3,7 @@ package runner
 import (
 	"fmt"
 	"net"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -84,5 +85,57 @@ func TestQwenFallsBackWhenQwenCannotRun(t *testing.T) {
 				t.Fatalf("builder_fallback %+v", fb)
 			}
 		})
+	}
+}
+
+// #29: a build whose brief and context will not fit qwen's window with headroom goes to claude.
+func TestQwenFits(t *testing.T) {
+	for _, c := range []struct {
+		size, window int
+		ok           bool
+	}{
+		{11_000, 32768, true},  // the build brief with a short ask
+		{34_000, 32768, true},  // 11333+8000 tokens: under 60%
+		{36_000, 32768, false}, // 12000+8000: over
+		{300_000, 32768, false},
+		{36_000, 65536, true},
+	} {
+		if _, ok := QwenFits(c.size, c.window); ok != c.ok {
+			t.Errorf("QwenFits(%d, %d) = %v, want %v", c.size, c.window, ok, c.ok)
+		}
+	}
+}
+
+// #29: the runner checks the brief and its context files before OpenCode starts; a build that
+// will not fit runs with claude (no request to jarvisd) and says so, the item's builder unchanged.
+func TestQwenPreflightRoutesToClaude(t *testing.T) {
+	// qwenRig's setup without its fence probe: the run never reaches OpenCode's fence.
+	g := newRig(t, fakeclaude.Good)
+	up := &fakeJarvisd{}
+	srv := httptest.NewServer(up)
+	t.Cleanup(srv.Close)
+	self, _ := os.Executable()
+	g.r.Cfg.Qwen = &QwenConfig{BaseURL: srv.URL + "/v1", CredentialsFile: credsFile(t, "PROD_APP_ID=a\nPROD_APP_KEY=b\n", 0o600), OpenCode: self,
+		ContextTokens: 1000} // the brief alone is over 60% of it
+	if err := g.r.Cfg.Qwen.normalize(); err != nil {
+		t.Fatal(err)
+	}
+	id := g.toBuild("Add a feature")
+	g.setBuilder(id, pipeline.BuilderQwen)
+	g.runOnce()
+	d := g.item(id)
+	if d.Item.Stage != pipeline.Review || d.Item.Builder != pipeline.BuilderQwen || up.ok+up.wrong != 0 {
+		t.Fatalf("item %+v, %d requests; log:\n%s", d.Item, up.ok+up.wrong, g.logs.String())
+	}
+	if ev := g.advanced(id); ev.Data["builder"] != "claude" {
+		t.Fatalf("data %v", ev.Data)
+	}
+	fb := g.events(id, "builder_fallback")
+	if len(fb) != 1 || fb[0].Data["reason"] != pipeline.FallbackQwenContext || fb[0].Data["this_run_only"] != true ||
+		fb[0].Data["note"] != "rerouted to claude: qwen context" {
+		t.Fatalf("builder_fallback %+v", fb)
+	}
+	if argv := runArgv(t, g, id, 1); len(argv) > 0 && argv[0] == "run" {
+		t.Fatalf("argv is opencode's: %v", argv)
 	}
 }

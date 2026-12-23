@@ -2,6 +2,7 @@ package pipeline
 
 import (
 	"fmt"
+	"regexp"
 	"strings"
 )
 
@@ -24,7 +25,8 @@ var ChangeKinds = []string{ChangeCode, ChangeDocs, ChangeTest}
 const LimitQwen = "qwen"
 
 // QwenFailLimit is how many failed qwen builds of an item (a failed run, a failed verify, red CI,
-// a run past the time cap) send its next build to claude. One review bounce of a qwen build does.
+// a run past the time cap) send its next build to claude. One review bounce of a qwen build does,
+// and so does one context overflow (QwenContextError). None counts as a bounce of the item.
 const QwenFailLimit = 2
 
 // Event kinds: an item's builder fell back to claude (data reason), and the user or triage set it.
@@ -37,7 +39,17 @@ const (
 const (
 	FallbackFailedTwice  = "failed_twice"
 	FallbackReviewBounce = "review_bounce"
+	// FallbackQwenContext: the run overflowed the model's context window, which no retry fixes.
+	FallbackQwenContext = "qwen_context"
 )
+
+// qwenContextError matches the model server's context overflow (llama.cpp's, as OpenCode reports it).
+var qwenContextError = regexp.MustCompile(`exceed_context_size_error|exceeds the available context size`)
+
+// QwenContextError reports whether a failed qwen run's error is a context overflow: deterministic,
+// so the item goes to claude at once rather than to the user (#29). The whole message counts: the
+// overflow is in OpenCode's "Last output:".
+func QwenContextError(msg string) bool { return qwenContextError.MatchString(msg) }
 
 // autoRoutable: a build with no builder set that goes to qwen when the claiming runner has qwen
 // and the qwen limit has room: P3–P5 of size S or M, or P2 of size S that triage says changes only

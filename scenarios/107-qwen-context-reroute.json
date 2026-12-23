@@ -1,0 +1,46 @@
+{
+  "name": "qwen-context-reroute",
+  "about": "#29: a qwen build that overflows the model's context window (llama.cpp's exceed_context_size_error, as OpenCode reports it; the fake plays context_overflow) is not a question for the user. loopd turns the item's builder to claude at once and puts it back in build (event builder_fallback, reason qwen_context, note \"rerouted to claude: qwen context\"): no needs_you, no orchestrator turn, no bounce. The next build runs claude -p (the same play is good as claude), review approves, land merges. The thread says the reroute in one line.",
+  "qwen": true,
+  "steps": [
+    {"do": "add", "item": "a", "title": "Fix the digest wording"},
+    {"do": "triage", "item": "a"},
+    {"do": "builder", "item": "a", "builder": "qwen"},
+    {"do": "script", "item": "a", "play": "context_overflow"},
+    {"do": "script", "item": "a", "for": "review", "play": "approve"},
+    {"do": "ci", "main": {"ci": "pass"}},
+    {"do": "runner", "claims": "a"},
+    {"do": "runner_idle"},
+    {"do": "expect", "stage": {"a": "build"}, "leased": {"a": false},
+     "events": [{"item": "a", "kind": "builder_fallback", "actor": "runner", "outcome": "failed",
+       "data": {"from": "^qwen$", "to": "^claude$", "reason": "^qwen_context$", "note": "^rerouted to claude: qwen context$", "bounce_count": "^0$"}, "count": 1}],
+     "run_files": [{"item": "a", "stage": "build", "run": 1, "file": "argv.json", "text": "^\\[\"run\","}],
+     "board": {"a": {"column": "Build", "card": "<span class=\"label\">builder: claude</span>"}}},
+    {"do": "runner", "claims": "a"},
+    {"do": "runner_idle"},
+    {"do": "expect", "stage": {"a": "review"},
+     "run_files": [{"item": "a", "stage": "build", "run": 2, "file": "argv.json", "no_text": "^\\[\"run\","}],
+     "events": [{"item": "a", "kind": "advanced", "outcome": "pr_opened", "data": {"builder": "^claude$"}, "count": 1}]},
+    {"do": "ci", "item": "a", "checks": {"check": "pass"}},
+    {"do": "runner", "claims": "a"},
+    {"do": "runner_idle"},
+    {"do": "runner", "claims": "a"},
+    {"do": "runner_idle"}
+  ],
+  "expect": {
+    "stage": {"a": "done"},
+    "events": [
+      {"item": "a", "kind": "builder_fallback", "count": 1}
+    ],
+    "no_events": [
+      {"item": "a", "kind": "advanced", "outcome": "failed"}
+    ],
+    "agent_runs": {"build": 2, "orchestrate": 0},
+    "messages": [
+      {"thread": "a", "text": "^Rerouted to claude: qwen context \\(the build did not fit qwen's context window\\)\\. Claude builds it next; no answer needed\\.$"}
+    ],
+    "no_messages": [
+      {"thread": "a", "text": "needs you"}
+    ]
+  }
+}

@@ -35,7 +35,7 @@ func TestQwenConfig(t *testing.T) {
 		t.Fatal(err)
 	}
 	q := c.Qwen
-	if q.Model != "background" || q.MaxMinutes != DefaultQwenMinutes || q.OpenCode != "opencode" {
+	if q.Model != "background" || q.MaxMinutes != DefaultQwenMinutes || q.OpenCode != "opencode" || q.ContextTokens != DefaultQwenContextTokens {
 		t.Fatalf("defaults %+v", q)
 	}
 	// The credentials are the runner's secret: masked from fenced commands, never read by tools.

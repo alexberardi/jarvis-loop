@@ -178,13 +178,11 @@ func TestDigestComparesBuilders(t *testing.T) {
 	e.runner(id, "reviewer", pipeline.Bounce, map[string]string{"notes": "add a test"})
 	e.runner(id, "builder", pipeline.PROpened, map[string]string{"repo": "jarvis-server", "pr": "7", "branch": "loop/1-x", "head_sha": shaB,
 		"builder": "qwen", "run_seconds": "1200", "session_id": "ses_1"}, "M x.go")
-	e.runner(id, "reviewer", pipeline.Bounce, map[string]string{"notes": "still no test"}) // the second bounce: needs you
+	// A bounce of qwen's PR is not the item's (#29): back to build, nobody asked.
+	e.runner(id, "reviewer", pipeline.Bounce, map[string]string{"notes": "still no test"})
 	// (loopd recorded the fallback at the first bounce of qwen's PR; the second records none.)
 	// A run-only fallback (a runner without a qwen config) is not counted.
 	if err := e.st.Record(e.ctx, store.Event{ItemID: id, Actor: "runner:devbox", Kind: "builder_fallback", Data: map[string]any{"this_run_only": true}}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := e.st.Answer(e.ctx, "user:alex", id, "go on"); err != nil {
 		t.Fatal(err)
 	}
 	e.runner(id, "builder", pipeline.PROpened, map[string]string{"repo": "jarvis-server", "pr": "7", "branch": "loop/1-x", "head_sha": shaA,
@@ -199,5 +197,31 @@ func TestDigestComparesBuilders(t *testing.T) {
 	txt := allText(posts[0])
 	if want := "Builds: claude 1 run, avg 5 min, $0.42 · qwen 2 runs, avg 15 min · qwen's PRs bounced at review 2 of 2 · 1 fell back to claude"; !strings.Contains(txt, want) {
 		t.Fatalf("digest lacks %q:\n%s", want, txt)
+	}
+}
+
+// #29: a qwen build that overflowed the model's context goes back to build with claude through
+// loopd and the thread says so once: no needs-you, no question.
+func TestQwenContextReroutedNotAsked(t *testing.T) {
+	e := newBotEnv(t)
+	id := e.add("ship it")
+	e.runner(id, "a1", pipeline.Reproduced, map[string]string{"area": "a", "size": "S", "risk": "normal", "resources": ""})
+	if _, err := e.st.SetBuilder(e.ctx, "user:alex", id, "qwen"); err != nil {
+		t.Fatal(err)
+	}
+	e.calls()
+	e.runner(id, "builder", pipeline.Failed, map[string]string{"builder": "qwen", "error": "the agent exited (code 1) without a usable .loop/result.json. " +
+		"Last output: OpenCode error: APIError: request (33012 tokens) exceeds the available context size (32768 tokens), try increasing it"})
+	d := e.item(id)
+	if d.Item.Stage != pipeline.Build || d.Item.Builder != pipeline.BuilderClaude || d.Item.BounceCount != 0 {
+		t.Fatalf("item %+v", d.Item)
+	}
+	txt := ""
+	for _, c := range e.calls() {
+		s, _ := c.Body["text"].(string)
+		txt += s + "\n"
+	}
+	if !strings.Contains(txt, "Rerouted to claude: qwen context") || strings.Contains(txt, "needs you") {
+		t.Fatalf("thread:\n%s", txt)
 	}
 }

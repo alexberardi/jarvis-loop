@@ -115,7 +115,7 @@
           "kind": "advanced",
           "outcome": "bounce",
           "data": {
-            "bounce_count": "^1$",
+            "bounce_count": "^0$",
             "built_by": "^qwen$"
           },
           "count": 1
@@ -128,7 +128,7 @@
             "from": "^qwen$",
             "to": "^claude$",
             "reason": "^review_bounce$",
-            "bounce_count": "^1$"
+            "bounce_count": "^0$"
           },
           "count": 1
         }

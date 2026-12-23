@@ -820,12 +820,16 @@ func (b *Bot) describe(ctx context.Context, e store.Event, d store.Detail) (Mess
 		text = fmt.Sprintf("Guard refused a %s call (%s); details on loopd (`loop show %d`).", Escape(str(e.Data, "tool")), Escape(str(e.Data, "rule")), id)
 	case "builder_fallback":
 		switch {
+		case str(e.Data, "reason") == pipeline.FallbackQwenContext && e.Data["this_run_only"] != nil:
+			text = "Rerouted to claude: qwen context (this build would not fit qwen's context window)."
 		case e.Data["this_run_only"] != nil:
 			text = "No qwen builder on this runner: this build runs with claude."
 		case str(e.Data, "reason") == pipeline.FallbackReviewBounce:
 			text = "Builder: qwen → claude for the rest of this item (review bounced qwen's PR)."
 		case str(e.Data, "reason") == pipeline.FallbackFailedTwice:
 			text = "Builder: qwen → claude for the rest of this item (qwen's build failed twice)."
+		case str(e.Data, "reason") == pipeline.FallbackQwenContext:
+			text = "Rerouted to claude: qwen context (the build did not fit qwen's context window). Claude builds it next; no answer needed."
 		default:
 			text = "Builder: qwen → claude for the rest of this item."
 		}
@@ -912,11 +916,11 @@ func (b *Bot) describe(ctx context.Context, e store.Event, d store.Detail) (Mess
 		case pipeline.Approved:
 			text = "Review approved → land: " + f("summary", 600)
 		case pipeline.Bounce:
-			text = fmt.Sprintf("Bounced back to build (%v): %s", e.Data["bounce_count"], f("notes", 600))
+			text = fmt.Sprintf("Bounced back to build (%v): %s", bounceCount(e.Data), f("notes", 600))
 		case pipeline.VerifyFailed:
 			// The step's name only: its output is on loopd and in the next build's notes.
 			text = fmt.Sprintf("Runner verify \"%s\" failed; nothing pushed. Back to build (%v); the log is evidence (`loop show %d`).",
-				f("verify_step", 100), e.Data["bounce_count"], id)
+				f("verify_step", 100), bounceCount(e.Data), id)
 		case pipeline.Merged:
 			text = fmt.Sprintf("Merged %s as `%s`. Done.", b.prLink(it), short(str(e.Data, "merge_sha")))
 			if str(e.Data, "main_ci") == "watching" {
@@ -1585,4 +1589,12 @@ func actionItem(actionID, blockID, value string) int64 {
 		return id
 	}
 	return 0
+}
+
+// bounceCount is a bounce's count for the thread; a qwen build's is not counted (#29).
+func bounceCount(data map[string]any) any {
+	if data["qwen_build"] == true {
+		return "qwen's build, not counted"
+	}
+	return data["bounce_count"]
 }

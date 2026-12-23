@@ -1,6 +1,6 @@
 {
   "name": "qwen-fallback",
-  "about": "The qwen builder's failures (docs/decisions/2026-10-19-qwen-routing.md): a qwen item's first build fails the runner's verify (the stand-in node-mobile's \"mobile shots\"): it goes back to build counting a bounce and one failed qwen build, and the next build resumes the qwen session with -s. That one fails verify too: the second bounce sends the item to the user as any item's, and loopd turns its builder to claude for the rest (event builder_fallback, reason failed_twice; the card shows builder: claude). After the user's answer, with verify passing, the build runs claude -p (no -s, no opencode), reports builder claude, and the item goes on. The thread says the needs-you once, then one line for the switch.",
+  "about": "The qwen builder's failures (docs/decisions/2026-10-19-qwen-routing.md; #29: a qwen failure is not a bounce of the item): a qwen item's first build fails the runner's verify (the stand-in node-mobile's \"mobile shots\"): it goes back to build with one failed qwen build and no bounce, and the next build resumes the qwen session with -s. That one fails verify too: loopd turns its builder to claude for the rest (event builder_fallback, reason failed_twice; the card shows builder: claude) and the item goes straight back to build, nobody asked. With verify passing, the build runs claude -p (no -s, no opencode), reports builder claude, and the item goes on. The thread has no needs-you, one line for the switch.",
   "qwen": true,
   "steps": [
     {
@@ -70,7 +70,7 @@
           "actor": "runner",
           "data": {
             "builder": "^qwen$",
-            "bounce_count": "^1$"
+            "bounce_count": "^0$"
           },
           "count": 1
         }
@@ -92,7 +92,7 @@
     {
       "do": "expect",
       "stage": {
-        "a": "needs_you"
+        "a": "build"
       },
       "run_files": [
         {
@@ -120,7 +120,7 @@
       ],
       "board": {
         "a": {
-          "column": "Needs you",
+          "column": "Build",
           "card": "<span class=\"label\">builder: claude</span>"
         }
       }
@@ -128,11 +128,6 @@
     {
       "do": "verify",
       "outcome": "pass"
-    },
-    {
-      "do": "reply",
-      "item": "a",
-      "text": "go on with claude"
     },
     {
       "do": "script",
@@ -200,7 +195,8 @@
         "outcome": "verify_failed",
         "actor": "runner",
         "data": {
-          "builder": "^qwen$"
+          "builder": "^qwen$",
+          "bounce_count": "^0$"
         },
         "count": 2
       },
@@ -217,15 +213,13 @@
     "messages": [
       {
         "thread": "a",
-        "text": "^<@U0C9AFPAMD4> #\\d+ Pantry table needs you: "
-      },
-      {
-        "thread": "a",
         "text": "^Builder: qwen → claude for the rest of this item \\(qwen's build failed twice\\)\\.$"
-      },
+      }
+    ],
+    "no_messages": [
       {
         "thread": "a",
-        "text": "^Answered by "
+        "text": "needs you"
       }
     ]
   }

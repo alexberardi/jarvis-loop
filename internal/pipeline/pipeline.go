@@ -362,6 +362,16 @@ func ApplyAdvance(it Item, a Advance, now time.Time) (Transition, error) {
 	if from == Build {
 		runBuilder = strings.TrimSpace(a.Fields["builder"])
 	}
+	// A qwen build sent back goes to build without counting as the item's bounce: the failure is
+	// qwen's, and its QwenFailures decide when claude takes over (#29).
+	bounceBuild := func(qwen bool, why string) {
+		if !qwen {
+			it = bounce(it, data, why)
+			return
+		}
+		it.Stage = Build
+		data["bounce_count"], data["qwen_build"] = it.BounceCount, true
+	}
 	qwenFailed := func(outcome Outcome) {
 		var n *Note
 		if it, n = QwenFailed(it, string(outcome)); n != nil {
@@ -596,7 +606,7 @@ func ApplyAdvance(it Item, a Advance, now time.Time) (Transition, error) {
 		if err != nil {
 			return Transition{}, err
 		}
-		it = bounce(it, data, notes)
+		bounceBuild(it.BuiltBy == BuilderQwen, notes)
 		if it.BuiltBy == BuilderQwen && it.Builder != BuilderClaude {
 			var n Note
 			it, n = qwenFallback(it, FallbackReviewBounce, string(a.Outcome))
@@ -612,7 +622,7 @@ func ApplyAdvance(it Item, a Advance, now time.Time) (Transition, error) {
 		if err := needEvidence(); err != nil {
 			return Transition{}, err
 		}
-		it = bounce(it, data, reason)
+		bounceBuild(runBuilder == BuilderQwen, reason)
 		if runBuilder == BuilderQwen {
 			qwenFailed(a.Outcome)
 		}
@@ -705,7 +715,7 @@ func ApplyAdvance(it Item, a Advance, now time.Time) (Transition, error) {
 					return Transition{}, err
 				}
 			}
-			it = bounce(it, data, reason)
+			bounceBuild(it.BuiltBy == BuilderQwen, reason)
 			if it.BuiltBy == BuilderQwen {
 				qwenFailed(a.Outcome)
 			}
@@ -743,6 +753,17 @@ func ApplyAdvance(it Item, a Advance, now time.Time) (Transition, error) {
 		}
 		// A failed qwen agent run; not the runner's own failure before one started, nor verify's
 		// refusal of a trusted-file change.
+		if runBuilder == BuilderQwen && a.Fields[FieldTrustSHA] == "" && QwenContextError(msg) {
+			// The model's window is fixed: claude builds it now, with no question to the user.
+			var n Note
+			it, n = qwenFallback(it, FallbackQwenContext, string(a.Outcome))
+			for k, v := range n.Data {
+				data[k] = v
+			}
+			data["note"] = "rerouted to claude: qwen context"
+			tr.Kind = KindBuilderFallback
+			break
+		}
 		if runBuilder == BuilderQwen && a.Fields[FieldTrustSHA] == "" {
 			qwenFailed(a.Outcome)
 		}

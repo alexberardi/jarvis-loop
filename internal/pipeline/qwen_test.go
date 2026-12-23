@@ -115,13 +115,13 @@ func TestQwenFallback(t *testing.T) {
 	if tr.Item.BuiltBy != BuilderQwen || tr.Item.Builder != "" {
 		t.Fatalf("pr_opened: built by %q builder %q", tr.Item.BuiltBy, tr.Item.Builder)
 	}
-	// A review bounce of it: claude builds next, still a bounce.
+	// A review bounce of it: claude builds next; qwen's failure is not a bounce against the item.
 	rv := tr.Item
 	rv.Stage = Review
 	tr, err = ApplyAdvance(rv, Advance{Outcome: Bounce, Fields: map[string]string{"notes": "fix x"}, Agent: "r"}, t0)
 	wantCode(t, err, "")
 	wantFallback(t, tr, FallbackReviewBounce)
-	if tr.Item.Stage != Build || tr.Item.BounceCount != 1 || tr.Data["built_by"] != BuilderQwen {
+	if tr.Item.Stage != Build || tr.Item.BounceCount != 0 || tr.Data["built_by"] != BuilderQwen {
 		t.Fatalf("bounce: %+v data %v", tr.Item, tr.Data)
 	}
 	// A review bounce of a claude build changes nothing.
@@ -137,7 +137,8 @@ func TestQwenFallback(t *testing.T) {
 	q.Builder, q.BuildSession = BuilderQwen, "ses_1"
 	tr, err = ApplyAdvance(q, Advance{Outcome: VerifyFailed, Fields: qwenRun(map[string]string{"reason": "verify failed"}), Evidence: 1}, t0)
 	wantCode(t, err, "")
-	if tr.Item.Builder != BuilderQwen || tr.Item.BuildSession != "ses_1" || tr.Item.QwenFailures != 1 || len(tr.Also) != 0 {
+	if tr.Item.Builder != BuilderQwen || tr.Item.BuildSession != "ses_1" || tr.Item.QwenFailures != 1 || len(tr.Also) != 0 ||
+		tr.Item.Stage != Build || tr.Item.BounceCount != 0 {
 		t.Fatalf("first failure: %+v %v", tr.Item, tr.Also)
 	}
 	// The second (a failed run): claude from now on.
@@ -171,11 +172,48 @@ func TestQwenFallback(t *testing.T) {
 	ci.BuiltBy, ci.QwenFailures = BuilderQwen, 1
 	tr, _ = ApplyAdvance(ci, Advance{Outcome: BackToBuild, Agent: "lander", Fields: map[string]string{"reason": "CI failed", "ci_head_sha": sha1}}, t0)
 	wantFallback(t, tr, FallbackFailedTwice)
+	if tr.Item.Stage != Build || tr.Item.BounceCount != 0 {
+		t.Fatalf("red CI on a qwen head bounced the item: %+v", tr.Item)
+	}
+	// A claude-built head's red CI still bounces.
+	ci.BuiltBy = BuilderClaude
+	if tr, _ = ApplyAdvance(ci, Advance{Outcome: BackToBuild, Agent: "lander", Fields: map[string]string{"reason": "CI failed", "ci_head_sha": sha1}}, t0); tr.Item.BounceCount != 1 {
+		t.Fatalf("claude red CI: %+v", tr.Item)
+	}
 
 	// A run past the time cap (Overtime's caller, the sweep) counts as one too.
 	ot, n := QwenFailed(item(Build), "overtime")
 	if ot.QwenFailures != 1 || n != nil {
 		t.Fatalf("overtime: %+v %v", ot, n)
+	}
+}
+
+// A qwen run that overflowed the model's context goes straight back to build with claude: no
+// needs_you, no bounce (#29). Messages as OpenCode reports llama.cpp's error.
+func TestQwenContextReroute(t *testing.T) {
+	q := item(Build)
+	q.Builder, q.BuildSession = BuilderQwen, "ses_1"
+	for _, msg := range []string{
+		"the agent exited (code 1) without a usable .loop/result.json (no such file). Last output: OpenCode error: APIError: the request exceeds the available context size, try increasing it",
+		`OpenCode error: APIError: {"code":400,"message":"request (33012 tokens) exceeds the available context size (32768 tokens)","type":"exceed_context_size_error"}`,
+	} {
+		tr, err := ApplyAdvance(q, Advance{Outcome: Failed, Fields: map[string]string{"builder": BuilderQwen, "error": msg}}, t0)
+		wantCode(t, err, "")
+		if tr.Item.Stage != Build || tr.To != Build || tr.Item.Builder != BuilderClaude || tr.Item.BuildSession != "" || tr.Item.BounceCount != 0 {
+			t.Fatalf("%s: %+v", msg, tr.Item)
+		}
+		if tr.Kind != KindBuilderFallback || tr.Data["reason"] != FallbackQwenContext || tr.Data["note"] != "rerouted to claude: qwen context" || len(tr.Also) != 0 {
+			t.Fatalf("event %s %v also %v", tr.Kind, tr.Data, tr.Also)
+		}
+	}
+	// Another failure of a qwen run still asks; a claude run's context error is not rerouted.
+	tr, _ := ApplyAdvance(q, Advance{Outcome: Failed, Fields: map[string]string{"builder": BuilderQwen, "error": "no result"}}, t0)
+	if tr.Item.Stage != NeedsYou {
+		t.Fatalf("other qwen failure: %+v", tr.Item)
+	}
+	tr, _ = ApplyAdvance(q, Advance{Outcome: Failed, Fields: map[string]string{"builder": BuilderClaude, "error": "exceed_context_size_error"}}, t0)
+	if tr.Item.Stage != NeedsYou {
+		t.Fatalf("claude run: %+v", tr.Item)
 	}
 }
 
