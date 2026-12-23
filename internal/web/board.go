@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	_ "time/tzdata" // the review's New York days on a box without a zone database
 
 	"github.com/alexberardi/jarvis-loop/internal/api"
 	"github.com/alexberardi/jarvis-loop/internal/clock"
@@ -41,6 +42,11 @@ type BoardConfig struct {
 	Clock clock.Clock
 	// Site is the Cloudflare Access sign-in of every browser route (site.go); off by default.
 	Site Site
+	// LinkBase is loopd's address as the user reaches it, for the video link in a follow-up's
+	// ask ("" leaves a relative link).
+	LinkBase string
+	// Location decides the review's days (default America/New_York).
+	Location *time.Location
 }
 
 type boardPage struct {
@@ -52,11 +58,15 @@ type boardPage struct {
 
 // NewBoard returns the handler for GET /board, GET /board/working, GET /board/flow, GET /board/live.js,
 // GET /board/items/{id}, GET /board/items/{id}/evidence/{n}, GET /board/plans/{id},
-// GET /board/plans/{id}/{kind}/{v}, GET /board/regressions/{id}, its files, and the user's
-// POST /board/regressions and /board/regressions/tonight, and nothing else.
+// GET /board/plans/{id}/{kind}/{v}, GET /board/regressions/{id}, its files, GET /board/review,
+// and the user's POST /board/regressions, /board/regressions/tonight,
+// /board/review/{id}/expected and /board/review/{id}/reopen, and nothing else.
 func NewBoard(st *store.Store, tokens *api.Tokens, log *slog.Logger, cfg BoardConfig) http.Handler {
 	if cfg.Clock == nil {
 		cfg.Clock = clock.Real{}
+	}
+	if cfg.Location == nil {
+		cfg.Location, _ = time.LoadLocation(store.OrchDayZone)
 	}
 	p := &boardPage{st: st, tokens: tokens, log: log, cfg: cfg}
 	mux := http.NewServeMux()
@@ -70,12 +80,15 @@ func NewBoard(st *store.Store, tokens *api.Tokens, log *slog.Logger, cfg BoardCo
 	mux.Handle("GET /board/plans/{id}/{kind}/{v}", p.auth(p.planDoc))
 	mux.Handle("GET /board/regressions/{id}", p.auth(p.regression))
 	mux.Handle("GET /board/regressions/{id}/files/{n}", p.auth(p.regressionFile))
+	mux.Handle("GET /board/review", p.auth(p.review))
 	// The board's writes: an item's builder (before build starts) and the user's "Run regression"
 	// buttons. The cookie is SameSite=Strict, and each post is guarded against cross-origin
 	// requests too.
 	mux.Handle("POST /board/items/{id}/builder", http.NewCrossOriginProtection().Handler(p.auth(p.setBuilder)))
 	mux.Handle("POST /board/regressions", http.NewCrossOriginProtection().Handler(p.auth(p.runRegression)))
 	mux.Handle("POST /board/regressions/tonight", http.NewCrossOriginProtection().Handler(p.auth(p.tonight)))
+	mux.Handle("POST /board/review/{id}/expected", http.NewCrossOriginProtection().Handler(p.auth(p.reviewed)))
+	mux.Handle("POST /board/review/{id}/reopen", http.NewCrossOriginProtection().Handler(p.auth(p.reopen)))
 	return mux
 }
 
@@ -343,21 +356,27 @@ func (p *boardPage) setBuilder(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if _, err := p.st.SetBuilder(r.Context(), pr.Actor(), id, r.PostForm.Get("builder")); err != nil {
-		if pe := (*pipeline.Error)(nil); errors.As(err, &pe) {
-			status := http.StatusBadRequest
-			switch pe.Code {
-			case pipeline.CodeWrongStage:
-				status = http.StatusConflict
-			case store.CodeNotFound:
-				status = http.StatusNotFound
-			}
-			http.Error(w, pe.Message, status)
-			return
-		}
-		p.fail(w, err)
+		p.refused(w, err)
 		return
 	}
 	http.Redirect(w, r, "/board/items/"+strconv.FormatInt(id, 10), http.StatusSeeOther)
+}
+
+// refused answers a board post the store refused: a pipeline error with its status (wrong stage
+// 409, not found 404, the rest 400), anything else as a failure.
+func (p *boardPage) refused(w http.ResponseWriter, err error) {
+	if pe := (*pipeline.Error)(nil); errors.As(err, &pe) {
+		status := http.StatusBadRequest
+		switch pe.Code {
+		case pipeline.CodeWrongStage:
+			status = http.StatusConflict
+		case store.CodeNotFound:
+			status = http.StatusNotFound
+		}
+		http.Error(w, pe.Message, status)
+		return
+	}
+	p.fail(w, err)
 }
 
 // working is the "Working now" section's inside, for live.js: every live lease, or one item's
@@ -489,6 +508,8 @@ type card struct {
 	BuilderForm bool
 	// Goal is the item's feature's goal (nil: none): its acceptance scenarios.
 	Goal *store.GoalView
+	// Reviewed: the user marked the done item "As expected" on the review page.
+	Reviewed bool
 }
 
 // planCard is an open plan in the Planning column.
@@ -937,6 +958,8 @@ type itemData struct {
 	BuilderForm bool
 	// Goal is the item's feature's goal (nil: none): its acceptance scenarios.
 	Goal *store.GoalView
+	// Reviewed: the user marked the done item "As expected" on the review page.
+	Reviewed bool
 }
 
 // maxDataText caps an event's data on the page; the full record is in `loop show`.
@@ -945,7 +968,8 @@ const maxDataText = 400
 func itemView(d store.Detail, channel, ts string, now time.Time, slackBase string) itemData {
 	it := d.Item
 	v := itemData{Item: it, Display: d.Display, RepoName: repoName(it.Repo), PRURL: prURL(it.Repo, it.PR),
-		SlackURL: slackURL(slackBase, channel, ts), Reason: it.Question, Age: int64(now.Sub(it.CreatedAt) / time.Second)}
+		SlackURL: slackURL(slackBase, channel, ts), Reason: it.Question, Age: int64(now.Sub(it.CreatedAt) / time.Second),
+		Reviewed: store.ReviewOf(d).Reviewed}
 	if it.Stage == pipeline.Held {
 		v.Reason = it.HoldReason
 	}
@@ -1015,6 +1039,7 @@ var (
 	flowTmpl       = template.Must(template.New("flow.tmpl").Funcs(funcs).ParseFS(templateFS, "templates/flow.tmpl", "templates/style.tmpl"))
 	docTmpl        = template.Must(template.New("plandoc.tmpl").Funcs(funcs).ParseFS(templateFS, "templates/plandoc.tmpl", "templates/style.tmpl", "templates/doc.tmpl"))
 	regressionTmpl = template.Must(template.New("regression.tmpl").Funcs(funcs).ParseFS(templateFS, "templates/regression.tmpl", "templates/style.tmpl"))
+	reviewTmpl     = template.Must(template.New("review.tmpl").Funcs(funcs).ParseFS(templateFS, "templates/review.tmpl", "templates/style.tmpl"))
 )
 
 // runwaySection is the board's runway line: the hours, and the user's waiting items that free the
