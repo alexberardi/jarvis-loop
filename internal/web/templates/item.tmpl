@@ -69,7 +69,7 @@ td.data { overflow-wrap: anywhere; font-family: ui-monospace, monospace; }
 {{- end}}
 {{- if .Verify}}
 <h2>Verified?</h2>
-<p><span class="label">{{.Verify}}</span>{{with .VerifyReason}} {{.}}{{end}}</p>
+<p><span class="label">{{.Verify}}</span>{{with .VerifyReason}} {{.}}{{end}}{{if $.Reviewed}} · reviewed by you{{end}}</p>
 {{- end}}
 {{- with .Proof}}
 <h2>Proof · by {{.By}}{{with .CheckedAt}} · checked {{stamp .UTC}}{{end}}</h2>

@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Review {{.Day}} · Jarvis Loop</title>
+{{template "style"}}
+<style>
+main { max-width: 960px; margin: 0 auto; }
+h2 { font-size: 14px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin: 20px 0 6px; }
+h3 { font-size: 16px; margin: 0 0 6px; overflow-wrap: anywhere; }
+nav { display: flex; flex-wrap: wrap; gap: 4px; margin: 8px 0 12px; }
+nav a { display: block; min-width: 3.5em; text-align: center; padding: 4px 6px; border: 1px solid var(--line); border-radius: 6px; background: var(--card); font-size: 13px; text-decoration: none; }
+nav a b { display: block; font-size: 15px; }
+nav a.today { border-color: var(--muted); }
+nav a.chosen { outline: 2px solid currentColor; }
+section { background: var(--card); border: 1px solid var(--line); border-radius: 6px; padding: 10px; margin: 0 0 14px; }
+pre { white-space: pre-wrap; overflow-wrap: anywhere; border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; margin: 0 0 8px; font: 13px/1.45 ui-monospace, monospace; }
+video { display: block; max-width: 100%; height: auto; margin: 8px 0; border: 1px solid var(--line); border-radius: 6px; }
+textarea { width: 100%; box-sizing: border-box; min-height: 5em; font: inherit; }
+form { margin: 8px 0 0; }
+summary { cursor: pointer; margin: 8px 0 0; }
+.novideo li { margin: 4px 0; overflow-wrap: anywhere; }
+</style>
+</head>
+<body>
+<main>
+<p class="sub"><a href="/board">← board</a></p>
+<h1>Review: {{.Label}}</h1>
+<nav>
+{{- range .Days}}
+<a href="/board/review?day={{.Day}}"{{if or .Today .Chosen}} class="{{if .Today}}today{{end}}{{if and .Today .Chosen}} {{end}}{{if .Chosen}}chosen{{end}}"{{end}}{{if .Chosen}} aria-current="page"{{end}}>{{.Label}}<b>{{.Count}}</b></a>
+{{- end}}
+</nav>
+{{- if and (not .Videos) (not .NoVideo)}}
+<p>Nothing reached done on this day.</p>
+{{- end}}
+{{- range .Videos}}
+<section id="item-{{.Item.ID}}">
+<h3><a href="/board/items/{{.Item.ID}}">#{{.Item.ID}} {{.Item.Title}}</a></h3>
+<pre>{{.Item.Ask}}</pre>
+{{- with .Review.Summary}}
+<p>QA: {{.}}</p>
+{{- end}}
+<video controls preload="metadata" src="/board/items/{{.Item.ID}}/evidence/{{.Review.Video.N}}"></video>
+<p>{{with .Item.Verify}}<span class="label">{{.}}</span>{{end}}{{with .Item.VerifyReason}} {{.}}{{end}}{{template "review-mark" .}}</p>
+{{- if and $.CanAct (not .Review.Reviewed) (not .Review.Reopened)}}
+<form method="post" action="/board/review/{{.Item.ID}}/expected"><input type="hidden" name="day" value="{{$.Day}}"><input type="hidden" name="next" value="{{.Next}}"><button type="submit">As expected</button></form>
+<details><summary>Not what I expected</summary>
+<form method="post" action="/board/review/{{.Item.ID}}/reopen"><textarea name="words" required maxlength="2000" aria-label="What is wrong (the follow-up's ask)"></textarea><input type="hidden" name="day" value="{{$.Day}}"><input type="hidden" name="next" value="{{.Next}}"><button type="submit">File follow-up</button></form>
+</details>
+{{- end}}
+</section>
+{{- end}}
+{{- if .NoVideo}}
+<h2>No video ({{len .NoVideo}})</h2>
+<ul class="novideo">
+{{- range .NoVideo}}
+<li><a href="/board/items/{{.Item.ID}}">#{{.Item.ID}} {{.Item.Title}}</a> · no video: {{.Review.NoVideo}}{{template "review-mark" .}}</li>
+{{- end}}
+</ul>
+{{- end}}
+</main>
+</body>
+</html>
+{{- define "review-mark"}}
+{{- if .Review.Reopened}} · <span class="label">not as expected: filed <a href="/board/items/{{.Review.Reopened}}">#{{.Review.Reopened}}</a></span>
+{{- else if .Review.Reviewed}} · <span class="label">reviewed by you</span>
+{{- end}}
+{{- end}}

@@ -117,7 +117,7 @@ func run(ctx context.Context, args []string, stderr io.Writer) error {
 	// own (fly.io) the runner asks for this rather than taking its own build for the loop's
 	// (docs/decisions/2026-10-23-loopd-on-fly.md).
 	bld := build.Current()
-	boardCfg := web.BoardConfig{SlackWorkspace: *slackWorkspace, Clock: clock.Real{}, Site: site}
+	boardCfg := web.BoardConfig{SlackWorkspace: *slackWorkspace, Clock: clock.Real{}, Site: site, LinkBase: *slackLink}
 	srv := &http.Server{
 		Addr:              *addr,
 		Handler:           handler(st, toks, log, boardCfg, bld),
