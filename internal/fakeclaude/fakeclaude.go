@@ -124,6 +124,9 @@ const (
 	// a change outside the conflict resolution.
 	MergeMain      = "merge_main"
 	MergeMainExtra = "merge_main_extra"
+	// SandboxStubs is good in a worktree where Claude Code's Bash sandbox left its empty
+	// mount-point stubs (.bashrc, .mcp.json, .claude/settings.json, ...) at the root (#34).
+	SandboxStubs = "sandbox_stubs"
 	// PartOne is good, with a PR titled "part 1 of 3" (a PR that does only part of the ask, #353).
 	PartOne = "part_one"
 
@@ -552,6 +555,12 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 
 	// The common path: a change, committed on the item's branch (a resumed run finds it there).
 	// After a bounce, the review's notes are in .loop/review/: address them in a new commit.
+	if scenario == SandboxStubs {
+		// The sandbox makes these, not the agent: no tool call.
+		for _, p := range []string{".bashrc", ".gitconfig", ".mcp.json", ".vscode", ".claude/settings.json", ".claude/skills"} {
+			f.appendRaw(p, "")
+		}
+	}
 	reviewed := ""
 	resumed := strings.TrimSpace(git(f.cwd, "rev-list", "--count", "origin/"+base+"..HEAD")) != "0"
 	if scenario == NoChange && resumed {

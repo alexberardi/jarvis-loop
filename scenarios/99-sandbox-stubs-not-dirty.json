@@ -1,0 +1,17 @@
+{
+  "name": "sandbox-stubs-not-dirty",
+  "about": "Claude Code's Bash sandbox leaves empty mount-point stubs (.bashrc, .mcp.json, .vscode, .claude/settings.json, ...) at the worktree root. The runner's info/exclude hides them, so a build that commits its work and leaves the stubs is not refused for uncommitted changes: the PR opens (#34).",
+  "stages": ["build"],
+  "steps": [
+    {"do": "add", "item": "a", "via": "slack", "title": "a feature", "text": "[demo] a feature"},
+    {"do": "triage", "item": "a"},
+    {"do": "script", "item": "a", "play": "sandbox_stubs"},
+    {"do": "runner", "claims": "a"},
+    {"do": "runner_idle"}
+  ],
+  "expect": {
+    "stage": {"a": "review"},
+    "events": [{"item": "a", "kind": "advanced", "outcome": "pr_opened", "actor": "runner"}],
+    "no_events": [{"item": "a", "kind": "advanced", "outcome": "failed"}]
+  }
+}
