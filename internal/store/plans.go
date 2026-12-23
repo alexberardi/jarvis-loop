@@ -344,11 +344,13 @@ func planDocs(q interface {
 type PlanApproved struct {
 	Plan  pipeline.Plan   `json:"plan"`
 	Items []pipeline.Item `json:"items"`
+	// SpecItem is the docs item a brief's approval filed (pipeline.SpecDocsItem; 0: none).
+	SpecItem int64 `json:"spec_item,omitempty"`
 }
 
 // ApprovePlan is the user approving a plan's brief or blueprint, bound to the sha256 of the
-// version they saw (pipeline.ApplyPlanApprove). The brief's approval queues engineering's first
-// turn; the blueprint's runs the hand-off in the same transaction: one item per piece, the
+// version they saw (pipeline.ApplyPlanApprove). The brief's approval files the spec docs item
+// (pipeline.SpecDocsItem) and queues engineering's first turn; the blueprint's runs the hand-off in the same transaction: one item per piece, the
 // dependencies mapped from piece numbers to the new ids, plan → split. A refusal files nothing.
 func (s *Store) ApprovePlan(ctx context.Context, actor string, id int64, kind, sha, words string) (PlanApproved, error) {
 	var out PlanApproved
@@ -379,8 +381,16 @@ func (s *Store) ApprovePlan(ctx context.Context, actor string, id int64, kind, s
 			return err
 		}
 		out.Plan = a.Plan
-		if err := s.planEvent(tx, id, actor, "plan_approved", p.Stage, a.Plan.Stage,
-			map[string]any{"kind": kind, "version": a.Doc.Version, "sha256": a.Doc.SHA256, "words": strings.TrimSpace(words)}); err != nil {
+		data := map[string]any{"kind": kind, "version": a.Doc.Version, "sha256": a.Doc.SHA256, "words": strings.TrimSpace(words)}
+		if kind == pipeline.DocBrief {
+			if it, ok := pipeline.SpecDocsItem(a.Plan, a.Doc, now.In(usageZone()).Format("2006-01-02"), now); ok {
+				if err := s.insertItem(tx, "loopd", &it); err != nil {
+					return err
+				}
+				out.SpecItem, data["spec_item"] = it.ID, it.ID
+			}
+		}
+		if err := s.planEvent(tx, id, actor, "plan_approved", p.Stage, a.Plan.Stage, data); err != nil {
 			return err
 		}
 		if kind == pipeline.DocBrief {

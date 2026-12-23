@@ -16,6 +16,6 @@
   ],
   "expect": {
     "plans": {"p": {"stage": "blueprint", "items": 0, "docs": {"blueprint": 1}, "last_turn": "done"}},
-    "no_events": [{"kind": "created"}, {"kind": "split"}]
+    "no_events": [{"kind": "created", "actor": "user"}, {"kind": "split"}]
   }
 }

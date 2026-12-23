@@ -395,3 +395,32 @@ func TestChooseWork(t *testing.T) {
 		})
 	}
 }
+
+func TestSpecDocsItem(t *testing.T) {
+	now := time.Unix(100, 0).UTC()
+	p := Plan{ID: 7, Title: "Pantry list", Priority: "P2", Stage: PlanBlueprint, Repos: []string{"alexberardi/jarvis-server", "alexberardi/jarvis-loop"}}
+	doc := PlanDoc{Kind: DocBrief, Version: 3, SHA256: "abcdef0123456789"}
+	it, ok := SpecDocsItem(p, doc, "2026-12-22", now)
+	if !ok {
+		t.Fatal("no item")
+	}
+	if it.Source != SourcePlan || it.PlanID != 7 || it.PlanPiece != 0 || it.Priority != "P2" || it.Repo != "alexberardi/jarvis-server" ||
+		it.Feature != "pantry-list" || it.Builder != BuilderClaude || it.Stage != Triage {
+		t.Errorf("item %+v", it)
+	}
+	for _, s := range []string{"Spec and decisions: Pantry list"} {
+		if it.Title != s {
+			t.Errorf("title %q", it.Title)
+		}
+	}
+	for _, s := range []string{"brief v3", "abcdef0", "`.loop/context/brief.md`", "docs/decisions/2026-12-22-pantry-list.md", "pantry-list.md", "Decisions"} {
+		if !strings.Contains(it.Ask, s) {
+			t.Errorf("ask lacks %q: %s", s, it.Ask)
+		}
+	}
+	// A plan with no repo has nowhere to put the docs: no item.
+	p.Repos = nil
+	if _, ok := SpecDocsItem(p, doc, "2026-12-22", now); ok {
+		t.Error("an item for a plan with no repo")
+	}
+}

@@ -19,18 +19,21 @@
                    {"plan": "p", "stage": "engineering", "file": "argv.json", "no_text": "--resume"}]},
     {"do": "plan_approve", "plan": "p", "doc": "blueprint", "text": "go"},
     {"do": "expect", "plans": {"p": {"stage": "split", "items": 3, "turn": "none"}}},
-    {"do": "plan_items", "plan": "p", "pieces": ["p1", "p2", "p3"]},
+    {"do": "plan_items", "plan": "p", "spec": "s", "pieces": ["p1", "p2", "p3"]},
     {"do": "expect", "stage": {"p1": "triage", "p2": "triage", "p3": "triage"},
      "repo": {"p1": "sandbox/demo", "p2": "sandbox/demo", "p3": "sandbox/demo"},
      "depends_on": {"p1": [], "p2": ["p1"], "p3": ["p1"]}},
+    {"do": "script", "item": "s", "for": "triage", "play": "triage_question"},
+    {"do": "runner", "claims": "s"},
+    {"do": "runner_idle"},
     {"do": "script", "item": "p1", "for": "triage", "play": "triage_question"},
     {"do": "runner", "claims": "p1"},
     {"do": "runner_idle"},
-    {"do": "expect", "stage": {"p1": "needs_you", "p2": "triage", "p3": "triage"}},
+    {"do": "expect", "stage": {"s": "needs_you", "p1": "needs_you", "p2": "triage", "p3": "triage"}},
     {"do": "runner", "claims": "none"}
   ],
   "expect": {
     "plans": {"p": {"stage": "split", "items": 3}},
-    "agent_runs": {"product": 1, "engineering": 1, "triage": 1}
+    "agent_runs": {"product": 1, "engineering": 1, "triage": 2}
   }
 }

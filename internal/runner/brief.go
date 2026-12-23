@@ -428,7 +428,12 @@ func Brief(stage string, it Item, r RunInfo) string {
 		for i, f := range r.PlanDocs {
 			docs[i] = "`" + f + "`"
 		}
-		fmt.Fprintf(&b, "- **This item is piece %d of plan P%d.** Your piece is in the ask; the plan's whole approved documents are in %s, for the sections your piece points at (a table, the rules, the names). Read them there; do not ask the user for what they contain.\n", r.PlanPiece, r.PlanID, strings.Join(docs, " and "))
+		if r.PlanPiece == 0 {
+			// The spec docs item a brief's approval filed (pipeline.SpecDocsItem): no piece, the brief is its source.
+			fmt.Fprintf(&b, "- **This item is the spec docs of plan P%d.** Its ask says what to write; the brief the user approved is in `.loop/context/brief.md`. Copy its decisions as the user worded them; do not ask the user for what it contains.\n", r.PlanID)
+		} else {
+			fmt.Fprintf(&b, "- **This item is piece %d of plan P%d.** Your piece is in the ask; the plan's whole approved documents are in %s, for the sections your piece points at (a table, the rules, the names). Read them there; do not ask the user for what they contain.\n", r.PlanPiece, r.PlanID, strings.Join(docs, " and "))
+		}
 	}
 	if r.Goal != "" {
 		approved := "approved by the user"

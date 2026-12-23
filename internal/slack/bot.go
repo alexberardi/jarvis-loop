@@ -355,7 +355,7 @@ func (b *Bot) urgentFinding(ctx context.Context, d store.Detail, ts string) {
 
 func (b *Bot) hint(id int64) string {
 	if b.c.LinkBase != "" {
-		return fmt.Sprintf("%s/items/%d", b.c.LinkBase, id)
+		return fmt.Sprintf("%s/board/items/%d", b.c.LinkBase, id) // the board page: /items/N is the API, which takes a bearer token
 	}
 	return fmt.Sprintf("loop show %d", id)
 }

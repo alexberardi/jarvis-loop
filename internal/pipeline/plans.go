@@ -599,3 +599,35 @@ func PlanItems(p Plan, pieces []Piece, configured []string, now time.Time) ([]It
 	}
 	return out, nil
 }
+
+// SpecDocsItem is the docs item a brief's approval files in the plan's first repo: the approved
+// brief as the repo's spec doc and its Decisions table as a docs/decisions file dated date (the
+// user's local day), through the usual triage → build → review → land. The build reads the brief
+// from .loop/context/brief.md (the plan's approved version), so the ask names it, not copies it.
+// false when the plan has no repo yet: there is nowhere to put the docs.
+func SpecDocsItem(p Plan, brief PlanDoc, date string, now time.Time) (Item, bool) {
+	if len(p.Repos) == 0 {
+		return Item{}, false
+	}
+	slug := FeatureSlug(p.Title)
+	ask := fmt.Sprintf("The spec docs of plan P%d (%s): the user approved brief v%d (sha256 %s), which is in "+
+		"`.loop/context/brief.md`. Add it to this repo as the feature's spec doc, `%s.md` where the repo keeps its specs "+
+		"(its CLAUDE.md says where; `docs/specs/` when it does not), with a status line saying it is specified and not built. "+
+		"Put its Decisions table, in the user's words as the brief has them (a decision the user deferred stays marked as the agent's call), "+
+		"in `docs/decisions/%s-%s.md`, in the repo's decision format, linking the spec. Docs only: change no code. "+
+		"The engineering blueprint is written in parallel and does not wait on this item.",
+		p.ID, p.Title, brief.Version, short7sha(brief.SHA256), slug, date, slug)
+	it, err := NewItem("Spec and decisions: "+p.Title, ask, p.Repos[0], p.Priority, "user", now)
+	if err != nil {
+		return Item{}, false // the plan's priority was checked when it was made
+	}
+	it.Source, it.PlanID, it.Builder, it.Feature = SourcePlan, p.ID, BuilderClaude, slug
+	return it, true
+}
+
+func short7sha(s string) string {
+	if len(s) > 7 {
+		return s[:7]
+	}
+	return s
+}
