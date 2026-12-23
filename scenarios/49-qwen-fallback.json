@@ -1,6 +1,6 @@
 {
   "name": "qwen-fallback",
-  "about": "The qwen builder's failures (docs/decisions/2026-10-19-qwen-routing.md): a qwen item's first build fails the runner's verify (the stand-in node-mobile's \"mobile shots\"): it goes back to build counting a bounce and one failed qwen build, and the next build resumes the qwen session with -s. That one fails verify too: the second bounce sends the item to the user as any item's, and loopd turns its builder to claude for the rest (event builder_fallback, reason failed_twice; the card shows builder: claude). After the user's answer, with verify passing, the build runs claude -p (no -s, no opencode), reports builder claude, and the item goes on. The thread says the needs-you once, then one line for the switch.",
+  "about": "The qwen builder's failures (docs/decisions/2026-10-19-qwen-routing.md): a qwen item's first build fails the runner's verify (the stand-in node-mobile's \"mobile shots\"): it goes back to build counting a bounce and one failed qwen build, and the next build resumes the qwen session with -s. That one fails verify too: the second bounce sends the item to the user as any item's, and loopd turns its builder to claude for the rest (event builder_fallback, reason failed_twice; the card shows builder: claude). After the user's answer, with verify passing, the build runs claude -p (no -s, no opencode), reports builder claude, and the item goes on. The thread says the needs-you once, then one line for the switch. The brief's approval also filed the plan's spec docs item (s, #1, item #27), which a triage question parks first.",
   "qwen": true,
   "steps": [
     {
@@ -38,9 +38,23 @@
     {
       "do": "plan_items",
       "plan": "p",
+      "spec": "s",
       "pieces": [
         "a"
       ]
+    },
+    {
+      "do": "script",
+      "item": "s",
+      "for": "triage",
+      "play": "triage_question"
+    },
+    {
+      "do": "runner",
+      "claims": "s"
+    },
+    {
+      "do": "runner_idle"
     },
     {
       "do": "triage",

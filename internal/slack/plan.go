@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -273,6 +274,19 @@ func (b *Bot) describePlan(e store.Event, d store.PlanDetail) (Message, bool) {
 		kind := str(e.Data, "kind")
 		text = fmt.Sprintf("%s v%d approved by %s → %s.", capitalize(kind), eventInt(e.Data, "version"), who(e.Actor), e.To)
 		if kind == pipeline.DocBrief {
+			if id := eventInt(e.Data, "spec_item"); id > 0 && len(p.Repos) > 0 {
+				switch {
+				case e.Data["spec_item_kept"] == true:
+					text += fmt.Sprintf(" %s, still in triage, adds the spec and its decisions to %s from this version.",
+						b.itemLink(id), Escape(p.Repos[0]))
+				case e.Data["spec_item_update"] == true:
+					text += fmt.Sprintf(" Filed %s to update the spec and its decisions in %s through review and land.",
+						b.itemLink(id), Escape(p.Repos[0]))
+				default:
+					text += fmt.Sprintf(" Filed %s to add the spec and its decisions to %s through review and land.",
+						b.itemLink(id), Escape(p.Repos[0]))
+				}
+			}
 			text += " The engineering agent writes the blueprint next."
 		}
 	case "split":
@@ -283,7 +297,9 @@ func (b *Bot) describePlan(e store.Event, d store.PlanDetail) (Message, bool) {
 			text += ": '" + b.planField(w, 300, p.ID) + "'"
 		}
 		text += "."
-		if len(d.Items) > 0 {
+		if id := eventInt(e.Data, "spec_item_dropped"); id > 0 {
+			text += fmt.Sprintf(" Its spec docs item %s is dropped too.", b.itemLink(id))
+		} else if len(d.Items) > 0 {
 			text += " The items it filed stay."
 		}
 	case "plan_done":
@@ -336,18 +352,28 @@ func (b *Bot) readyMessage(d store.PlanDetail, t pipeline.PlanTurn, reply string
 	}}, true
 }
 
-// splitMessage lists the items the blueprint's hand-off filed.
+// splitMessage lists the items the blueprint's hand-off filed (not the brief's spec docs item,
+// piece 0), each linked to its board page when loopd has a LinkBase.
 func (b *Bot) splitMessage(d store.PlanDetail) Message {
+	items := slices.DeleteFunc(slices.Clone(d.Items), func(it store.PlanItem) bool { return it.Piece == 0 })
 	var sb strings.Builder
-	fmt.Fprintf(&sb, "Filed %d items from the blueprint (their threads are in <#%s>):", len(d.Items), ChannelLoop)
-	for _, it := range d.Items {
-		fmt.Fprintf(&sb, "\n• #%d %s", it.ID, b.planField(it.Title, 200, d.Plan.ID))
+	fmt.Fprintf(&sb, "Filed %d items from the blueprint; they are on the board, in triage (their threads are in <#%s>):", len(items), ChannelLoop)
+	for _, it := range items {
+		fmt.Fprintf(&sb, "\n• %s %s", b.itemLink(it.ID), b.planField(it.Title, 200, d.Plan.ID))
 		if len(it.DependsOn) > 0 {
 			sb.WriteString(" (after " + itemRefs(it.DependsOn) + ")")
 		}
 	}
 	text := sb.String()
 	return Message{Text: text, Blocks: []map[string]any{section(text)}}
+}
+
+// itemLink is "#N", linked to the item's board page when loopd has a LinkBase.
+func (b *Bot) itemLink(id int64) string {
+	if b.c.LinkBase == "" {
+		return fmt.Sprintf("#%d", id)
+	}
+	return fmt.Sprintf("<%s/board/items/%d|#%d>", b.c.LinkBase, id, id)
 }
 
 func capitalize(s string) string {

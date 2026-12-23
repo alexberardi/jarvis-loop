@@ -207,6 +207,8 @@ type Step struct {
 	Version     int      `json:"version,omitempty"`
 	Refused     string   `json:"refused,omitempty"`
 	Pieces      []string `json:"pieces,omitempty"`
+	// plan_items: Spec names the brief's spec docs item (piece 0), as Pieces name the pieces.
+	Spec string `json:"spec,omitempty"`
 	// plan_turn: Scenarios are the acceptance scenarios the turn drafts for the plan's feature.
 	// goal_approve: the user approves Goal's scenarios as they are now (or the list named by Sha),
 	// making the numbers in Manual manual; with Refused it must be refused (a regexp on the error).

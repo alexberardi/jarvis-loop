@@ -20,7 +20,7 @@ import (
 // PlanMatch checks a plan.
 type PlanMatch struct {
 	Stage string `json:"stage,omitempty"`
-	// Items is how many items its hand-off filed.
+	// Items is how many items its hand-off filed (not the brief's spec docs item).
 	Items *int `json:"items,omitempty"`
 	// Turn is whose turn it is: "you", "agent", or "none" (not in a conversation).
 	Turn string `json:"turn,omitempty"`
@@ -95,14 +95,25 @@ func (p *player) planStep(st Step) error {
 		if err := user.do("GET", fmt.Sprintf("/plans/%d", id), nil, &d); err != nil {
 			return err
 		}
-		if len(d.Items) != len(st.Pieces) {
-			return fmt.Errorf("plan %s filed %d items, want %d", st.Plan, len(d.Items), len(st.Pieces))
+		pieces := handOffItems(d.Items)
+		if len(pieces) != len(st.Pieces) {
+			return fmt.Errorf("plan %s filed %d items, want %d", st.Plan, len(pieces), len(st.Pieces))
+		}
+		if st.Spec != "" {
+			i := slices.IndexFunc(d.Items, func(it store.PlanItem) bool { return it.Piece == 0 })
+			if i < 0 {
+				return fmt.Errorf("plan %s filed no spec docs item", st.Plan)
+			}
+			if _, dup := p.items[st.Spec]; dup {
+				return fmt.Errorf("item %q named twice", st.Spec)
+			}
+			p.items[st.Spec] = itemRef{id: d.Items[i].ID, title: d.Items[i].Title}
 		}
 		for i, alias := range st.Pieces {
 			if _, dup := p.items[alias]; dup {
 				return fmt.Errorf("item %q named twice", alias)
 			}
-			it := d.Items[i]
+			it := pieces[i]
 			if it.Piece != i+1 {
 				return fmt.Errorf("plan %s's item #%d is piece %d, want %d", st.Plan, it.ID, it.Piece, i+1)
 			}
@@ -178,8 +189,8 @@ func (p *player) planProblems(e Expect) []string {
 		if m.Stage != "" && string(d.Plan.Stage) != m.Stage {
 			add("plan %s is %s, want %s", alias, d.Plan.Stage, m.Stage)
 		}
-		if m.Items != nil && len(d.Items) != *m.Items {
-			add("plan %s filed %d items, want %d", alias, len(d.Items), *m.Items)
+		if n := len(handOffItems(d.Items)); m.Items != nil && n != *m.Items {
+			add("plan %s filed %d items, want %d", alias, n, *m.Items)
 		}
 		if m.Turn != "" {
 			got := d.Turn
@@ -303,4 +314,10 @@ func (p *player) planSlack(st Step) error {
 	}
 	_, err = p.s.Slack.Reply(user, slack.ChannelPlan, thread, st.Text)
 	return err
+}
+
+// handOffItems are a plan's items from its blueprint's pieces, without the brief's spec docs item
+// (piece 0).
+func handOffItems(items []store.PlanItem) []store.PlanItem {
+	return slices.DeleteFunc(slices.Clone(items), func(it store.PlanItem) bool { return it.Piece == 0 })
 }

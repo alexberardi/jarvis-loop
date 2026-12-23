@@ -122,7 +122,7 @@ func TestPlanRoutes(t *testing.T) {
 	}
 	var detail store.PlanDetail
 	e.do(runnerTok, "GET", "/plans/1", nil, http.StatusOK, &detail)
-	if len(detail.Items) != 2 || len(detail.Turns) != 3 || len(detail.Docs) != 3 || detail.Docs[0].Markdown != "" {
+	if len(detail.Items) != 3 || detail.Items[0].Piece != 0 || len(detail.Turns) != 3 || len(detail.Docs) != 3 || detail.Docs[0].Markdown != "" {
 		t.Fatalf("detail %+v", detail)
 	}
 

@@ -285,7 +285,9 @@ func TestPlanApprovalsWaitAndBindToTheVersion(t *testing.T) {
 	if d := e.plan(1); d.Plan.Stage != pipeline.PlanBlueprint || d.Plan.BriefApproved != 2 {
 		t.Fatalf("after approving v2: %+v", d.Plan)
 	}
-	if posts := only(t, cs, "chat.postMessage"); len(posts) != 2 || !strings.Contains(allText(posts[1]), "Brief v2 approved by you → blueprint.") {
+	// It files the spec docs item (#1, with its own #loop thread) and names it in the plan's thread.
+	if posts := only(t, cs, "chat.postMessage"); len(posts) != 3 || !strings.Contains(allText(posts[2]),
+		"Brief v2 approved by you → blueprint. Filed #1 to add the spec and its decisions to alexberardi/jarvis-loop through review and land.") {
 		t.Fatalf("approved line %+v", posts)
 	}
 	e.turn(1, pipeline.TurnResult{Reply: "Blueprint ready.", Blueprint: planBlueprint, Ready: true})
@@ -303,18 +305,18 @@ func TestPlanApprovalsWaitAndBindToTheVersion(t *testing.T) {
 			split = allText(c)
 		}
 	}
-	if !strings.Contains(split, "#1 Table") || !strings.Contains(split, "#2 API (after #1)") {
+	if !strings.Contains(split, "#2 Table") || !strings.Contains(split, "#3 API (after #2)") || strings.Contains(split, "Spec and decisions") {
 		t.Fatalf("split message %q", split)
 	}
-	if d := e.plan(1); d.Plan.Stage != pipeline.PlanSplit || len(d.Items) != 2 {
+	if d := e.plan(1); d.Plan.Stage != pipeline.PlanSplit || len(d.Items) != 3 {
 		t.Fatalf("after the blueprint: %+v", d.Plan)
 	}
 	// /loop show names the builder its piece said, claude when it said none.
-	if out := e.command(other, "show 1"); !strings.Contains(out, " · builder qwen") {
-		t.Fatalf("show 1 %q", out)
-	}
-	if out := e.command(other, "show 2"); !strings.Contains(out, " · builder claude") {
+	if out := e.command(other, "show 2"); !strings.Contains(out, " · builder qwen") {
 		t.Fatalf("show 2 %q", out)
+	}
+	if out := e.command(other, "show 3"); !strings.Contains(out, " · builder claude") {
+		t.Fatalf("show 3 %q", out)
 	}
 }
 
@@ -397,6 +399,24 @@ func TestPlanLinksToItsPage(t *testing.T) {
 	}
 }
 
+// With a LinkBase, the split message links each piece's item to its board page and leaves the
+// spec docs item (piece 0) out: the brief's approval named it already.
+func TestPlanSplitLinksItsItems(t *testing.T) {
+	e := newPlanEnv(t)
+	e.b.c.LinkBase = "https://loop.example"
+	d := store.PlanDetail{Plan: pipeline.Plan{ID: 4}, Items: []store.PlanItem{
+		{ID: 7, Title: "Spec and decisions: Pantry", Piece: 0},
+		{ID: 8, Title: "Table", Piece: 1},
+		{ID: 9, Title: "API", Piece: 2, DependsOn: []int64{8}},
+	}}
+	got := e.b.splitMessage(d).Text
+	want := "Filed 2 items from the blueprint; they are on the board, in triage (their threads are in <#" + ChannelLoop + ">):" +
+		"\n• <https://loop.example/board/items/8|#8> Table\n• <https://loop.example/board/items/9|#9> API (after #8)"
+	if got != want {
+		t.Fatalf("split message\n got %q\nwant %q", got, want)
+	}
+}
+
 func TestPlanReplyAfterTheConversationEnded(t *testing.T) {
 	e := newPlanEnv(t)
 	top := e.planMsg(Approver, "", "a pantry list")
@@ -438,5 +458,28 @@ func TestPlanReadyLinksTheCritique(t *testing.T) {
 	e.turn(1, pipeline.TurnResult{Reply: "Still ready.", Ready: true})
 	if text := allText(only(t, e.calls(), "chat.postMessage")[0]); strings.Contains(text, "critique") {
 		t.Fatalf("a critique link with no critique: %s", text)
+	}
+}
+
+// A re-approved brief names the spec item it kept or the update it filed; a plan dropped before
+// its split names the spec item it dropped.
+func TestPlanSpecItemLines(t *testing.T) {
+	e := newPlanEnv(t)
+	d := store.PlanDetail{Plan: pipeline.Plan{ID: 4, Repos: []string{"alexberardi/jarvis-loop"}}}
+	for _, tc := range []struct {
+		ev   store.Event
+		want string
+	}{
+		{store.Event{Kind: "plan_approved", Actor: "user:x", To: "blueprint", Data: map[string]any{"kind": "brief", "version": 2.0, "spec_item": 7.0, "spec_item_kept": true}},
+			"#7, still in triage, adds the spec and its decisions to alexberardi/jarvis-loop from this version."},
+		{store.Event{Kind: "plan_approved", Actor: "user:x", To: "blueprint", Data: map[string]any{"kind": "brief", "version": 3.0, "spec_item": 9.0, "spec_item_update": true}},
+			"Filed #9 to update the spec and its decisions in alexberardi/jarvis-loop through review and land."},
+		{store.Event{Kind: "plan_dropped", Actor: "user:x", Data: map[string]any{"spec_item_dropped": 7.0}},
+			"Its spec docs item #7 is dropped too."},
+	} {
+		m, ok := e.b.describePlan(tc.ev, d)
+		if !ok || !strings.Contains(m.Text, tc.want) {
+			t.Errorf("%s: %q, want it to contain %q", tc.ev.Kind, m.Text, tc.want)
+		}
 	}
 }

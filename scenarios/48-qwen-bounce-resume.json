@@ -1,6 +1,6 @@
 {
   "name": "qwen-bounce-resume",
-  "about": "The qwen builder (docs/decisions/2026-10-16-qwen-builder.md, the strike rule since docs/decisions/2026-10-19-qwen-routing.md): an item whose plan piece names builder qwen builds with OpenCode (the fake claude called as `opencode run`), not claude: its config points at the runner's own proxy on loopback, which adds the app headers the fake jarvisd slot wants (the agent's side holds no key). loopd keeps the run's OpenCode session. Review bounces qwen's PR once: loopd turns the item's builder to claude at once (event builder_fallback, reason review_bounce, one line in the thread) and drops the session; the next build is claude -p (no opencode, no -s), review approves, land merges. The card shows builder: claude.",
+  "about": "The qwen builder (docs/decisions/2026-10-16-qwen-builder.md, the strike rule since docs/decisions/2026-10-19-qwen-routing.md): an item whose plan piece names builder qwen builds with OpenCode (the fake claude called as `opencode run`), not claude: its config points at the runner's own proxy on loopback, which adds the app headers the fake jarvisd slot wants (the agent's side holds no key). loopd keeps the run's OpenCode session. Review bounces qwen's PR once: loopd turns the item's builder to claude at once (event builder_fallback, reason review_bounce, one line in the thread) and drops the session; the next build is claude -p (no opencode, no -s), review approves, land merges. The card shows builder: claude. The brief's approval also filed the plan's spec docs item (s, #1, item #27), which a triage question parks first.",
   "qwen": true,
   "steps": [
     {
@@ -38,9 +38,23 @@
     {
       "do": "plan_items",
       "plan": "p",
+      "spec": "s",
       "pieces": [
         "a"
       ]
+    },
+    {
+      "do": "script",
+      "item": "s",
+      "for": "triage",
+      "play": "triage_question"
+    },
+    {
+      "do": "runner",
+      "claims": "s"
+    },
+    {
+      "do": "runner_idle"
     },
     {
       "do": "triage",
