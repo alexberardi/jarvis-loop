@@ -1,6 +1,7 @@
 package pipeline
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -144,7 +145,7 @@ func TestApplyReopen(t *testing.T) {
 	it.Repo, it.PR = "alexberardi/jarvis-node-mobile", 12
 	_, err := ApplyReopen(it, "   ")
 	wantCode(t, err, CodeMissingField)
-	for _, s := range []Stage{Triage, Build, Review, Land, NeedsYou, Held, Done, Closed} {
+	for _, s := range []Stage{Triage, Build, Review, Land, NeedsYou, Held, Closed} {
 		_, err := ApplyReopen(item(s), "broken")
 		wantCode(t, err, CodeWrongStage)
 	}
@@ -152,6 +153,13 @@ func TestApplyReopen(t *testing.T) {
 	wantCode(t, err, "")
 	if tr.From != QA || tr.To != Done || tr.Item.Stage != Done || tr.Kind != "reopened" || tr.Data["words"] != "the button is still tiny" {
 		t.Fatalf("reopen: %+v", tr)
+	}
+	d := item(Done)
+	d.Verify = DoneVerified
+	tr, err = ApplyReopen(d, "wrong screen")
+	wantCode(t, err, "")
+	if tr.From != Done || tr.To != Done || tr.Item.Verify != DoneFailed || tr.Item.VerifyReason != "reopened by the user" || tr.Kind != "reopened" {
+		t.Fatalf("reopen done: %+v", tr)
 	}
 
 	it.Feature = "pantry"
@@ -163,9 +171,37 @@ func TestApplyReopen(t *testing.T) {
 	if n.Ask != "the button is still tiny" || !strings.Contains(n.Title, "#7") || !strings.Contains(n.Title, "the button is still tiny") {
 		t.Fatalf("reopened item text: %q / %q", n.Title, n.Ask)
 	}
+	n, _ = NewReopen(it, "wrong screen\n\nQA video: /board/items/1/evidence/2", t0)
+	if n.Title != fmt.Sprintf("Reopen #%d: wrong screen", it.ID) || n.Ask != "wrong screen\n\nQA video: /board/items/1/evidence/2" {
+		t.Fatalf("multi-line reopen: %q / %q", n.Title, n.Ask)
+	}
 	long, _ := NewReopen(it, strings.Repeat("x", 500), t0)
 	if len(long.Title) > 120 {
 		t.Fatalf("title not clipped: %d", len(long.Title))
+	}
+}
+
+func TestApplyReviewed(t *testing.T) {
+	for _, s := range []Stage{QA, Triage} {
+		_, err := ApplyReviewed(item(s))
+		wantCode(t, err, CodeWrongStage)
+	}
+	d := item(Done)
+	d.Verify, d.VerifyReason = DoneVerified, "QA verified by agent"
+	tr, err := ApplyReviewed(d)
+	wantCode(t, err, "")
+	if tr.Kind != KindReviewed || tr.From != Done || tr.To != Done || tr.Item.Verify != DoneVerified || tr.Item.VerifyReason != "QA verified by agent" {
+		t.Fatalf("reviewed verified: %+v", tr)
+	}
+	d.Verify, d.VerifyReason = DoneUnproven, ""
+	tr, _ = ApplyReviewed(d)
+	if tr.Item.Verify != DoneVerified || tr.Item.VerifyReason != "verified by the user" {
+		t.Fatalf("reviewed unproven: %+v", tr)
+	}
+	d.Verify = DoneFailed
+	tr, _ = ApplyReviewed(d)
+	if tr.Item.Verify != DoneFailed {
+		t.Fatalf("reviewed failed: %+v", tr)
 	}
 }
 

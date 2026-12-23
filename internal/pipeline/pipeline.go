@@ -915,19 +915,21 @@ func ApplyVerified(it Item, words string) (Transition, error) {
 	return Transition{Item: it, From: QA, To: Done, Kind: "verified", Data: map[string]any{"words": words}}, nil
 }
 
-// ApplyReopen is the user's check of a merged item failing: qa → done, and the caller files a new
-// item (NewReopen) with the user's words as its ask. The merged work is not undone.
+// ApplyReopen is the user's check of a merged item failing: a qa item moves to done, a done item
+// stays done, and the caller files a new item (NewReopen) with the user's words as its ask. The
+// merged work is not undone.
 func ApplyReopen(it Item, words string) (Transition, error) {
-	if it.Stage != QA {
-		return Transition{}, errf(CodeWrongStage, "item is %s, not qa", it.Stage)
+	if it.Stage != QA && it.Stage != Done {
+		return Transition{}, errf(CodeWrongStage, "item is %s, not qa or done", it.Stage)
 	}
 	words = strings.TrimSpace(words)
 	if words == "" {
 		return Transition{}, errf(CodeMissingField, "say what is wrong: the words are the new item's ask")
 	}
+	from := it.Stage
 	it.Stage, it.AwaitingDeploy = Done, false
 	it.Verify, it.VerifyReason = DoneFailed, "reopened by the user"
-	return Transition{Item: it, From: QA, To: Done, Kind: "reopened", Data: map[string]any{"words": words}}, nil
+	return Transition{Item: it, From: from, To: Done, Kind: "reopened", Data: map[string]any{"words": words}}, nil
 }
 
 // ApplyDeployed is a runner reporting that a loop build containing the item's merge commit is
@@ -947,11 +949,27 @@ func ApplyDeployed(it Item, revision string) (Transition, error) {
 // ReopenPriority is a reopened item's priority: something merged is broken.
 const ReopenPriority = "P2"
 
+// KindReviewed is the user's "As expected" on a done item's QA video (the board's review page).
+const KindReviewed = "reviewed"
+
+// ApplyReviewed is the user's "As expected" on a done item: it is marked reviewed, and verified
+// when it was not yet; a failed item stays failed (its follow-up stands).
+func ApplyReviewed(it Item) (Transition, error) {
+	if it.Stage != Done {
+		return Transition{}, errf(CodeWrongStage, "item is %s, not done", it.Stage)
+	}
+	if it.Verify != DoneVerified && it.Verify != DoneFailed {
+		it.Verify, it.VerifyReason = DoneVerified, "verified by the user"
+	}
+	return Transition{Item: it, From: Done, To: Done, Kind: KindReviewed, Data: map[string]any{"verify": it.Verify}}, nil
+}
+
 // NewReopen is the item a Reopen files: P2, the same repo, the user's words as the ask, linked to
 // the qa item, in its feature.
 func NewReopen(it Item, words string, now time.Time) (Item, error) {
 	words = strings.TrimSpace(words)
-	title := fmt.Sprintf("Reopen #%d: %s", it.ID, strings.Join(strings.Fields(words), " "))
+	first, _, _ := strings.Cut(words, "\n")
+	title := fmt.Sprintf("Reopen #%d: %s", it.ID, strings.Join(strings.Fields(first), " "))
 	if r := []rune(title); len(r) > 100 {
 		title = string(r[:99]) + "…"
 	}

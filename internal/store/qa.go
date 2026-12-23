@@ -21,7 +21,12 @@ func (s *Store) Verified(ctx context.Context, actor string, id int64, words stri
 	})
 }
 
-// Reopen is the user's check of a qa item failing: in one transaction it files a new P2 item with
+// Reviewed is the user's "As expected" on a done item (pipeline.ApplyReviewed): event reviewed.
+func (s *Store) Reviewed(ctx context.Context, actor string, id int64) (pipeline.Item, error) {
+	return s.human(ctx, actor, id, "reviewed", pipeline.ApplyReviewed)
+}
+
+// Reopen is the user's check of a qa or done item failing: in one transaction it files a new P2 item with
 // the words as its ask, linked by reopen_of, and moves the qa item to done (event reopened, with
 // the new item's id), and flags the open items that depend on it (dependency_reopened). It returns
 // both.
@@ -53,8 +58,8 @@ func (s *Store) reopenTx(tx *sql.Tx, actor string, it pipeline.Item, tr pipeline
 	if err != nil {
 		return old, filed, err
 	}
-	if tr.From == pipeline.Done {
-		n.Priority = pipeline.DoneProofReopenPriority // a done item's proof failed (doneproof.go)
+	if tr.Kind == pipeline.KindDoneFailed {
+		n.Priority = pipeline.DoneProofReopenPriority // a done item's proof failed (doneproof.go); the user's reopen of a done item stays P2
 	}
 	if err := s.insertItem(tx, actor, &n); err != nil {
 		return old, filed, err

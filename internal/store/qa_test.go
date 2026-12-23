@@ -2,6 +2,8 @@ package store
 
 import (
 	"context"
+	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/alexberardi/jarvis-loop/internal/pipeline"
@@ -100,9 +102,6 @@ func TestReopen(t *testing.T) {
 	if ev := lastEvent(t, s, n.ID, "created"); ev == nil || ev.Data["reopen_of"] != float64(it.ID) || ev.Data["priority"] != "P2" {
 		t.Fatalf("created event: %+v", ev)
 	}
-	if _, _, err := s.Reopen(ctx, user, it.ID, "again"); code(err) != pipeline.CodeWrongStage {
-		t.Fatalf("reopen a done item: %v", err)
-	}
 	// An item that is not in qa files nothing.
 	other := add(t, s, "open", "")
 	if _, _, err := s.Reopen(ctx, user, other.ID, "x"); code(err) != pipeline.CodeWrongStage {
@@ -155,5 +154,57 @@ func TestMergedAwaitsDeployThenDeployed(t *testing.T) {
 	}
 	if _, err := s.Verified(ctx, user, it.ID, ""); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestReviewed(t *testing.T) {
+	s, _ := open(t)
+	ctx := context.Background()
+	it := toMerged(t, s, runner, nil, nil)
+	got, err := s.Reviewed(ctx, user, it.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Stage != pipeline.Done || got.Verify != pipeline.DoneVerified || got.VerifyReason != "verified by the user" {
+		t.Fatalf("reviewed: %+v", got)
+	}
+	if lastEvent(t, s, it.ID, "reviewed") == nil {
+		t.Fatal("no reviewed event")
+	}
+
+	v := toMerged(t, s, runner, nil, nil)
+	exec(t, s, "UPDATE items SET verify = 'verified', verify_reason = 'QA verified by agent' WHERE id = ?", v.ID)
+	got, err = s.Reviewed(ctx, user, v.ID)
+	if err != nil || got.VerifyReason != "QA verified by agent" {
+		t.Fatalf("reviewed verified: %+v %v", got, err)
+	}
+
+	o := add(t, s, "open", "")
+	if _, err := s.Reviewed(ctx, user, o.ID); code(err) != pipeline.CodeWrongStage {
+		t.Fatalf("reviewed open item: %v", err)
+	}
+}
+
+func TestReopenDoneItem(t *testing.T) {
+	s, _ := open(t)
+	ctx := context.Background()
+	it := toMerged(t, s, runner, nil, nil)
+	old, filed, err := s.Reopen(ctx, user, it.ID, "wrong screen\n\nQA video: /board/items/1/evidence/2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if old.Stage != pipeline.Done || old.Verify != pipeline.DoneFailed || old.VerifyReason != fmt.Sprintf("reopened by the user (filed #%d)", filed.ID) {
+		t.Fatalf("old: %+v", old)
+	}
+	if filed.Priority != "P2" || filed.ReopenOf != it.ID || filed.Title != fmt.Sprintf("Reopen #%d: wrong screen", it.ID) || !strings.Contains(filed.Ask, "evidence/2") {
+		t.Fatalf("filed: %+v", filed)
+	}
+	if _, _, err := s.Reopen(ctx, user, it.ID, "  "); code(err) != pipeline.CodeMissingField {
+		t.Fatalf("empty words: %v", err)
+	}
+
+	s2, clk := open(t)
+	if _, f := failDone(t, s2, clk); f.Priority != "P1" {
+		t.Fatalf("failed proof's reopen: %s", f.Priority)
 	}
 }
