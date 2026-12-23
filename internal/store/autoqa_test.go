@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"io"
 	"slices"
 	"strconv"
@@ -395,5 +396,62 @@ func TestRetryQAAfterDone(t *testing.T) {
 	}
 	if _, err := s.OrchRetryQA(ctx, "orchestrator:t", it.ID, 0, "r"); err == nil {
 		t.Fatal("the orchestrator's retry_qa without after")
+	}
+}
+
+// The orchestrator's retry_qa is once per item per fix, and only for a qa item whose QA ran out
+// (review of #53): a second one with the same after, already done or landed since, is refused, so
+// it cannot loop resets; a queued item or one handed to the user for a person is refused too.
+func TestOrchRetryQAOnce(t *testing.T) {
+	s, _ := open(t)
+	ctx := context.Background()
+	// after already done: once, then refused.
+	it := gaveUp(t, s)
+	done := toMerged(t, s, runner, nil, nil)
+	if _, err := s.OrchRetryQA(ctx, "orchestrator:t", it.ID, done.ID, "the lane was fixed"); err != nil {
+		t.Fatal(err)
+	}
+	d, _ := s.GetItem(ctx, it.ID) // its QA runs out again
+	d.Item.QAUser = pipeline.QAOrchestrator
+	saveTestItem(t, s, d.Item)
+	if _, err := s.OrchRetryQA(ctx, "orchestrator:t", it.ID, done.ID, "again"); code(err) != pipeline.CodeInvalidField {
+		t.Fatalf("a second retry_qa with the same after: %v", err)
+	}
+	// after not done yet: wait, land, reset; then the same after is refused once QA ran out again.
+	it2 := gaveUp(t, s)
+	fix := toMerged(t, s, runner, nil, map[string]string{"needs_qa": "true"})
+	if got, err := s.OrchRetryQA(ctx, "orchestrator:t", it2.ID, fix.ID, "waits on the fix"); err != nil || got.QAWaitOn != fix.ID {
+		t.Fatalf("wait: %+v %v", got, err)
+	}
+	if _, err := s.Verified(ctx, "user:alex", fix.ID, "the lane works"); err != nil {
+		t.Fatal(err)
+	}
+	d, _ = s.GetItem(ctx, it2.ID) // its QA runs out again
+	d.Item.QAUser = pipeline.QAGaveUp
+	saveTestItem(t, s, d.Item)
+	if _, err := s.OrchRetryQA(ctx, "orchestrator:t", it2.ID, fix.ID, "again"); code(err) != pipeline.CodeInvalidField {
+		t.Fatalf("retry_qa with an after that already re-queued it: %v", err)
+	}
+	// The user's retry-qa stays unlimited.
+	if _, err := s.RetryQA(ctx, "user:alex", it.ID, done.ID, "by hand"); err != nil {
+		t.Fatal(err)
+	}
+	// Still queued (qa_user "") or the user's for a person: refused.
+	queued := toMerged(t, s, runner, nil, map[string]string{"needs_qa": "true"})
+	if _, err := s.OrchRetryQA(ctx, "orchestrator:t", queued.ID, done.ID, "r"); code(err) != pipeline.CodeWrongStage {
+		t.Fatalf("retry_qa of a queued item: %v", err)
+	}
+	d, _ = s.GetItem(ctx, queued.ID)
+	d.Item.QAUser, d.Item.Question = "by_ear", "the voice"
+	saveTestItem(t, s, d.Item)
+	if _, err := s.OrchRetryQA(ctx, "orchestrator:t", queued.ID, done.ID, "r"); code(err) != pipeline.CodeWrongStage {
+		t.Fatalf("retry_qa of an item that needs a person: %v", err)
+	}
+}
+
+func saveTestItem(t *testing.T, s *Store, it pipeline.Item) {
+	t.Helper()
+	if err := s.tx(context.Background(), func(tx *sql.Tx) error { return saveItem(tx, it) }); err != nil {
+		t.Fatal(err)
 	}
 }
