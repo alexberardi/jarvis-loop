@@ -31,7 +31,10 @@ answer first.") only when loopd would act.
 | `verify_flake` | the item is with the user after the runner's verify failed | rebuild with notes to re-run verify | once per head sha | `loop rebuild N --notes "…"` |
 | `bounce_limit` | the item is with the user after a review bounce | rebuild with the latest review notes (the question) | once per item per night (23:00 to 23:00) | `loop rebuild N --notes "…"` |
 | `scope_choice` | a `deferred` part is given | answer with the recommendation; file `deferred` as a P3 item (`Deferred from #N: …`) | none beyond the item moving on | `loop drop <P3>`, then `loop rebuild N --notes "…"` |
-| `ticket_limit` | the ticket is against the loop's own repo (`jarvis-loop`) | the 24-hour cap is 10 instead of 5 at night | 10 | `loop drop <ticket>` |
+| ~~`ticket_limit`~~ | ~~the ticket is against the loop's own repo (`jarvis-loop`)~~ | ~~the 24-hour cap is 10 instead of 5 at night~~ | ~~10~~ | ~~`loop drop <ticket>`~~ |
+
+**Superseded 2026-12-23** ([no add cap](2026-12-23-no-add-cap.md)): the orchestrator's add cap is
+gone, day and night, and `ticket_limit` with it.
 
 "The PR's paths cannot reach the failing scenario" and "the review notes are concrete must-fix
 items" are the orchestrator's judgement, recorded as its reason; loopd checks only what it can.

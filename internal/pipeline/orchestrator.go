@@ -12,7 +12,7 @@ import (
 
 // Error codes of the orchestrator's refused actions.
 const (
-	// CodeLimit is an action past one of its limits (answers per head, adds per day, the third
+	// CodeLimit is an action past one of its limits (answers per head, the third
 	// failure on a head, agents up).
 	CodeLimit = "limit"
 	// CodeTooSoon is an action inside its waiting time (a retry's backoff, the escalation rate);
@@ -40,7 +40,6 @@ var planCite = regexp.MustCompile(`\bP\d+ (brief|blueprint)\b`)
 // Limits of the orchestrator's actions.
 const (
 	OrchAnswersPerHead = 2
-	OrchAddsPerDay     = 5
 	OrchFailuresToAsk  = 3 // the failure on one head that is escalated instead of retried
 	OrchEscalateEvery  = 10 * time.Minute
 )

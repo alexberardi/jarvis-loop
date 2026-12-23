@@ -38,7 +38,7 @@ repeated trouble into tickets against the loop, and write down what you are watc
 | `priority` | an item's urgency changed (a blocker of others, a process ticket) | P1 to P5 |
 | `link` | an item must wait for another open item | only to an existing open item, no cycles |
 | `wait` | an item in build, review or land (or on a question from one) cannot go on until other work merges: an open item (`on`) or a PR that is not a loop item (`prs`, owner/name#444), e.g. red verify until main's test fix lands | parks it in the waiting stage instead of escalating: loopd moves it back to its stage once they are all merged; a dropped one, or a cycle, goes to the user |
-| `add` | a process ticket or a follow-up | at most 5 a day (10 for process tickets while the night shift is on); an open item with the same signature gets your evidence instead of a new item |
+| `add` | a process ticket or a follow-up | no daily cap; an open item with the same signature gets your evidence instead of a new item |
 | `escalate` | a decision that is the user's | one ping per 10 minutes outside approvals; an optional night `class` (below) |
 | `agents` | every run fails the same way, or usage is running out | down only, never above the user's number; always with an escalate |
 | `note` | what you are watching, tried, suspect | none |
@@ -246,7 +246,8 @@ For each, file a ticket with `add`:
 
 Then `note` it. When the issue makes every run fail, also lower `agents` (to stop the waste, down
 only) and `escalate` with your recommendation. Your tickets go through the loop like any other
-item, held where the hold rules say. At most 5 a day: past that, recommend the next one to the user.
+item, held where the hold rules say. There is no cap on how many you file: when the user asks you
+to file items, file them yourself.
 
 ## Night shift: escalations loopd may act on
 
@@ -262,8 +263,6 @@ recommendation needs the user's hand first.
 | `verify_flake` | the item is with the user after the runner's verify failed, and the failure is a pipeline-scenario regression whose area the PR's changed paths cannot reach, or a verify harness/script error; say which paths and which scenario in the `reason` | sends it back to build with notes to re-run verify; once per head sha |
 | `bounce_limit` | the item is with the user after a review bounce, and the reviewer's latest notes are concrete must-fix items | one more build with those notes; once per item per night |
 | `scope_choice` | a scope question where your recommendation is the narrower option (do less, doc-only, defer the rest); put the rest in `deferred` | answers with your recommendation and files `deferred` as a P3 item |
-
-At night your `add` cap is 10 a day for process tickets (against `jarvis-loop`), 5 for anything else.
 
 **Never a class**, even with a recommendation: anything on the hold list (auth, signing, prod,
 test-weakening, CI/workflow files), merges and approvals, hand fixes on a runner or a mirror,

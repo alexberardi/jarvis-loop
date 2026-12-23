@@ -32,6 +32,8 @@ func (s *Store) loadControl(q interface {
 		if err := json.Unmarshal([]byte(classesOff), &c.NightClassesOff); err != nil {
 			return c, err
 		}
+		// A class since removed (ticket_limit, #33) would make every later SetControl invalid.
+		c.NightClassesOff = slices.DeleteFunc(c.NightClassesOff, func(x string) bool { return !slices.Contains(pipeline.NightClasses, x) })
 	}
 	c.PaceNormalSet, c.PaceNormalUntil = nanoTime(liftSet), nanoTime(liftUntil)
 	c.Stopped, c.RegressionNightly = stopped != 0, nightly != 0

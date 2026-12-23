@@ -286,7 +286,7 @@ func TestCLIBudgetAndUsage(t *testing.T) {
 	if out := c.ok(userTok, "night"); out != "night shift: off, off now · classes off: none\n" {
 		t.Fatalf("night: %q", out)
 	}
-	if out := c.ok(userTok, "night", "auto", "--classes-off", "scope_choice,ticket_limit"); out != "night shift: auto, off now until 23:00 · classes off: scope_choice, ticket_limit\n" {
+	if out := c.ok(userTok, "night", "auto", "--classes-off", "bounce_limit,scope_choice"); out != "night shift: auto, off now until 23:00 · classes off: bounce_limit, scope_choice\n" {
 		t.Fatalf("night auto: %q", out)
 	}
 	if out := c.ok(userTok, "night", "on", "--classes-off", "none"); out != "night shift: on, on now · classes off: none\n" {
