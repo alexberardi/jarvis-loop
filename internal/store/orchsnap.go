@@ -39,6 +39,9 @@ type OrchSnapItem struct {
 	ReopenedDeps []ReopenedDependency `json:"reopened_deps,omitempty"`
 	// A waiting item's: what it waits on (items and PRs not merged yet), the stage it goes back
 	// to, and its PRs.
+	// Unmoved is the seconds since it last moved, when the watchdog judges it stalled (past
+	// pipeline.UnmovedAfter; store.unmovedSince), else 0.
+	Unmoved int64 `json:"unmoved_seconds,omitempty"`
 	// Stuck is set when it stayed in its work stage past pipeline.StuckAfter.
 	Stuck       *Stuck            `json:"stuck,omitempty"`
 	WaitsOn     string            `json:"waits_on,omitempty"`
@@ -129,6 +132,17 @@ type OrchSnapshot struct {
 	// Goals are the goals not done or dropped (goals.go): what each feature must show, and how far
 	// its items are. Approving one is the user's alone.
 	Goals []OrchSnapGoal `json:"goals"`
+	// Conversations are the conversations so far of the turn's message triggers (both sides, from
+	// loopd's events): what a reply like "yes, do that" refers to, whatever session the turn is in.
+	Conversations []OrchSnapConversation `json:"conversations"`
+}
+
+// OrchSnapConversation is one message trigger's conversation: its channel, the thread ("" for a
+// DM's recent history) and the lines, oldest first (OrchConversation).
+type OrchSnapConversation struct {
+	Channel  string         `json:"channel"`
+	ThreadTS string         `json:"thread_ts,omitempty"`
+	Lines    []OrchConvLine `json:"lines"`
 }
 
 // OrchSnapGoal is a goal as the orchestrator and the brief see it: its status, how many scenarios
@@ -164,7 +178,7 @@ const (
 func (s *Store) OrchSnapshot(ctx context.Context) (OrchSnapshot, error) {
 	now := s.clock.Now()
 	snap := OrchSnapshot{At: now, Day: s.orchDay(now), Items: []OrchSnapItem{}, Runners: []OrchSnapRunner{},
-		Triggered: []OrchSnapTriggered{}, Escalations: []Event{}, Replies: []Event{}}
+		Triggered: []OrchSnapTriggered{}, Escalations: []Event{}, Replies: []Event{}, Conversations: []OrchSnapConversation{}}
 	ctl, err := s.loadControl(s.r)
 	if err != nil {
 		return snap, err
@@ -247,8 +261,16 @@ func (s *Store) OrchSnapshot(ctx context.Context) (OrchSnapshot, error) {
 	if err != nil {
 		return snap, err
 	}
+	unmoved, err := s.unmovedSince(s.r, now)
+	if err != nil {
+		return snap, err
+	}
 	for _, it := range open {
-		snap.Items = append(snap.Items, OrchSnapItem{ID: it.ID, Title: it.Title, Repo: it.Repo, Priority: it.Priority, Stage: string(it.Stage),
+		var still int64
+		if since, ok := unmoved[it.ID]; ok {
+			still = int64(now.Sub(since) / time.Second)
+		}
+		snap.Items = append(snap.Items, OrchSnapItem{Unmoved: still, ID: it.ID, Title: it.Title, Repo: it.Repo, Priority: it.Priority, Stage: string(it.Stage),
 			Leased: leased[it.ID], DependsOn: it.DependsOn, WaitingOn: waitingOn(it, deps), BounceCount: it.BounceCount,
 			AgeInStage: int64(now.Sub(it.UpdatedAt) / time.Second), Question: it.Question, HoldReason: it.HoldReason, PR: it.PR, HeadSHA: it.HeadSHA, Resources: it.Resources,
 			Unservable: flagged[it.ID], ReopenedDeps: reopened[it.ID]})
@@ -318,6 +340,25 @@ func (s *Store) OrchSnapshot(ctx context.Context) (OrchSnapshot, error) {
 				}
 			}
 			snap.Triggered = append(snap.Triggered, trig)
+		}
+		// A thread's conversation is that thread; a DM message outside a thread gets the DM's.
+		convSeen := map[string]bool{}
+		for _, tr := range snap.Turn.Triggers {
+			if tr.Reason != pipeline.TriggerMessage || tr.Channel == "" {
+				continue
+			}
+			thread := tr.ReplyThread()
+			if tr.ThreadTS == "" && strings.HasPrefix(tr.Channel, "D") {
+				thread = ""
+			}
+			if k := tr.Channel + "/" + thread; !convSeen[k] {
+				convSeen[k] = true
+				lines, err := s.OrchConversation(ctx, tr.Channel, thread)
+				if err != nil {
+					return snap, err
+				}
+				snap.Conversations = append(snap.Conversations, OrchSnapConversation{Channel: tr.Channel, ThreadTS: thread, Lines: lines})
+			}
 		}
 	}
 

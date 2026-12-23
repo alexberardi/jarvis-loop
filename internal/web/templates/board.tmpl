@@ -220,6 +220,7 @@
 {{- if .Builder}}<span class="label">builder: {{.Builder}}</span>{{end}}
 {{- if and .Unservable (not .ClaimedBy)}}<span class="label">{{unservable .Unservable}}</span>{{end}}
 {{- range .Waits}}<span class="label">waiting on {{.}}</span>{{end}}
+{{- if .Unmoved}}<span class="label">unmoved for {{.Unmoved}}h</span>{{end}}
 {{- with .SecondOpinion}}<span class="label" title="Gemini's findings; Claude agreed with {{.Agreed}} of {{.Judged}} judged">Gemini {{.Findings}} · {{.Agreed}} agreed</span>{{end}}
 </div>
 {{- if .Reason}}

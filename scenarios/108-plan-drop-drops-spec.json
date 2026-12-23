@@ -1,0 +1,20 @@
+{
+  "name": "plan-drop-drops-spec",
+  "about": "Item #27: approving a brief files the spec docs item; dropping the plan at blueprint (before its split) drops that item too, so no spec lands for a feature the user dropped, and the thread says so.",
+  "stages": ["plan"],
+  "steps": [
+    {"do": "plan", "plan": "p", "title": "Pantry list", "priority": "P2", "text": "a pantry list"},
+    {"do": "runner", "claims": "p"},
+    {"do": "runner_idle"},
+    {"do": "plan_approve", "plan": "p", "doc": "brief"},
+    {"do": "plan_items", "plan": "p", "spec": "s", "pieces": []},
+    {"do": "expect", "stage": {"s": "triage"}},
+    {"do": "command", "as": "approver", "text": "drop P1 not now", "answer": "^P1 dropped\\.$"}
+  ],
+  "expect": {
+    "plans": {"p": {"stage": "dropped"}},
+    "stage": {"s": "closed"},
+    "events": [{"plan": "p", "kind": "plan_dropped", "actor": "approver", "data": {"spec_item_dropped": "^1$"}, "count": 1},
+               {"item": "s", "kind": "dropped", "actor": "approver", "data": {"words": "^its plan P1 was dropped$"}, "count": 1}]
+  }
+}

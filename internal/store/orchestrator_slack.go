@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"strings"
+	"time"
 
 	"github.com/alexberardi/jarvis-loop/internal/pipeline"
 )
@@ -91,6 +92,60 @@ func (s *Store) OrchMessages(ctx context.Context, since int64, limit int) ([]Eve
 		return nil, err
 	}
 	return scanEvents(rows)
+}
+
+// OrchConvDM is how many of a DM's latest entries (within 24 hours) a message outside a thread
+// sees; OrchConvThread caps a thread's.
+const (
+	OrchConvDM     = 20
+	OrchConvThread = 50
+)
+
+// OrchConvLine is one entry of a conversation with the orchestrator: From is "you" (the
+// approver), "orchestrator" (its reply) or the Slack user id of someone else.
+type OrchConvLine struct {
+	At   time.Time `json:"at"`
+	From string    `json:"from"`
+	Text string    `json:"text"`
+}
+
+// OrchConversation is the conversation so far in channel, oldest first: with thread, that
+// thread's messages to the orchestrator and its replies there (the last OrchConvThread); without
+// one, the channel's (a DM's) last OrchConvDM within 24 hours, threads included. A new turn (or a
+// new day's session) reads it from the snapshot, so it never loses what it said.
+func (s *Store) OrchConversation(ctx context.Context, channel, thread string) ([]OrchConvLine, error) {
+	q := `SELECT ` + eventCols + ` FROM events WHERE kind IN (?, ?) AND json_extract(data, '$.channel') = ?`
+	args := []any{KindOrchMessage, KindOrchReply, channel}
+	limit := OrchConvThread
+	if thread != "" {
+		q += ` AND (json_extract(data, '$.thread_ts') = ? OR json_extract(data, '$.ts') = ?)`
+		args = append(args, thread, thread)
+	} else {
+		q += ` AND at > ?`
+		args = append(args, s.clock.Now().Add(-24*time.Hour).UnixNano())
+		limit = OrchConvDM
+	}
+	rows, err := s.r.QueryContext(ctx, q+` ORDER BY id DESC LIMIT ?`, append(args, limit)...)
+	if err != nil {
+		return nil, err
+	}
+	evs, err := scanEvents(rows)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]OrchConvLine, 0, len(evs))
+	for i := len(evs) - 1; i >= 0; i-- {
+		e := evs[i]
+		text, _ := e.Data["text"].(string)
+		from := "orchestrator"
+		if e.Kind == KindOrchMessage {
+			if from, _ = e.Data["user"].(string); e.Data["approver"] == true {
+				from = "you"
+			}
+		}
+		out = append(out, OrchConvLine{At: e.At, From: from, Text: text})
+	}
+	return out, nil
 }
 
 // OrchReply records the orchestrator's answer in a Slack thread (or a DM), with its reason when it

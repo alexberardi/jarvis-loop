@@ -566,12 +566,23 @@ func TestOrchestratorLines(t *testing.T) {
 			"Orchestrator: saw this again — again on #9."},
 		{store.Event{Kind: "refused", Data: map[string]any{"action": "approve", "message": "forbidden"}},
 			"Orchestrator: tried to approve; refused: forbidden"},
+		// #25: the fixes it applied itself for a stall read "Unstuck: …".
+		{store.Event{Kind: pipeline.KindResources, Data: map[string]any{"from": []any{"emulator", "macos"}, "to": []any{"emulator"}, "unstuck": true, "reason": "no runner has both"}},
+			"Unstuck: resources emulator, macos → emulator, which a runner offers — no runner has both."},
+		{store.Event{Kind: pipeline.KindKept, To: "build", Data: map[string]any{"after": float64(dep), "unstuck": true, "reason": "#9 was closed"}},
+			"Unstuck: kept it going without the closed dependency → build, now after #1 the dependency — #9 was closed."},
+		{store.Event{Kind: "rebuild", To: "build", Data: map[string]any{"cause": "red_main", "unstuck": true, "reason": "main is green again"}},
+			"Unstuck: sent it back to build (red main) — main is green again."},
 	} {
 		c.ev.ItemID, c.ev.Actor = id, orchActor
 		m, ok := e.b.describe(e.ctx, c.ev, store.Detail{Item: it})
 		if !ok || m.Text != c.want {
 			t.Errorf("%s: got %q, want %q", c.ev.Kind, m.Text, c.want)
 		}
+	}
+	// The watchdog's own note posts nothing: the orchestrator's fix or escalation says it.
+	if m, ok := e.b.describe(e.ctx, store.Event{ItemID: id, Actor: "loopd", Kind: store.KindUnmoved, From: "build", To: "build"}, store.Detail{Item: it}); ok {
+		t.Errorf("an unmoved event posts %q", m.Text)
 	}
 	via := map[string]any{"via": orchActor, "words": "drop #2"}
 	m, _ := e.b.describe(e.ctx, store.Event{ItemID: id, Actor: actorPrefix + Approver, Kind: "dropped", Data: via}, store.Detail{Item: it})

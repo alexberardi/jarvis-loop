@@ -355,7 +355,7 @@ func (b *Bot) urgentFinding(ctx context.Context, d store.Detail, ts string) {
 
 func (b *Bot) hint(id int64) string {
 	if b.c.LinkBase != "" {
-		return fmt.Sprintf("%s/items/%d", b.c.LinkBase, id)
+		return fmt.Sprintf("%s/board/items/%d", b.c.LinkBase, id) // the board page: /items/N is the API, which takes a bearer token
 	}
 	return fmt.Sprintf("loop show %d", id)
 }
@@ -681,6 +681,9 @@ func (b *Bot) describe(ctx context.Context, e store.Event, d store.Detail) (Mess
 	case str(e.Data, "night_shift") != "":
 		return Message{}, false // its night_action event says it, with the undo
 	}
+	if e.Kind == store.KindUnmoved {
+		return Message{}, false // the watchdog's look: the orchestrator's fix or escalation says it (#25)
+	}
 	if strings.HasPrefix(e.Actor, orchestratorPrefix) {
 		return Message{Text: b.orchestratorLine(ctx, e)}, true
 	}
@@ -869,6 +872,10 @@ func (b *Bot) describe(ctx context.Context, e store.Event, d store.Detail) (Mess
 		text = fmt.Sprintf("Land re-ran the failed CI jobs on `%s` once (%s): the failure may be flaky.", short(str(e.Data, "head_sha")), f("jobs", 200))
 	case "main_ci":
 		text = b.mainCILine(ctx, e, id)
+	case store.KindRedMainSeen:
+		n, _ := e.Data["item"].(float64)
+		text = fmt.Sprintf("Seen on %s: its verify %s failed these on main too (base `%s`); it went on to its PR.",
+			b.refID(ctx, int64(n)), f("steps", 200), short(str(e.Data, "base_sha")))
 	case "dropped":
 		text = "Dropped by " + by
 		if w := str(e.Data, "words"); w != "" {
@@ -989,11 +996,30 @@ func (b *Bot) orchestratorLine(ctx context.Context, e store.Event) string {
 		}
 	case "refused":
 		return fmt.Sprintf("Orchestrator: tried to %s; refused: %s", Escape(str(e.Data, "action")), f("message", 300))
+	case pipeline.KindResources:
+		list := func(k string) string {
+			if l := listOf(e.Data, k); len(l) > 0 {
+				return Escape(strings.Join(l, ", "))
+			}
+			return "none"
+		}
+		what = fmt.Sprintf("resources %s → %s, which a runner offers", list("from"), list("to"))
+	case pipeline.KindKept:
+		what = "kept it going without the closed dependency → " + Escape(e.To)
+		if after, ok := e.Data["after"].(float64); ok {
+			what += ", now after " + b.refID(ctx, int64(after))
+		}
+	case "rebuild":
+		what = fmt.Sprintf("sent it back to build (%s)", strings.ReplaceAll(Escape(str(e.Data, "cause")), "_", " "))
 	default:
 		what = Escape(e.Kind)
 	}
 	if r := f("reason", 400); r != "" {
 		what += " — " + r
+	}
+	if e.Data["unstuck"] == true {
+		// #25: a fix the orchestrator applied itself for a stall.
+		return "Unstuck: " + what + "."
 	}
 	return "Orchestrator: " + what + "."
 }

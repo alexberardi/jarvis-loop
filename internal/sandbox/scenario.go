@@ -207,6 +207,8 @@ type Step struct {
 	Version     int      `json:"version,omitempty"`
 	Refused     string   `json:"refused,omitempty"`
 	Pieces      []string `json:"pieces,omitempty"`
+	// plan_items: Spec names the brief's spec docs item (piece 0), as Pieces name the pieces.
+	Spec string `json:"spec,omitempty"`
 	// plan_turn: Scenarios are the acceptance scenarios the turn drafts for the plan's feature.
 	// goal_approve: the user approves Goal's scenarios as they are now (or the list named by Sha),
 	// making the numbers in Manual manual; with Refused it must be refused (a regexp on the error).
@@ -800,16 +802,19 @@ func (p *player) step(st Step) error {
 	case "verify":
 		// How the stand-in node-mobile's "mobile shots" verify step (or, flaky and regressed, the
 		// demo's pipeline step) goes from now on.
-		f, m, pm := filepath.Join(s.Dir, VerifyFailFile), filepath.Join(s.Dir, VerifyMaskedMarker), filepath.Join(s.Dir, PipelineVerifyMode)
-		for _, p := range []string{f, m, pm} {
+		f, m, pm, red := filepath.Join(s.Dir, VerifyFailFile), filepath.Join(s.Dir, VerifyMaskedMarker), filepath.Join(s.Dir, PipelineVerifyMode), filepath.Join(s.Dir, VerifyRedMainFile)
+		for _, p := range []string{f, m, pm, red} {
 			if err := os.Remove(p); err != nil && !os.IsNotExist(err) {
 				return err
 			}
 		}
 		switch st.Outcome {
-		case "fail", "masked":
-			if st.Outcome == "masked" {
+		case "fail", "masked", "fails_on_main":
+			switch st.Outcome {
+			case "masked":
 				f = m
+			case "fails_on_main":
+				f = red
 			}
 			if err := os.MkdirAll(filepath.Dir(f), 0o755); err != nil {
 				return err
@@ -820,7 +825,7 @@ func (p *player) step(st Step) error {
 		case "pass":
 			return nil
 		}
-		return fmt.Errorf("verify outcome %q: use pass, fail, masked, flaky or regressed", st.Outcome)
+		return fmt.Errorf("verify outcome %q: use pass, fail, masked, fails_on_main, flaky or regressed", st.Outcome)
 	case "github":
 		if st.RefuseMerges != nil {
 			s.GitHub.RefuseMerges(*st.RefuseMerges)

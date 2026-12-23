@@ -136,7 +136,8 @@ func TestCheckNightSetting(t *testing.T) {
 	}{
 		{"auto", nil, ""},
 		{"", nil, ""},
-		{"on", []string{ClassScopeChoice, ClassTicketLimit}, ""},
+		{"on", []string{ClassScopeChoice, ClassBounceLimit}, ""},
+		{"auto", []string{"ticket_limit"}, CodeInvalidField}, // removed with the add cap (#33)
 		{"sometimes", nil, CodeInvalidField},
 		{"auto", []string{"merges"}, CodeInvalidField},
 	}
@@ -157,7 +158,7 @@ func TestCheckEscalationClass(t *testing.T) {
 		{"scope with the rest", ClassScopeChoice, "doc-only", "the code change", ""},
 		{"scope without the rest", ClassScopeChoice, "doc-only", " ", CodeMissingField},
 		{"no recommendation", ClassBounceLimit, "", "", CodeMissingField},
-		{"ticket limit is a cap", ClassTicketLimit, "file it", "", CodeInvalidField},
+		{"ticket limit is gone", "ticket_limit", "file it", "", CodeInvalidField},
 		{"unknown", "merge", "merge it", "", CodeInvalidField},
 		{"deferred without scope", ClassVerifyFlake, "re-run", "more", CodeInvalidField},
 	}
@@ -254,30 +255,5 @@ func TestDecideNight(t *testing.T) {
 				t.Fatalf("why %q, want it to say %q", why, c.why)
 			}
 		})
-	}
-}
-
-// The ticket cap rises to OrchAddsPerNight at night, for process tickets only.
-func TestOrchAddCap(t *testing.T) {
-	ny := newYork(t)
-	night, day := time.Date(2026, 10, 20, 2, 0, 0, 0, ny), time.Date(2026, 10, 20, 10, 0, 0, 0, ny)
-	on := NightSetting{Mode: NightAuto}
-	cases := []struct {
-		name    string
-		set     NightSetting
-		now     time.Time
-		process bool
-		want    int
-	}{
-		{"process at night", on, night, true, OrchAddsPerNight},
-		{"other at night", on, night, false, OrchAddsPerDay},
-		{"process in the day", on, day, true, OrchAddsPerDay},
-		{"night shift off", NightSetting{Mode: NightOff}, night, true, OrchAddsPerDay},
-		{"class off", NightSetting{Mode: NightAuto, ClassesOff: []string{ClassTicketLimit}}, night, true, OrchAddsPerDay},
-	}
-	for _, c := range cases {
-		if got := OrchAddCap(c.set, c.now, ny, c.process); got != c.want {
-			t.Errorf("%s: cap %d, want %d", c.name, got, c.want)
-		}
 	}
 }

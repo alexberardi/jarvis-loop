@@ -67,10 +67,13 @@ type pItem struct {
 	WaitingOn  []int64  `json:"waiting_on"`
 	AgeInStage int64    `json:"age_in_stage_seconds"`
 	Unservable []string `json:"unservable"`
+	HoldReason string   `json:"hold_reason"`
+	Unmoved    int64    `json:"unmoved_seconds"`
 }
 
 type pTrigger struct {
 	Reason   string `json:"reason"`
+	ItemID   int64  `json:"item_id"`
 	Text     string `json:"text"`
 	Channel  string `json:"channel"`
 	TS       string `json:"ts"`
@@ -91,8 +94,28 @@ type pSnapshot struct {
 		Item   pItem    `json:"item"`
 		Events []pEvent `json:"events"`
 	} `json:"triggered"`
-	Notebook    []pEvent `json:"notebook"`
-	Escalations []pEvent `json:"escalations"`
+	Notebook      []pEvent        `json:"notebook"`
+	Escalations   []pEvent        `json:"escalations"`
+	Conversations []pConversation `json:"conversations"`
+}
+
+type pConversation struct {
+	Channel  string `json:"channel"`
+	ThreadTS string `json:"thread_ts"`
+	Lines    []struct {
+		From string `json:"from"`
+		Text string `json:"text"`
+	} `json:"lines"`
+}
+
+// conversation is the snapshot's conversation for a message trigger: its thread, or the DM's.
+func (snap pSnapshot) conversation(tr pTrigger) *pConversation {
+	for i, c := range snap.Conversations {
+		if c.Channel == tr.Channel && (c.ThreadTS == tr.ThreadTS || tr.ThreadTS == "" && c.ThreadTS == tr.TS) {
+			return &snap.Conversations[i]
+		}
+	}
+	return nil
 }
 
 func act(kind string, kv ...any) map[string]any {
@@ -295,7 +318,7 @@ func personaActions(turn string, raw []byte) []any {
 			if tr.Reason != "message" || tr.Channel == "" {
 				continue
 			}
-			text, more := personaReply(tr, snap.Items)
+			text, more := personaReply(tr, snap.Items, snap.conversation(tr))
 			actions = append(actions, more...)
 			thread := tr.ThreadTS
 			if thread == "" {
@@ -305,11 +328,57 @@ func personaActions(turn string, raw []byte) []any {
 		}
 	}
 
+	// Self-unstick (#25, the skill's "Fixes you may apply yourself"): an unservable item whose
+	// resources a runner offers part of is narrowed to that part (the #14 case: emulator + macos,
+	// the devbox offers emulator).
+	narrowed := map[int64]bool{}
+	for _, it := range snap.Items {
+		if len(it.Unservable) == 0 || len(it.Resources) < 2 || it.Leased {
+			continue
+		}
+		var best []string
+		for _, r := range snap.Runners {
+			var part []string
+			for _, res := range it.Resources {
+				if slices.Contains(r.Capabilities, res) {
+					part = append(part, res)
+				}
+			}
+			if len(part) > len(best) && len(part) < len(it.Resources) {
+				best = part
+			}
+		}
+		if len(best) == 0 {
+			continue
+		}
+		narrowed[it.ID] = true
+		actions = append(actions, act("resources", "item_id", it.ID, "resources", best,
+			"reason", fmt.Sprintf("no runner offers %s; the work runs with %s, which a runner has", strings.Join(it.Unservable, " + "), strings.Join(best, ", "))))
+	}
+
+	// The watchdog's look at an unmoved item it cannot fix: one escalation naming the cause and
+	// the exact fix, never a bare "stuck".
+	if snap.Turn != nil {
+		for _, tr := range snap.Turn.Triggers {
+			if tr.Reason != "unmoved" || narrowed[tr.ItemID] || handledFix(actions, tr.ItemID) {
+				continue
+			}
+			for _, it := range snap.Items {
+				if it.ID != tr.ItemID {
+					continue
+				}
+				cause, fix := unmovedCause(it)
+				escalate(it.ID, fmt.Sprintf("it has not moved for %dh in %s: %s.", it.Unmoved/3600, it.Stage, cause), fix,
+					"the watchdog's look: no fix of mine applies")
+			}
+		}
+	}
+
 	// Ready but unclaimed: in a work stage for an hour, waiting on nothing, and no runner offers
 	// what it needs (land needs none of its resources).
 	work := map[string]bool{"triage": true, "build": true, "review": true}
 	for _, it := range snap.Items {
-		if !work[it.Stage] || it.Leased || len(it.WaitingOn) > 0 || it.AgeInStage < 3600 || len(it.Resources) == 0 {
+		if !work[it.Stage] || it.Leased || len(it.WaitingOn) > 0 || it.AgeInStage < 3600 || len(it.Resources) == 0 || narrowed[it.ID] {
 			continue
 		}
 		served := false
@@ -338,14 +407,67 @@ func personaActions(turn string, raw []byte) []any {
 	return actions
 }
 
+// handledFix says the turn already acts on item id (a fix, not a note or an escalation).
+func handledFix(actions []any, id int64) bool {
+	for _, a := range actions {
+		m := a.(map[string]any)
+		if m["item_id"] == id && m["action"] != "note" && m["action"] != "escalate" {
+			return true
+		}
+	}
+	return false
+}
+
+// unmovedCause is why an unmoved item does not move, and the exact fix (a recommendation, with
+// its because).
+func unmovedCause(it pItem) (cause, fix string) {
+	switch {
+	case it.Stage == "needs_you":
+		return "it waits on your answer to " + strconv.Quote(clipLine(it.Question, 200)),
+			fmt.Sprintf("Answer it: `loop answer %d \"…\"` (or Rebuild… with notes). Because the question is a product call, which is yours.", it.ID)
+	case it.Stage == "held":
+		return "it waits on your approval (" + clipLine(it.HoldReason, 200) + ")",
+			fmt.Sprintf("Approve it with the button in its thread, or `loop rebuild %d --notes \"…\"`. Because held merges are yours.", it.ID)
+	case len(it.Unservable) > 0:
+		return "no runner offers " + strings.Join(it.Unservable, " + "),
+			fmt.Sprintf("Add %s to a runner's `capabilities` in runner.json and restart it, or `loop resources %d <list|none>`. Because no live runner offers any part of it I could narrow to.", strings.Join(it.Unservable, ", "), it.ID)
+	}
+	return "it waits in the " + it.Stage + " queue and no runner claimed it",
+		"Check the runners in `loop brief` (one may be down or full). Because nothing about the item itself holds it."
+}
+
 var (
 	approveQ = regexp.MustCompile(`(?i)\bapprove #(\d+)`)
 	dropQ    = regexp.MustCompile(`(?i)\bdrop #(\d+)`)
+	wrongQ   = regexp.MustCompile(`(?i)what'?s (wrong|the issue) with #(\d+)`)
+	// yesQ is the approver saying yes to its recommendation (the skill's "A yes acts now").
+	yesQ       = regexp.MustCompile(`(?i)^\s*(yes|ok(ay)?|do it|go ahead)\b|are you going to do that`)
+	recommendQ = regexp.MustCompile("I recommend dropping it \\(`drop #(\\d+)`\\)")
 )
 
 // personaReply answers a message from the snapshot, and the actions it takes for it: only the
 // approver's words make it act, and an approval is the approver's button (ask_approval posts it).
-func personaReply(tr pTrigger, items []pItem) (string, []any) {
+func personaReply(tr pTrigger, items []pItem, conv *pConversation) (string, []any) {
+	if m := wrongQ.FindStringSubmatch(tr.Text); m != nil {
+		return fmt.Sprintf("#%s has had no work for a while and nothing waits on it: I recommend dropping it (`drop #%s`). Say yes and I will.", m[2], m[2]), nil
+	}
+	if yesQ.MatchString(tr.Text) && tr.Approver {
+		// What it recommended last in this conversation, whatever session said it.
+		var id string
+		if conv != nil {
+			for _, l := range conv.Lines {
+				if m := recommendQ.FindStringSubmatch(l.Text); l.From == "orchestrator" && m != nil {
+					id = m[1]
+				}
+			}
+		}
+		if id == "" {
+			return "I have no recommendation in this conversation to act on: what should I do?", nil
+		}
+		return fmt.Sprintf("Dropping #%s for you, as you said:", id),
+			[]any{act("for_user", "message", tr.Channel+"/"+tr.TS, "method", "POST", "path", "/items/"+id+"/drop",
+				"body", map[string]any{"words": tr.Text}, "reason", "you said yes to dropping #"+id)}
+	}
 	if m := approveQ.FindStringSubmatch(tr.Text); m != nil {
 		if !tr.Approver {
 			return "Only the approver can have me do that.", nil

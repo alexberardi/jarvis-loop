@@ -134,8 +134,21 @@ func TestPlanConversationAndHandoff(t *testing.T) {
 		t.Fatalf("after the stale approve: %+v %v", d.Plan, err)
 	}
 	a, err := s.ApprovePlan(ctx, user, p.ID, pipeline.DocBrief, latestSHA(t, s, p.ID, pipeline.DocBrief, 0), "ok")
-	if err != nil || a.Plan.Stage != pipeline.PlanBlueprint || a.Plan.BriefApproved != 2 || len(a.Items) != 0 {
+	if err != nil || a.Plan.Stage != pipeline.PlanBlueprint || a.Plan.BriefApproved != 2 || len(a.Items) != 0 || a.SpecItem == 0 {
 		t.Fatalf("approve: %+v %v", a, err)
+	}
+	// It files the spec docs item in the plan's repo: the brief as the spec, its decisions dated
+	// the user's local day.
+	spec, err := s.GetItem(ctx, a.SpecItem)
+	if err != nil || spec.Item.PlanID != p.ID || spec.Item.PlanPiece != 0 || spec.Item.Repo != planRepo || spec.Item.Source != pipeline.SourcePlan ||
+		!strings.Contains(spec.Item.Ask, "docs/decisions/2026-10-14-pantry-list.md") {
+		t.Fatalf("spec item %+v %v", spec.Item, err)
+	}
+	d, _ = s.GetPlan(ctx, p.ID)
+	if !slices.ContainsFunc(d.Events, func(e Event) bool {
+		return e.Kind == "plan_approved" && eventID(e.Data["spec_item"]) == a.SpecItem
+	}) {
+		t.Fatalf("no plan_approved event names the spec item: %+v", d.Events)
 	}
 
 	// Approving the brief queues engineering's first turn.
@@ -177,12 +190,12 @@ func TestPlanConversationAndHandoff(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, c := range cards {
-		if c.ID == ids[0] && c.Builder != "qwen" || c.ID == 1 && c.Builder != "" {
+		if c.ID == ids[0] && c.Builder != "qwen" || c.ID == 2 && c.Builder != "" {
 			t.Fatalf("card #%d builder %q", c.ID, c.Builder)
 		}
 	}
 	d, _ = s.GetPlan(ctx, p.ID)
-	if len(d.Items) != 3 || !hasEvent(d.Events, "split") {
+	if len(pieces(d.Items)) != 3 || !hasEvent(d.Events, "split") {
 		t.Fatalf("plan detail %+v", d)
 	}
 	// Only piece 1 (and the unrelated item) is claimable; a split plan has no turns to run.
@@ -200,8 +213,8 @@ func TestPlanConversationAndHandoff(t *testing.T) {
 		}
 		got = append(got, c.Item.ID)
 	}
-	if !slices.Equal(got, []int64{ids[0], 1}) {
-		t.Fatalf("claimed %v, want piece 1 (#%d, P2) then the unrelated #1", got, ids[0])
+	if !slices.Equal(got, []int64{1, ids[0], 2}) {
+		t.Fatalf("claimed %v, want the spec item #1 and piece 1 (#%d, both P2) then the unrelated #2", got, ids[0])
 	}
 	if _, err := s.PlanMessage(ctx, user, p.ID, "one more thing"); code(err) != pipeline.CodeWrongStage {
 		t.Fatalf("message to a split plan: %v", err)
@@ -233,15 +246,15 @@ func TestPlanBlueprintCycleFilesNothing(t *testing.T) {
 		t.Fatalf("turn %+v", turn)
 	}
 	d, err := s.GetPlan(ctx, p.ID)
-	if err != nil || d.Plan.Stage != pipeline.PlanBlueprint || d.Plan.EngineeringSession != "sess-e" || len(d.Items) != 0 ||
+	if err != nil || d.Plan.Stage != pipeline.PlanBlueprint || d.Plan.EngineeringSession != "sess-e" || len(pieces(d.Items)) != 0 ||
 		slices.ContainsFunc(d.Docs, func(x pipeline.PlanDoc) bool { return x.Kind == pipeline.DocBlueprint }) {
 		t.Fatalf("after the failed turn: %+v docs %+v items %v", d.Plan, d.Docs, d.Items)
 	}
 	if _, err := s.ApprovePlan(ctx, user, p.ID, pipeline.DocBlueprint, pipeline.DocSHA256(blueprintCycle), ""); code(err) != pipeline.CodeWrongStage {
 		t.Fatalf("approve with no blueprint: %v", err)
 	}
-	if rows, _ := s.ListItems(ctx, "", ""); len(rows) != 0 {
-		t.Fatalf("items filed: %+v", rows)
+	if rows, _ := s.ListItems(ctx, "", ""); len(rows) != 1 || !strings.HasPrefix(rows[0].Title, "Spec and decisions: ") {
+		t.Fatalf("items filed besides the spec item: %+v", rows)
 	}
 }
 
@@ -260,11 +273,11 @@ func TestPlanHandoffRefusalLeavesThePlan(t *testing.T) {
 		t.Fatalf("approve: %v", err)
 	}
 	d, _ := s.GetPlan(ctx, p.ID)
-	if d.Plan.Stage != pipeline.PlanBlueprint || len(d.Items) != 0 {
+	if d.Plan.Stage != pipeline.PlanBlueprint || len(pieces(d.Items)) != 0 {
 		t.Fatalf("plan %+v items %v", d.Plan, d.Items)
 	}
-	if rows, _ := s.ListItems(ctx, "", ""); len(rows) != 0 {
-		t.Fatalf("items filed: %+v", rows)
+	if rows, _ := s.ListItems(ctx, "", ""); len(rows) != 1 || !strings.HasPrefix(rows[0].Title, "Spec and decisions: ") {
+		t.Fatalf("items filed besides the spec item: %+v", rows)
 	}
 }
 
@@ -295,14 +308,14 @@ func TestPlanHandoffWaitsOnExistingItems(t *testing.T) {
 			t.Fatalf("approve with %q: %v", tc.dep, err)
 		}
 		d, _ := s.GetPlan(ctx, p.ID)
-		if d.Plan.Stage != pipeline.PlanBlueprint || len(d.Items) != 0 {
+		if d.Plan.Stage != pipeline.PlanBlueprint || len(pieces(d.Items)) != 0 {
 			t.Fatalf("plan %+v items %v", d.Plan, d.Items)
 		}
 		if _, err := s.DropPlan(ctx, user, p.ID, ""); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if rows, _ := s.ListItems(ctx, "", ""); len(rows) != 2 {
+	if rows, _ := s.ListItems(ctx, "", ""); len(rows) != 4 { // the two above and each plan's spec item
 		t.Fatalf("items filed: %+v", rows)
 	}
 
@@ -339,7 +352,7 @@ func TestPlanHandoffFailsAQueuedTurn(t *testing.T) {
 		t.Fatal(err)
 	}
 	d, _ := s.GetPlan(ctx, p.ID)
-	if d.Plan.Stage != pipeline.PlanSplit || len(d.Items) != 3 {
+	if d.Plan.Stage != pipeline.PlanSplit || len(pieces(d.Items)) != 3 {
 		t.Fatalf("plan %+v items %v", d.Plan, d.Items)
 	}
 	i := slices.IndexFunc(d.Turns, func(x pipeline.PlanTurn) bool { return x.ID == q.ID })
@@ -426,6 +439,82 @@ func TestPlanBackToBrief(t *testing.T) {
 	c = claimTurn(t, s, "agent-1")
 	if c == nil || c.Turn.Persona != pipeline.PersonaProduct || c.Turn.BackToBrief != "needs a new service" {
 		t.Fatalf("product turn %+v", c)
+	}
+
+	// The user approves the revised brief: the spec item still in triage is kept (its build reads
+	// the latest approved brief), not filed again.
+	reapprove := func(brief string) PlanApproved {
+		t.Helper()
+		result(t, s, c, pipeline.TurnResult{Reply: "revised", Brief: brief, Ready: true})
+		a, err := s.ApprovePlan(ctx, user, p.ID, pipeline.DocBrief, latestSHA(t, s, p.ID, pipeline.DocBrief, 0), "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return a
+	}
+	specs := func() []pipeline.Item {
+		t.Helper()
+		rows, err := s.ListItems(ctx, "", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []pipeline.Item
+		for _, r := range rows {
+			if it, _ := s.GetItem(ctx, r.ID); it.Item.PlanID == p.ID && it.Item.PlanPiece == 0 {
+				out = append(out, it.Item)
+			}
+		}
+		return out
+	}
+	a := reapprove("the brief, v2")
+	got := specs()
+	if len(got) != 1 || a.SpecItem != got[0].ID || got[0].Stage != pipeline.Triage ||
+		!strings.Contains(got[0].Ask, "latest approved version") || strings.Contains(got[0].Ask, "brief v") {
+		t.Fatalf("after the re-approval: spec %d, items %+v", a.SpecItem, got)
+	}
+	d, _ = s.GetPlan(ctx, p.ID)
+	if ev := d.Events[len(d.Events)-2]; ev.Kind != "plan_approved" || ev.Data["spec_item_kept"] != true {
+		t.Fatalf("approval event %+v", ev)
+	}
+
+	// Once that item is built (merged here by hand), a third approval files an update of it.
+	if _, err := s.w.Exec(`UPDATE items SET stage = 'done' WHERE id = ?`, got[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	c = claimTurn(t, s, "agent-1")
+	result(t, s, c, pipeline.TurnResult{Reply: "Still bigger.", BackToBrief: "needs two services"})
+	c = claimTurn(t, s, "agent-1")
+	a = reapprove("the brief, v3")
+	got = specs()
+	if len(got) != 2 || a.SpecItem != got[1].ID || !strings.HasPrefix(got[1].Title, "Update spec and decisions: ") ||
+		got[1].Stage != pipeline.Triage || len(got[1].DependsOn) != 0 {
+		t.Fatalf("after the third approval: spec %d, items %+v", a.SpecItem, got)
+	}
+}
+
+// Dropping a plan before its split drops its unmerged spec docs item: it would land a spec for a
+// feature the user dropped.
+func TestPlanDropDropsItsSpecItem(t *testing.T) {
+	s, _ := openPlans(t)
+	ctx := context.Background()
+	p := newPlan(t, s, "Gone", "")
+	toBlueprint(t, s, p)
+	d, _ := s.GetPlan(ctx, p.ID)
+	if len(d.Items) != 1 || d.Items[0].Piece != 0 {
+		t.Fatalf("items %+v", d.Items)
+	}
+	spec := d.Items[0].ID
+	if _, err := s.DropPlan(ctx, user, p.ID, "never mind"); err != nil {
+		t.Fatal(err)
+	}
+	it, err := s.GetItem(ctx, spec)
+	if err != nil || it.Item.Stage != pipeline.Closed {
+		t.Fatalf("spec item %+v %v", it.Item, err)
+	}
+	d, _ = s.GetPlan(ctx, p.ID)
+	ev := d.Events[len(d.Events)-1]
+	if ev.Kind != "plan_dropped" || eventID(ev.Data["spec_item_dropped"]) != spec {
+		t.Fatalf("drop event %+v", ev)
 	}
 }
 
@@ -561,8 +650,8 @@ func TestPlanDoneWhenItsItemsAre(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Two pieces done (by hand here), the third dropped: the plan is done.
-	if _, err := s.w.Exec(`UPDATE items SET stage = 'done' WHERE id IN (?, ?)`, a.Items[0].ID, a.Items[1].ID); err != nil {
+	// Two pieces and the spec docs item done (by hand here), the third piece dropped: the plan is done.
+	if _, err := s.w.Exec(`UPDATE items SET stage = 'done' WHERE id IN (?, ?) OR (plan_id = ? AND plan_piece = 0)`, a.Items[0].ID, a.Items[1].ID, p.ID); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.Drop(ctx, user, a.Items[2].ID, ""); err != nil {
@@ -620,4 +709,15 @@ func TestSnapPlan(t *testing.T) {
 	if err != nil || got.ID != p.ID || got.Title != "Loops" || got.Brief != "the brief" || !strings.Contains(got.Blueprint, "### 1. Tables") {
 		t.Fatalf("snapPlan %+v %v", got, err)
 	}
+}
+
+// eventID reads an id from an event's data (JSON numbers decode as float64).
+func eventID(v any) int64 {
+	f, _ := v.(float64)
+	return int64(f)
+}
+
+// pieces are a plan's items filed from its blueprint, without the spec docs item (piece 0).
+func pieces(items []PlanItem) []PlanItem {
+	return slices.DeleteFunc(slices.Clone(items), func(it PlanItem) bool { return it.Piece == 0 })
 }

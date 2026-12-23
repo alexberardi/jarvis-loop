@@ -200,8 +200,9 @@ func TestOrchLink(t *testing.T) {
 	}
 }
 
-func TestOrchAddLimitAndDedupe(t *testing.T) {
-	s, clk := open(t)
+// There is no cap on the orchestrator's adds (#33): only a repeated signature is folded into the open item.
+func TestOrchAddNoCapAndDedupe(t *testing.T) {
+	s, _ := open(t)
 	ctx := context.Background()
 	n := NewItem{Title: "git index.lock on every run", Repo: "jarvis-server", Priority: "P1"}
 	if _, _, err := s.OrchAdd(ctx, orch, n, "", "r"); code(err) != pipeline.CodeMissingField {
@@ -218,19 +219,15 @@ func TestOrchAddLimitAndDedupe(t *testing.T) {
 	if e := newest(t, s, first.ID); e.Kind != KindOrchSeenAgain || e.Data["reason"] != "a third item" {
 		t.Fatalf("event %+v", e)
 	}
-	for i := 2; i <= pipeline.OrchAddsPerDay; i++ {
+	for i := 2; i <= 12; i++ {
 		if _, dup, err := s.OrchAdd(ctx, orch, n, fmt.Sprintf("error kind %c", 'a'+i), "r"); err != nil || dup {
-			t.Fatalf("add %d: %v %v", i, dup, err)
+			t.Fatalf("add %d in a day: %v %v", i, dup, err)
 		}
 	}
-	if _, _, err := s.OrchAdd(ctx, orch, n, "error kind z", "r"); code(err) != pipeline.CodeLimit {
-		t.Fatalf("sixth add in a day: %v", err)
-	}
-	// A dropped item's signature files a new one; a day later the limit is free again.
+	// A dropped item's signature files a new one.
 	if _, err := s.Drop(ctx, user, first.ID, "fixed"); err != nil {
 		t.Fatal(err)
 	}
-	clk.Advance(24 * time.Hour)
 	if got, dup, err := s.OrchAdd(ctx, orch, n, "fatal: unable to create '/x/.git/index.lock'", "back"); err != nil || dup || got.ID == first.ID {
 		t.Fatalf("after drop: %+v %v %v", got, dup, err)
 	}

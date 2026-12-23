@@ -31,8 +31,7 @@ const (
 	OverrideMorning = "morning"
 )
 
-// The night shift's classes. The first three are escalations it acts on after NightGrace;
-// ClassTicketLimit is the orchestrator's daily ticket cap, raised at night for process tickets.
+// The night shift's classes: escalations it acts on after NightGrace.
 const (
 	// ClassVerifyFlake: a verify regression the change cannot reach, or a verify harness error.
 	// Action: rebuild with notes to re-run verify, once per head.
@@ -43,12 +42,10 @@ const (
 	// ClassScopeChoice: a scope question where the recommendation is the narrower option. Action:
 	// answer with it, and file the deferred part as a P3 item.
 	ClassScopeChoice = "scope_choice"
-	// ClassTicketLimit: the ticket cap is OrchAddsPerNight at night, for process tickets.
-	ClassTicketLimit = "ticket_limit"
 )
 
 // NightClasses are the classes the user can turn off one by one.
-var NightClasses = []string{ClassVerifyFlake, ClassBounceLimit, ClassScopeChoice, ClassTicketLimit}
+var NightClasses = []string{ClassVerifyFlake, ClassBounceLimit, ClassScopeChoice}
 
 // EscalationClasses are the classes an escalation may carry: the ones acted on after the grace.
 var EscalationClasses = []string{ClassVerifyFlake, ClassBounceLimit, ClassScopeChoice}
@@ -59,8 +56,6 @@ const (
 	// NightStartHour and NightEndHour are the auto hours, on the loop's clock (New York).
 	NightStartHour = 23
 	NightEndHour   = 8
-	// OrchAddsPerNight is the ticket cap at night, for process tickets (ClassTicketLimit).
-	OrchAddsPerNight = 10
 	// DeferredPriority is the priority of the item a scope choice files for the deferred part.
 	DeferredPriority = "P3"
 )
@@ -159,7 +154,7 @@ func CheckNightSetting(mode string, classesOff []string) error {
 }
 
 // CheckEscalationClass refuses an escalation's night class that loopd could not act on: an unknown
-// one, ticket_limit (a cap, not an escalation), one without a recommendation, a scope choice
+// one, one without a recommendation, a scope choice
 // without the deferred part, or a deferred part on another class.
 func CheckEscalationClass(class, recommendation, deferred string) error {
 	if class == "" {
@@ -169,8 +164,7 @@ func CheckEscalationClass(class, recommendation, deferred string) error {
 		return nil
 	}
 	if !slices.Contains(EscalationClasses, class) {
-		return errf(CodeInvalidField, "class must be one of %s (%s is a cap, not an escalation)",
-			strings.Join(EscalationClasses, ", "), ClassTicketLimit)
+		return errf(CodeInvalidField, "class must be one of %s", strings.Join(EscalationClasses, ", "))
 	}
 	if strings.TrimSpace(recommendation) == "" {
 		return errf(CodeMissingField, "a night class needs your recommendation: it is what the night shift does")
@@ -183,15 +177,6 @@ func CheckEscalationClass(class, recommendation, deferred string) error {
 		return errf(CodeInvalidField, "deferred goes with class %s", ClassScopeChoice)
 	}
 	return nil
-}
-
-// OrchAddCap is the orchestrator's ticket cap for the last 24 hours at now: OrchAddsPerNight for a
-// process ticket while the night shift is on (and ticket_limit is), else OrchAddsPerDay.
-func OrchAddCap(set NightSetting, now time.Time, loc *time.Location, process bool) int {
-	if process && set.On(now, loc) && set.ClassOn(ClassTicketLimit) {
-		return OrchAddsPerNight
-	}
-	return OrchAddsPerDay
 }
 
 // NightEscalation is an escalation as the night shift sees it.

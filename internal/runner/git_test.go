@@ -556,3 +556,28 @@ func TestRemoveTreeDoesNotFollowSymlinks(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// Claude Code's Bash sandbox leaves empty mount-point stubs in the agent's cwd (#34): they are
+// not the agent's work, but a real untracked file still is.
+func TestFactsIgnoreSandboxStubs(t *testing.T) {
+	r := newGitRig(t)
+	wt := filepath.Join(t.TempDir(), "wt")
+	r.g.AddWorktree(r.ctx, r.mirror, wt, "loop/1-x", "main", Recorded{})
+	os.MkdirAll(filepath.Join(wt, ".claude"), 0o755)
+	for _, p := range []string{".bashrc", ".mcp.json", ".vscode", ".idea", ".claude/settings.json", ".claude/skills", "sub/.bashrc"} {
+		os.MkdirAll(filepath.Dir(filepath.Join(wt, p)), 0o755)
+		os.WriteFile(filepath.Join(wt, p), nil, 0o644)
+	}
+	f, err := r.g.Facts(r.ctx, r.mirror, wt, "main", "loop/1-x")
+	if err != nil || strings.Join(f.Dirty, "|") != "?? sub/.bashrc" {
+		t.Fatalf("only the stub outside the root is work: %q %v", f.Dirty, err)
+	}
+	// Real work under the same names is still work: a new file, or a directory a stub would be.
+	os.WriteFile(filepath.Join(wt, ".claude", "notes.md"), []byte("x\n"), 0o644)
+	os.MkdirAll(filepath.Join(wt, ".claude", "agents", "x"), 0o755)
+	os.WriteFile(filepath.Join(wt, ".claude", "agents", "x", "a.md"), []byte("x\n"), 0o644)
+	f, _ = r.g.Facts(r.ctx, r.mirror, wt, "main", "loop/1-x")
+	if strings.Join(f.Dirty, "|") != "?? .claude/agents/x/a.md|?? .claude/notes.md|?? sub/.bashrc" {
+		t.Fatalf("dirty %q", f.Dirty)
+	}
+}

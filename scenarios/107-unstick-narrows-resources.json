@@ -1,0 +1,27 @@
+{
+  "name": "unstick-narrows-resources",
+  "about": "#25, the #14 case: triage asks for gpu + macos, and the only runner offers gpu (the sandbox stands in gpu for the emulator, which its agents cannot reach). loopd flags the item unservable, and that flag now queues an orchestrator look at once (no idle limit, no 9 hours in build). The orchestrator (the persona play) narrows the resources to gpu, which a live runner offers; loopd checks it only narrows, and the thread says `Unstuck: …`. The runner then claims and builds the item, and the user is not pinged by the orchestrator.",
+  "stages": ["build", "orchestrate"],
+  "capabilities": ["gpu"],
+  "steps": [
+    {"do": "add", "item": "a", "title": "Screenshots of the Settings page", "priority": "P2"},
+    {"do": "runner", "claims": "none"},
+    {"do": "script", "for": "orchestrate", "play": "persona"},
+    {"do": "triage", "item": "a", "resources": "gpu,macos"},
+    {"do": "expect", "stage": {"a": "build"},
+     "events": [{"item": "a", "kind": "unservable", "actor": "loopd", "data": {"missing": "macos"}, "count": 1}]},
+    {"do": "runner", "claims": "orchestrator"},
+    {"do": "runner_idle"},
+    {"do": "expect",
+     "events": [{"item": "a", "kind": "resources", "actor": "orchestrator", "data": {"to": "^\\[\"gpu\"\\]$", "unstuck": "^true$"}, "count": 1}],
+     "no_events": [{"item": "a", "kind": "refused"}]},
+    {"do": "runner", "claims": "a"},
+    {"do": "runner_idle"}
+  ],
+  "expect": {
+    "stage": {"a": "review"},
+    "events": [{"item": "a", "kind": "advanced", "outcome": "pr_opened", "actor": "runner", "count": 1}],
+    "no_events": [{"item": "a", "kind": "orchestrator.escalated"}],
+    "messages": [{"thread": "a", "text": "^Unstuck: resources gpu, macos → gpu, which a runner offers — no runner offers macos; the work runs with gpu, which a runner has\\.$"}]
+  }
+}
