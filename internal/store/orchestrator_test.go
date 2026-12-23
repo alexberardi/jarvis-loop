@@ -226,6 +226,13 @@ func TestOrchAddLimitAndDedupe(t *testing.T) {
 	if _, _, err := s.OrchAdd(ctx, orch, n, "error kind z", "r"); code(err) != pipeline.CodeLimit {
 		t.Fatalf("sixth add in a day: %v", err)
 	}
+	// A red main's finding is filed past the cap, and is no night action (#24).
+	red := NewItem{Title: "main red on runner mbp in jarvis-server: TestOneCameraFeedsHLSAndWebRTCViewers", Repo: "jarvis-server", Priority: "P1"}
+	if got, dup, err := s.OrchAdd(ctx, orch, red, "camera hls red on mac", "race suite red on main"); err != nil || dup {
+		t.Fatalf("red-main add past the cap: %+v %v %v", got, dup, err)
+	} else if e := newest(t, s, got.ID); e.Kind != KindOrchAdded {
+		t.Fatalf("red-main add's newest event %+v", e)
+	}
 	// A dropped item's signature files a new one; a day later the limit is free again.
 	if _, err := s.Drop(ctx, user, first.ID, "fixed"); err != nil {
 		t.Fatal(err)

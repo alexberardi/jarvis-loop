@@ -106,3 +106,41 @@ func short7(sha string) string {
 	}
 	return sha
 }
+
+// A runner's red main: a verify step that failed on an item's change and the same way on the
+// change's merge base, on that runner (docs/decisions/2026-12-22-verify-fails-on-main-too.md).
+// The item goes on to its PR; loopd files (or reuses) one P1 finding per repo, runner and tests.
+// Unlike MainRedTitle's, it freezes nothing: one runner's red must not block the others.
+const (
+	// FieldFailsOnMain is a pr_opened field: the tests (", "-joined) that failed on the base too.
+	FieldFailsOnMain = "fails_on_main"
+	// FieldFailsOnMainSteps names their verify steps, FieldFailsOnMainSHA the base commit, and
+	// FieldFailsOnMainLog the base's log evidence files on the item.
+	FieldFailsOnMainSteps = "fails_on_main_steps"
+	FieldFailsOnMainSHA   = "fails_on_main_sha"
+	FieldFailsOnMainLog   = "fails_on_main_log"
+	runnerRedPrefix       = "main red on runner "
+)
+
+// RunnerRedTitle is the title of a runner's red-main finding: its dedupe key with the repo.
+func RunnerRedTitle(slug, runner string, tests []string) string {
+	t := fmt.Sprintf("%s%s in %s: %s", runnerRedPrefix, runner, slug, strings.Join(tests, ", "))
+	if len(t) > 200 {
+		t = t[:197] + "..."
+	}
+	return t
+}
+
+// RunnerRedAsk is the ask of a runner's red-main finding, first seen on item.
+func RunnerRedAsk(slug, runner, steps, tests, baseSHA string, item int64, logs string) string {
+	return fmt.Sprintf("Runner %s's verify %s fails on %s's main too: %s.\n\n"+
+		"Seen on item #%d: its change failed these, and so did its merge base `%s` on the same runner, so the item went on to its PR (listed as \"fails on main too\").\n\n"+
+		"The base's log: evidence %s on item #%d. Fix main, or the runner's environment if only this runner fails. "+
+		"Every later item that hits it adds a red_main_seen event here.\n", runner, steps, slug, tests, item, short7(baseSHA), logs, item)
+}
+
+// IsRedMainFinding reports whether a title is a red-main finding's (CI's or a runner's): the
+// orchestrator's daily add cap never refuses one.
+func IsRedMainFinding(title string) bool {
+	return strings.HasPrefix(title, "main red in ") || strings.HasPrefix(title, "main red after #") || strings.HasPrefix(title, runnerRedPrefix)
+}

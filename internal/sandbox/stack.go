@@ -511,6 +511,11 @@ var (
 // keeps readable (the rest of the stack dir may be under a /tmp the fence makes private).
 const VerifyFailFile = "work/verify-fail"
 
+// VerifyRedMainFile is the file (under the stack dir) whose presence makes the mobile repo's
+// "unit tests" fail TestCameraHLS on any commit, main included, as a scenario's "verify" step with
+// outcome fails_on_main sets it (#24).
+const VerifyRedMainFile = "work/verify-red-main"
+
 // VerifyMaskedFile is a stand-in for the harness's prod env files: in the runner's verify_mask, so
 // fenced steps cannot read it. VerifyMaskedMarker's presence (a scenario's "verify" step with outcome
 // "masked") makes "mobile shots" source it, as jarvis-server's sandbox sources prod-llm.env.
@@ -533,10 +538,11 @@ var MobileGenerated = runner.GeneratedFiles{Paths: []string{"tools/toolset.txt"}
 // LOOP_HEAD), writing a screenshot and index.json as evidence, failing when the scenario says so;
 // and a step that only runs when web/ changed.
 func MobileVerify(dir string) []runner.VerifyStep {
-	fail := filepath.Join(dir, VerifyFailFile)
+	fail, red := filepath.Join(dir, VerifyFailFile), filepath.Join(dir, VerifyRedMainFile)
 	masked, marker := filepath.Join(dir, VerifyMaskedFile), filepath.Join(dir, VerifyMaskedMarker)
 	return []runner.VerifyStep{
-		{Name: "unit tests", Run: `test -f README.md && echo "unit tests: 12 passed at $LOOP_HEAD"`},
+		{Name: "unit tests", Run: `if [ -e ` + shellQuote(red) + ` ]; then echo "--- FAIL: TestCameraHLS (0.50s)"; printf 'FAIL\tex/camera\t0.6s\n'; exit 1; fi
+test -f README.md && echo "unit tests: 12 passed at $LOOP_HEAD"`},
 		{Name: "mobile shots", Repo: RepoKey, Run: `set -e
 git --git-dir="$LOOP_MIRROR" cat-file -e "$LOOP_HEAD^{commit}"
 echo "built $LOOP_HEAD from the runner's mirror; shooting in sandbox $LOOP_SANDBOX from $(basename "$PWD")"

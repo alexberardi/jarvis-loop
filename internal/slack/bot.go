@@ -853,6 +853,10 @@ func (b *Bot) describe(ctx context.Context, e store.Event, d store.Detail) (Mess
 		text = fmt.Sprintf("Land re-ran the failed CI jobs on `%s` once (%s): the failure may be flaky.", short(str(e.Data, "head_sha")), f("jobs", 200))
 	case "main_ci":
 		text = b.mainCILine(ctx, e, id)
+	case store.KindRedMainSeen:
+		n, _ := e.Data["item"].(float64)
+		text = fmt.Sprintf("Seen on %s: its verify %s failed these on main too (base `%s`); it went on to its PR.",
+			b.refID(ctx, int64(n)), f("steps", 200), short(str(e.Data, "base_sha")))
 	case "dropped":
 		text = "Dropped by " + by
 		if w := str(e.Data, "words"); w != "" {

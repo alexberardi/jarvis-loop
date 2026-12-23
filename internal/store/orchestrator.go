@@ -339,13 +339,14 @@ func (s *Store) OrchAdd(ctx context.Context, actor string, n NewItem, signature,
 			return err
 		}
 		process := isProcessTicket(n.Repo)
-		if limit := pipeline.OrchAddCap(set, s.clock.Now(), s.orchLoc(), process); added >= limit {
+		// A red main's finding is never refused for the cap (#24): dropping it hides a broken main.
+		if limit := pipeline.OrchAddCap(set, s.clock.Now(), s.orchLoc(), process); added >= limit && !pipeline.IsRedMainFinding(n.Title) {
 			if limit > pipeline.OrchAddsPerDay {
 				return errf(pipeline.CodeLimit, "already %d items filed in the last 24 hours (%d for process tickets at night); recommend the next one to the user", added, limit)
 			}
 			return errf(pipeline.CodeLimit, "already %d items filed in the last 24 hours; recommend the next one to the user", added)
 		}
-		nightCap := added >= pipeline.OrchAddsPerDay
+		nightCap := added >= pipeline.OrchAddsPerDay && !pipeline.IsRedMainFinding(n.Title)
 		if it, err = pipeline.NewItem(n.Title, n.Ask, n.Repo, n.Priority, n.Source, s.clock.Now()); err != nil {
 			return err
 		}

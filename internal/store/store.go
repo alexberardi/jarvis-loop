@@ -1598,6 +1598,14 @@ func (s *Store) applyAdvance(tx *sql.Tx, actor string, id int64, leaseID string,
 		}
 		tr.Data["paused_until"] = until.Format(time.RFC3339)
 	}
+	if tr.Outcome == pipeline.PROpened && fields[pipeline.FieldFailsOnMain] != "" {
+		// The runner's verify found tests failing on main too: not the item's, one P1 for them.
+		red, reused, err := s.runnerRed(tx, actor, tr.Item, fields, now)
+		if err != nil {
+			return err
+		}
+		tr.Data["red_main_item"], tr.Data["red_main_reused"] = red, reused
+	}
 	if err := s.event(tx, transitionEvent(id, actor, tr)); err != nil {
 		return err
 	}
