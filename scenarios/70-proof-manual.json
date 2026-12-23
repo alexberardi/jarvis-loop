@@ -1,6 +1,6 @@
 {
   "name": "proof-manual",
-  "about": "QA proofs (docs/decisions/2026-10-18-qa-proofs.md), the manual kind: only a person can judge it, and the look says why (judgement:). The build's proof is one manual check; at merge the thread does not mention the approver (#41): the QA agent checks the look first, and with no QA runner the orchestrator looks before the user is asked. It has the Verified / Reopen buttons. The runner never checks it; the board shows it under needs you with the look-at line. Reopen by hand still works.",
+  "about": "QA proofs (docs/decisions/2026-10-18-qa-proofs.md), the manual kind: only a person can judge it, and the look says why (judgement:). The build's proof is one manual check; at merge the thread does not mention the approver (#41): the QA agent checks the look first, and with no QA runner the orchestrator looks before the user is asked. It has the Verified / Reopen buttons. The runner never checks it; the board shows it as waiting for the QA agent with the look-at line, not under needs you. Reopen by hand still works.",
   "stages": ["build", "review", "land"],
   "steps": [
     {"do": "add", "item": "a", "title": "Dark mode colours"},
@@ -17,7 +17,7 @@
     {"do": "runner_idle"},
     {"do": "expect", "stage": {"a": "qa"},
      "messages": [{"thread": "a", "from": "bot", "text": "^#1 Dark mode colours: Merged — waiting for the QA agent\\. <https://github.com/sandbox/demo/pull/101\\|sandbox/demo#101> merged as `[0-9a-f]{7}`; watching main's CI\\.\\nThe QA agent also checks: judgement: the settings screen in dark mode: no white flashes\\.\\nNo QA runner offers it right now; if no QA run takes it in 6 h, the orchestrator looks at it before you are asked", "buttons": ["Verified", "Reopen"]}],
-     "board": {"a": {"column": "QA", "card": "needs you</span>[\\s\\S]*look at judgement: the settings screen in dark mode"}}},
+     "board": {"a": {"column": "QA", "card": "waiting for the QA agent</span>[\\s\\S]*the QA agent checks it first: look at judgement: the settings screen in dark mode"}}},
     {"do": "clock", "advance": "1h"},
     {"do": "runner", "claims": "none"},
     {"do": "expect", "stage": {"a": "qa"}, "no_events": [{"item": "a", "kind": "proof_checked"}]},

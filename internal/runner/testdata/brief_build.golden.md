@@ -135,7 +135,7 @@ Commit your work on the item's branch (the runner pushes it and opens the PR; yo
  "pr_body": "markdown, at most 60,000 characters: what changed, the tests, what was not verified; name evidence files by file name",
  "summary": "one paragraph", "not_verified": ["…"], "evidence": [{"file": "evidence/after.png", "label": "after, phone"}],
  "needs_review": false,
- "proof": [{"kind": "command", "run": "go test ./internal/web -run TestBoardQA"}, {"kind": "manual", "look": "judgement: the QA column reads well on a phone"}]}
+ "proof": [{"kind": "command", "run": "go test ./internal/web -run TestBoardQA"}, {"kind": "manual", "look": "by_ear: the alarm tone on the kitchen node sounds right"}]}
 ```
 
 ```json

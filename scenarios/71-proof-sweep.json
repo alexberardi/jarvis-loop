@@ -27,7 +27,7 @@
     {"do": "runner", "claims": "b"},
     {"do": "runner_idle"},
     {"do": "expect", "stage": {"a": "qa", "b": "qa"},
-     "board": {"a": {"column": "QA", "card": "needs you</span>[\\s\\S]*no proof: your check"}},
+     "board": {"a": {"column": "QA", "card": "waiting for the QA agent</span>[\\s\\S]*the QA agent checks it first \\(no proof\\)"}},
      "no_events": [{"item": "a", "kind": "proof_set"}]},
     {"do": "clock", "advance": "1m"},
     {"do": "runner", "claims": "orchestrator"},
@@ -41,7 +41,7 @@
     {"do": "runner", "claims": "none"},
     {"do": "expect", "stage": {"a": "done", "b": "qa"},
      "events": [{"item": "a", "kind": "verified", "actor": "loop (proof)", "count": 1}],
-     "board": {"b": {"column": "QA", "card": "needs you</span>[\\s\\S]*look at judgement: the change in use", "page": "Proof · by sweep"}}},
+     "board": {"b": {"column": "QA", "card": "waiting for the QA agent</span>[\\s\\S]*the QA agent checks it first: look at judgement: the change in use", "page": "Proof · by sweep"}}},
     {"do": "clock", "advance": "1h"},
     {"do": "runner"},
     {"do": "runner_idle"}

@@ -203,7 +203,7 @@ func QAUserReason(it Item) string {
 	case it.QAUser == QAGaveUp:
 		return fmt.Sprintf("QA agent gave up after %d attempts, the orchestrator's retry included: %s", it.QAAttempts, it.Question)
 	case it.QAUser == QAOrchestrator:
-		return "QA could not reach a verdict; the orchestrator looks at it before you: " + it.Question
+		return "QA could not reach a verdict; the orchestrator retries it or asks you: " + it.Question
 	case slices.Contains(QAUserCategories, it.QAUser):
 		return fmt.Sprintf("QA agent: needs you (%s): %s", strings.ReplaceAll(it.QAUser, "_", " "), it.Question)
 	}

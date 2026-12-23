@@ -42,6 +42,13 @@ a verdict, (c) when no QA run took it in 6 hours (#12), and (d) on a `needs_user
   more look: a qa item waiting for the orchestrator is not "awaiting a person" for the watchdog, and
   the escalation after that look is not rate limited.
 - The orchestrator's snapshot carries each item's `qa_user` and `qa_attempts`.
+- **The board agrees.** A qa item the QA agent can still take is grouped "waiting for the QA agent"
+  (with the looks it checks first), one waiting for the orchestrator "waiting for the
+  orchestrator"; "needs you" only once `qa_user` is a category, `attempts` or `unclaimed`, with why
+  (`pipeline.QAStanding`). The stall watchdog leaves the QA agent's items to their own 6 h timer.
+- **Rollout.** loopd now refuses a proof with an uncategorised `manual` look (ParseProof in
+  ApplyAdvance), so a runner still on an older build can have its `ready_for_pr` refused until it
+  updates; update the runners with loopd.
 
 ## Not done here
 

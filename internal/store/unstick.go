@@ -163,8 +163,9 @@ func (s *Store) unmovedSince(q querier, now time.Time) (map[int64]time.Time, err
 		if it.NotBefore.After(now) || len(pipeline.OpenWaitPRs(it)) > 0 {
 			continue
 		}
-		if it.Stage == pipeline.QA && it.QAUser != pipeline.QAOrchestrator {
-			if g, _ := pipeline.QAGroup(it.Proof, it.AwaitingDeploy); g == pipeline.QANeedsYou {
+		if it.Stage == pipeline.QA {
+			// The user's, or the QA agent's (its own 6 h unclaimed timer): not stalled.
+			if g, _ := pipeline.QAStanding(it); g == pipeline.QANeedsYou || g == pipeline.QAAgent {
 				continue
 			}
 		}

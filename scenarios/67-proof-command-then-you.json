@@ -23,7 +23,7 @@
     {"do": "expect", "stage": {"a": "qa"},
      "events": [{"item": "a", "kind": "proof_checked", "actor": "runner", "data": {"status": "^manual$", "changed": "^true$"}, "count": 1}],
      "messages": [{"thread": "a", "from": "bot", "text": "^#1 Pairing code size: Proof passed — waiting for the QA agent\\. Every automatic check passed\\.\\nThe QA agent also checks: judgement: the pairing code on a phone: readable at arm's length\\.\\nNo QA runner offers it right now", "buttons": ["Verified", "Reopen"]}],
-     "board": {"a": {"column": "QA", "card": "needs you</span>[\\s\\S]*look at judgement: the pairing code on a phone", "page": "<span class=\"label\">passed</span> command: `git cat-file[^<]*`<pre>exit 0 after 0s: main has [0-9a-f]{40}"}}},
+     "board": {"a": {"column": "QA", "card": "waiting for the QA agent</span>[\\s\\S]*the QA agent checks it first: look at judgement: the pairing code on a phone", "page": "<span class=\"label\">passed</span> command: `git cat-file[^<]*`<pre>exit 0 after 0s: main has [0-9a-f]{40}"}}},
     {"do": "clock", "advance": "1h"},
     {"do": "runner", "claims": "none"},
     {"do": "expect", "events": [{"item": "a", "kind": "proof_checked", "count": 1}]},
