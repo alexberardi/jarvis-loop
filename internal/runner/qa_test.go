@@ -50,6 +50,16 @@ func TestQABrief(t *testing.T) {
 		strings.Contains(s, "/secret/staging.env") {
 		t.Fatalf("staging brief:\n%s", s)
 	}
+	// A mobile item: the e2e lane of the harness's repo, with its own emulator, never adb.
+	mob := it
+	mob.Resources = []string{"emulator"}
+	m := Brief(StageQA, mob, RunInfo{Slug: "o/jarvis-node-mobile", Base: "main", Harness: &HarnessConfig{Repo: "o/jarvis-server", Up: "up", Down: "down"}})
+	for _, want := range []string{"emulator of this run's own", "`o/jarvis-server`'s e2e lane", `scripts/e2e mobile --name "$LOOP_SANDBOX" --mobile-repo "$LOOP_WORKTREE"`,
+		"startRecording: qa-9", "`adb` is refused"} {
+		if !strings.Contains(m, want) {
+			t.Errorf("mobile brief lacks %q:\n%s", want, m)
+		}
+	}
 	if StaticBrief(StageQA) != StaticBrief(StageQA) || !strings.HasPrefix(b, StaticBrief(StageQA)) {
 		t.Fatal("the QA brief does not start with its static part")
 	}
@@ -92,4 +102,19 @@ func mustConfig(t *testing.T, body string) *Config {
 		t.Fatal(err)
 	}
 	return c
+}
+
+// A mobile QA run reaches the emulator through the repo's harness (jarvis-server's e2e lane);
+// without one it fails before the agent starts.
+func TestQAEmulatorRoute(t *testing.T) {
+	r := &Runner{}
+	ru := &run{stage: StageQA, item: Item{ID: 4, Resources: []string{"emulator"}}, repoKey: "mobile",
+		repo: RepoConfig{Slug: "o/jarvis-node-mobile", Harness: &HarnessConfig{Repo: "o/jarvis-server", Up: "up", Down: "down"}}}
+	if err := r.emulatorRoute(ru); err != nil {
+		t.Fatalf("with the harness: %v", err)
+	}
+	ru.repo.Harness = nil
+	if err := r.emulatorRoute(ru); err == nil || !strings.Contains(err.Error(), "no harness") {
+		t.Fatalf("without a harness: %v", err)
+	}
 }

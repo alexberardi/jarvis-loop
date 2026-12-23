@@ -1257,6 +1257,9 @@ func (s *Store) Sweep(ctx context.Context) error {
 			if err := s.checkUnservable(tx, now); err != nil {
 				return err
 			}
+			if err := s.qaUnclaimed(tx, now); err != nil {
+				return err
+			}
 			// Waiting items are released after every transition; the tick catches any other way
 			// a dependency got done.
 			return s.releaseWaiting(tx, now)

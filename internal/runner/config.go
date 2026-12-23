@@ -742,7 +742,7 @@ func (c *Config) Secrets() []string {
 	out = append(out, c.SecretPaths...)
 	for _, t := range c.QATargets {
 		if t.EnvFile != "" {
-			out = append(out, t.EnvFile) // the harness's commands read it, never the agent
+			out = append(out, t.EnvFile) // closed to the agent's own tools; its harness commands read it, so the runner redacts its values (qaredact.go)
 		}
 	}
 	return uniq(append(out, c.ownSecrets()...))

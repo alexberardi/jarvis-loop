@@ -30,6 +30,8 @@ func TestAutoQALines(t *testing.T) {
 			"<@" + Approver + "> #7 Repeat alarms: QA needs you (by ear): loudness. The agent checked: it plays. Verified or Reopen when you have looked.", true},
 		{"failed", "", ev(pipeline.KindQAFailed, "", map[string]any{"error": "harness down", "gave_up": false}),
 			"QA run failed (harness down); the QA agent tries once more.", false},
+		{"unclaimed", "", ev(pipeline.KindQAUnclaimed, "", map[string]any{"error": "no QA run took it in 6 h"}),
+			"<@" + Approver + "> #7 Repeat alarms: no QA run took it in 6 h, so it waits for your check: Verified or Reopen.", true},
 		{"gave up", "", ev(pipeline.KindQAFailed, "", map[string]any{"error": "harness down", "gave_up": true}),
 			"<@" + Approver + "> #7 Repeat alarms: the QA agent gave up after 2 attempts (harness down). It waits for your check: Verified or Reopen.", true},
 	} {
@@ -44,5 +46,40 @@ func TestAutoQALines(t *testing.T) {
 	}
 	if !strings.Contains(e.b.qaAsk(true, d.Item, "Merged", "x").Text, "the QA agent checks it") {
 		t.Error("the merge line with auto QA")
+	}
+}
+
+// TestAutoQAServable: the merge line drops the ping only when a qa runner can take the item.
+func TestAutoQAServable(t *testing.T) {
+	e := newBotEnv(t)
+	claim := func(name string, caps, repos []string, stages []pipeline.Stage) {
+		if _, err := e.st.Claim(e.ctx, name, pipeline.ClaimRequest{Runner: name, Agent: "a", Capabilities: caps, Repos: repos, RunnerStages: stages, Stages: stages}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	it := func(repo string, needs ...string) pipeline.Item {
+		return pipeline.Item{ID: 7, Stage: pipeline.QA, Repo: repo, MergeSHA: "abc", Resources: needs}
+	}
+	if e.b.autoQA(e.ctx, it("alexberardi/jarvis-server")) {
+		t.Error("no runner seen: auto")
+	}
+	claim("builder", []string{"emulator"}, nil, []pipeline.Stage{pipeline.Build})
+	if e.b.autoQA(e.ctx, it("alexberardi/jarvis-server")) {
+		t.Error("only a build runner: auto")
+	}
+	claim("devbox", nil, []string{"alexberardi/jarvis-server"}, []pipeline.Stage{pipeline.QA})
+	for _, c := range []struct {
+		name string
+		it   pipeline.Item
+		want bool
+	}{
+		{"served", it("alexberardi/jarvis-server"), true},
+		{"emulator item, qa runner has none", it("alexberardi/jarvis-server", "emulator"), false},
+		{"repo the qa runner lacks", it("alexberardi/jarvis-node-mobile"), false},
+		{"user owns it", pipeline.Item{ID: 7, Stage: pipeline.QA, Repo: "alexberardi/jarvis-server", MergeSHA: "abc", QAUser: "attempts"}, false},
+	} {
+		if got := e.b.autoQA(e.ctx, c.it); got != c.want {
+			t.Errorf("%s: autoQA %v, want %v", c.name, got, c.want)
+		}
 	}
 }

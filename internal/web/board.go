@@ -83,9 +83,9 @@ func NewBoard(st *store.Store, tokens *api.Tokens, log *slog.Logger, cfg BoardCo
 // page): the script from /board/live.js and fetches of /board/working, nothing inline.
 const (
 	boardCSP = "default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; form-action 'none'; frame-ancestors 'none'"
-	liveCSP  = "default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; media-src 'self'; script-src 'self'; connect-src 'self'; form-action 'none'; frame-ancestors 'none'"
+	liveCSP  = "default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; script-src 'self'; connect-src 'self'; form-action 'none'; frame-ancestors 'none'"
 	// boardFormCSP is the board's own for the user's token: its "Run regression" form posts to it.
-	boardFormCSP = "default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; media-src 'self'; script-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'"
+	boardFormCSP = "default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; script-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'"
 )
 
 // boardKinds may read the board: its own read-only kind, and the user, who may do more anyway.
@@ -317,6 +317,8 @@ func (p *boardPage) item(w http.ResponseWriter, r *http.Request) {
 		v.BuilderForm = true
 		w.Header().Set("Content-Security-Policy", boardFormCSP)
 	}
+	// Only the item page plays video (a QA run's MP4 evidence).
+	w.Header().Set("Content-Security-Policy", w.Header().Get("Content-Security-Policy")+"; media-src 'self'")
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	if err := itemTmpl.Execute(w, v); err != nil {
 		p.log.Error("render item", "err", err)

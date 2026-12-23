@@ -26,7 +26,7 @@ themselves.
 - Your own sandbox has no loopback services, no `/dev/kvm` and no Android tooling. **Everything
   that drives the product runs through `loop-harness`** (the brief's harness section): `up` brings
   the repo's sandbox up from this checkout with the dev model, `run '<cmd>'` runs a command next to
-  it in the runner's fence (host network, devices, Playwright's Chromium, `ffmpeg`, `adb`), `down`
+  it in the runner's fence (host network, devices, Playwright's Chromium, `ffmpeg`; `adb` only inside the harness's scripts), `down`
   ends it. Files the commands write under this worktree (or `$LOOP_EVIDENCE_DIR`) you can Read.
 
 ## The target
@@ -55,12 +55,19 @@ The brief says where to check: **staging** or **the dev-box sandbox**.
      set the caption with an overlay you inject into the page (a fixed, high-contrast box at the
      bottom). Close the context to flush the WebM, then convert:
      `ffmpeg -y -i in.webm -c:v libx264 -pix_fmt yuv420p -vf "scale='min(1280,iw)':-2" -crf 28 -movflags +faststart .loop/evidence/qa.mp4`.
-   - **Mobile:** only on an emulator the harness starts for this run (its serial comes from the
-     harness; never `emulator-5554`). Record with `adb -s <serial> shell screenrecord --time-limit 170
-     /sdcard/qa.mp4` around the Maestro flow (or scripted taps), pull it, and burn the step captions
-     in with ffmpeg's `drawtext` from the flow's timings if you can; else put them in the file's
-     label and the summary. One recording is at most 3 minutes: record each part of a longer flow
-     and join them with ffmpeg's concat.
+   - **Mobile (an item that needs the emulator):** the harness is jarvis-server's e2e lane. It
+     boots an emulator of its own for the run (never `emulator-5554`), brings its own sandbox up,
+     builds the app from your checkout's HEAD commit and plays that commit's Maestro flows:
+     `loop-harness run 'scripts/e2e mobile --name "$LOOP_SANDBOX" --mobile-repo "$LOOP_WORKTREE" --filter "<regex of the flows>"'`
+     (no `loop-harness up` first). `adb` belongs to the harness scripts, which pass the serial: the
+     guard refuses it to you, inside `loop-harness run` too. To check what no flow covers, write a
+     QA flow in `.maestro/` and commit it in your checkout (the lane plays HEAD's flows; never push).
+     Record from the flow itself: `- startRecording: qa-<item>` as its first command and
+     `- stopRecording` as its last. Find the file with `loop-harness run 'find . -name "qa-<item>*.mp4" -mmin -60'`
+     and convert it into `$LOOP_EVIDENCE_DIR` with the ffmpeg line above, burning in the step
+     captions with `drawtext` from the flow's step timings (`maestro.log`) if you can; else list the
+     steps in the summary. When the lane leaves no recording, hand in its `results.json` and
+     screenshots and say in the summary that the video is missing.
    - **Node / desktop:** whatever the repo's harness offers (node-sim, the desktop shot tool);
      record the screen it gives, or the terminal (`asciinema` → `agg`/ffmpeg) when there is none.
    - **No screen** (the loop itself, a server-only change, a library): the evidence is the harness

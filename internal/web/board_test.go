@@ -241,6 +241,9 @@ func TestBoardVideo(t *testing.T) {
 	if csp := resp.Header.Get("Content-Security-Policy"); !strings.Contains(csp, "media-src 'self'") {
 		t.Errorf("csp %q", csp)
 	}
+	if resp, _ := get(t, srv.URL+"/board", cookie); strings.Contains(resp.Header.Get("Content-Security-Policy"), "media-src") {
+		t.Errorf("the board page allows media: %q", resp.Header.Get("Content-Security-Policy"))
+	}
 	resp, got := get(t, srv.URL+"/board/items/1/evidence/1", cookie)
 	if resp.StatusCode != 200 || resp.Header.Get("Content-Type") != "video/mp4" || !strings.HasPrefix(resp.Header.Get("Content-Disposition"), "inline") || got != mp4 {
 		t.Errorf("video: %d %v", resp.StatusCode, resp.Header)

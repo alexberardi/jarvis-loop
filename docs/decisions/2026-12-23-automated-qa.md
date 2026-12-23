@@ -25,13 +25,17 @@ and recording, run on the merged commit. Pre-merge verify (piece 4) reuses it.
   the item's feature has one; absent until goals land), never the builder's summary, the PR body
   or the review. It drives the product through `loop-harness` (the dev-box sandbox with the dev
   model, or staging), and records **one MP4 of the whole check** with a caption per step:
-  Playwright video → ffmpeg H.264 for web, `adb screenrecord` around the flow on a runner-owned
-  emulator for mobile, the harness's own tools for node/desktop. A change with no screen hands in
+  Playwright video → ffmpeg H.264 for web; for mobile, jarvis-server's e2e lane (the mobile repo's
+  harness, route A of 2026-10-23-emulator-claims) on an emulator of the run's own, recorded by the
+  Maestro flow's `startRecording` (`adb` stays the harness scripts'); the harness's own tools for
+  node/desktop. A change with no screen hands in
   the harness or test output instead; an MP4 is optional there.
 - **Staging as a target.** `qa_target` in the runner's config, per repo: `{"kind": "staging",
   "url_env": "…", "env_file": "…", "version_path": "/health"}`; unset means the sandbox. The env
   file (URL and test logins) is read only by harness commands (`LOOP_QA_ENV_FILE`), is a secret to
-  the agent's own tools, and never goes in argv, logs or evidence. The agent first confirms staging
+  the agent's own tools, and never goes in argv. A harness command could still print it, so the
+  runner takes its values (6+ characters) out of harness output and logs, text evidence and the
+  verdict's fields. The agent first confirms staging
   runs a build containing the merge (polls for up to 20 minutes), else falls back to the sandbox and
   says so. On staging it never reseeds or deletes data, and names what it creates `qa-<item>-…` and
   removes it.
@@ -48,14 +52,17 @@ and recording, run on the merged commit. Pre-merge verify (piece 4) reuses it.
   verified by agent: <summary> — video: <board link>", with the link only when loopd's link base
   (`--slack-link`, e.g. https://loop.jarvisautomation.io) is set. Reopen, needs_user and a run that
   gave up get their own lines; needs_user and gave-up mention the user with the Verified and Reopen
-  buttons. The merge line no longer pings the user while a runner offers QA.
+  buttons. The merge line drops its ping only while a runner seen lately offers QA for the item's
+  repo and resources; a claimable item no QA run takes for 6 hours goes to the user once, with the
+  buttons.
 - **Retention (D12).** loopd's minute tick deletes MP4 files older than 20 days; their rows stay
   (marked expired on the board), so evidence numbers are never reused.
 
 ## Not done here
 
-- Mobile QA needs the mobile repo's runner config to name a harness that starts a runner-owned
-  emulator (none is configured today); until then such a run fails fast in prepare and falls to the
-  user after two attempts.
+- A mobile repo without a harness: its QA run fails fast in prepare and falls to the user after two
+  attempts. The flow-recorded video is untested end to end; a `--record` option on jarvis-server's
+  `scripts/e2e mobile` (screenrecord around each flow, kept on a pass) would make it independent of
+  the flow.
 - Scenario-to-test (the QA run adding its check to the repo's suite) is pre-merge verify's job
   (piece 4); a post-merge run has no branch to add it to.

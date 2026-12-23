@@ -216,3 +216,53 @@ func TestVideoEvidenceLimitAndRetention(t *testing.T) {
 		t.Fatalf("rows: %+v", d.Evidence)
 	}
 }
+
+// A claimable qa item that no QA run takes for 6 h (its QA runner went away) goes to the user once;
+// with no QA runner ever seen it stays as it is (its merge line already asked the user).
+func TestAutoQAUnclaimed(t *testing.T) {
+	s, clk := open(t)
+	ctx := context.Background()
+	it := toMerged(t, s, runner, nil, map[string]string{"needs_qa": "true"})
+	clk.Advance(pipeline.QAUnclaimedAfter + time.Minute)
+	if err := s.Sweep(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if e := lastEvent(t, s, it.ID, pipeline.KindQAUnclaimed); e != nil {
+		t.Fatalf("no QA runner ever seen, handed over: %+v", e)
+	}
+	// A QA runner shows up with nothing it may claim (another repo's slot), then goes away.
+	if _, err := s.Claim(ctx, "mac", pipeline.ClaimRequest{Runner: "mac", Agent: "a", RunnerStages: []pipeline.Stage{pipeline.QA},
+		Stages: []pipeline.Stage{pipeline.QA}, Repos: []string{"alexberardi/other"}}); err != nil {
+		t.Fatal(err)
+	}
+	clk.Advance(2 * time.Minute)
+	if err := s.Sweep(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if e := lastEvent(t, s, it.ID, pipeline.KindQAUnclaimed); e != nil {
+		t.Fatalf("a QA runner that cannot serve it, handed over: %+v", e)
+	}
+	if _, err := s.Claim(ctx, "devbox", pipeline.ClaimRequest{Runner: "devbox", Agent: "a", RunnerStages: []pipeline.Stage{pipeline.QA, pipeline.Build},
+		Stages: []pipeline.Stage{pipeline.Build}}); err != nil {
+		t.Fatal(err)
+	}
+	clk.Advance(2 * time.Minute)
+	if err := s.Sweep(ctx); err != nil {
+		t.Fatal(err)
+	}
+	e := lastEvent(t, s, it.ID, pipeline.KindQAUnclaimed)
+	if e == nil {
+		t.Fatal("not handed over")
+	}
+	d, err := s.GetItem(ctx, it.ID)
+	if err != nil || d.Item.QAUser != pipeline.QAUnclaimed || pipeline.QAClaimable(d.Item) || pipeline.QAUserReason(d.Item) != "no QA run took it in 6 h" {
+		t.Fatalf("item: %+v %v", d.Item, err)
+	}
+	clk.Advance(pipeline.QAUnclaimedAfter + time.Minute)
+	if err := s.Sweep(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if n := countEvents(t, s, pipeline.KindQAUnclaimed); n != 1 {
+		t.Fatalf("%d hand-overs, want 1", n)
+	}
+}

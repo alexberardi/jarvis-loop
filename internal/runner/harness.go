@@ -63,6 +63,7 @@ type harnessSession struct {
 	logDir     string
 	cfg        HarnessConfig
 	env        []string
+	secrets    []string      // values its output and logs must not show (qaredact.go)
 	guard      *guard.Config // the run's guard (its hook's config): every run command passes it first
 	// spool and logs are opened before the agent starts, so a symlink it puts in .loop later
 	// cannot send the runner's writes out of the worktree.
@@ -181,7 +182,8 @@ func (r *Runner) startHarness(ctx context.Context, ru *run) (*harnessSession, er
 			"LOOP_REPO="+ru.repo.Slug, "LOOP_BASE="+ru.repo.Base, "LOOP_MIRROR="+ru.mirror,
 			"LOOP_HARNESS_DIR="+dir)}
 	if ru.stage == StageQA {
-		s.env = append(s.env, qaEnv(ru.cfg.QATargetFor(ru.repoKey))...)
+		t := ru.cfg.QATargetFor(ru.repoKey)
+		s.env, s.secrets = append(s.env, qaEnv(t)...), qaSecrets(t)
 	}
 	// Anything that fails from here on takes the checkout with it.
 	fail := func(err error) (*harnessSession, error) {
@@ -403,7 +405,9 @@ func (s *harnessSession) answer(id string, req harness.Request, err error) {
 	defer out.Close()
 	var end harness.End
 	if err == nil {
-		end.Exit, err = s.serve(id, req, out)
+		w := newRedactWriter(out, s.secrets)
+		end.Exit, err = s.serve(id, req, w)
+		w.Flush()
 	}
 	if err != nil {
 		end = harness.End{Exit: harness.ExitBroker, Error: err.Error()}
@@ -464,7 +468,7 @@ func (s *harnessSession) serve(id string, req harness.Request, out io.Writer) (i
 var errSessionEnded = errors.New("the harness session ended (the run is over)")
 
 // logFile opens the next .loop/scratch/harness/<n>.log.
-func (s *harnessSession) logFile(what string) (*os.File, error) {
+func (s *harnessSession) logFile(what string) (io.WriteCloser, error) {
 	s.mu.Lock()
 	s.n++
 	n := s.n
@@ -473,8 +477,9 @@ func (s *harnessSession) logFile(what string) (*os.File, error) {
 	if err != nil {
 		return nil, err
 	}
-	fmt.Fprintf(f, "$ %s\n", what)
-	return f, nil
+	w := redactFile{newRedactWriter(f, s.secrets), f}
+	fmt.Fprintf(w, "$ %s\n", what)
+	return w, nil
 }
 
 // startFence starts a fence in the worktree running script (which ends in serve-inner); its
@@ -690,7 +695,7 @@ func (s *harnessSession) up(out io.Writer, gone <-chan struct{}) (int, error) {
 				fmt.Fprintf(logf, "[up exit %d; the keeper's later output follows]\n", code)
 				go func() { // what up's processes still print
 					for l := range lines {
-						logf.WriteString(l)
+						io.WriteString(logf, l)
 					}
 					logf.Close()
 				}()

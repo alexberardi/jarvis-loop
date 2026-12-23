@@ -201,7 +201,7 @@ func (b *Bot) qaCommand(ctx context.Context, actor, verb string, args []string, 
 }
 
 // autoQA reports whether a QA agent will check the qa item: it can be claimed, and a runner seen
-// lately names the qa stage.
+// lately names the qa stage and offers the item's repo and resources.
 func (b *Bot) autoQA(ctx context.Context, it pipeline.Item) bool {
 	if !pipeline.QAClaimable(it) && !(it.Stage == pipeline.QA && it.AwaitingDeploy && it.QAUser == "") {
 		return false
@@ -210,7 +210,13 @@ func (b *Bot) autoQA(ctx context.Context, it pipeline.Item) bool {
 	if err != nil {
 		return false
 	}
-	return slices.ContainsFunc(p.Runners, func(r pipeline.RunnerSeen) bool { return slices.Contains(r.Stages, pipeline.QA) })
+	var qa []pipeline.RunnerSeen
+	for _, r := range p.Runners {
+		if slices.Contains(r.Stages, pipeline.QA) {
+			qa = append(qa, r)
+		}
+	}
+	return len(qa) > 0 && len(pipeline.Unservable(it.Needs(), it.Repo, qa, b.c.Clock.Now())) == 0
 }
 
 // videoLink is a link to a QA run's video on the board ("" without LinkBase or a video).
@@ -232,6 +238,11 @@ func (b *Bot) autoQAMessage(e store.Event, d store.Detail) (Message, bool) {
 			return b.withQAButtons(text, it.ID), true
 		}
 		return Message{Text: "QA run failed (" + b.field(str(e.Data, "error"), 400, it.ID) + "); the QA agent tries once more."}, true
+	}
+	if e.Kind == pipeline.KindQAUnclaimed {
+		text := fmt.Sprintf("<@%s> %s: %s, so it waits for your check: Verified or Reopen.",
+			Approver, ref(it.ID, it.Title), b.field(str(e.Data, "error"), 200, it.ID))
+		return b.withQAButtons(text, it.ID), true
 	}
 	if e.Kind != "advanced" {
 		return Message{}, false

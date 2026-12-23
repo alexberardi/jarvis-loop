@@ -153,6 +153,13 @@ func (r *Runner) reportQA(ctx context.Context, ru *run, out outcome, raw []byte)
 		r.reject(ctx, ru, out, "evidence: "+err.Error())
 		return
 	}
+	if secrets := qaSecrets(ru.cfg.QATargetFor(ru.repoKey)); len(secrets) > 0 {
+		if err := redactEvidence(files, secrets); err != nil {
+			r.reject(ctx, ru, out, "evidence: "+err.Error())
+			return
+		}
+		v.Summary, v.FailingStep, v.Reason = redactValues(v.Summary, secrets), redactValues(v.FailingStep, secrets), redactValues(v.Reason, secrets)
+	}
 	ev := v
 	ev.Notes = ""
 	if !r.uploadNotesAndEvidence(ctx, ru, out, ev, files, "", "") {
@@ -180,10 +187,23 @@ func qaBrief(it Item, r RunInfo) string {
 			"First confirm staging runs a build that contains `%s`: `GET $%s%s` names the running version; it contains the merge when `git merge-base --is-ancestor %s <that commit>` succeeds here. Staging updates about every 10 minutes: check again once a minute for up to 20 minutes, then fall back to the sandbox (`loop-harness up`) and say so in the summary. "+
 			"Staging is shared: never reseed, reset or delete its data; name everything you create `qa-%d-…` and delete it before you finish.\n",
 			r.Base, t.URLEnv, short7(it.MergeSHA), t.URLEnv, t.VersionPath, short7(it.MergeSHA), it.ID)
+	case r.Harness != nil && slices.Contains(it.Resources, pipeline.ResourceEmulator):
+		fmt.Fprintf(&b, "- **QA target: an emulator of this run's own** (never `emulator-5554`), through %s's e2e lane, which brings its own sandbox up with the dev model: "+
+			"`loop-harness run 'scripts/e2e mobile --name \"$LOOP_SANDBOX\" --mobile-repo \"$LOOP_WORKTREE\" --filter \"<regex of the flows>\"'`. "+
+			"It plays the Maestro flows of your checkout's HEAD commit: commit a QA flow there (never push) that starts with `- startRecording: qa-%d` and ends with `- stopRecording` for the video (the skill has the rest). `adb` is refused to you, inside `loop-harness run` too. Never prod.\n",
+			harnessRepoName(r), it.ID)
 	case r.Harness != nil:
 		b.WriteString("- **QA target: the dev-box sandbox** the harness brings up from this checkout (`loop-harness up`), with the dev model. Never prod.\n")
 	default:
 		b.WriteString("- **QA target: none through the runner** (this repo has no harness). Check what you can in your own sandbox (its tests, its CLI); an MP4 is then optional, the test output is the evidence.\n")
 	}
 	return b.String()
+}
+
+// harnessRepoName is the repo whose scripts the harness runs: its own repo, else this one.
+func harnessRepoName(r RunInfo) string {
+	if r.Harness != nil && r.Harness.Repo != "" {
+		return "`" + r.Harness.Repo + "`"
+	}
+	return "this repo"
 }

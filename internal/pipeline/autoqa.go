@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 )
 
 // Automated QA (docs/decisions/2026-12-23-automated-qa.md): a merged item in qa is claimable as a
@@ -31,6 +32,14 @@ const QAGaveUp = "attempts"
 
 // KindQAFailed is a QA run that ended without a verdict (failed, expired, overtime).
 const KindQAFailed = "qa_failed"
+
+// QAUnclaimed is the QAUser, and KindQAUnclaimed the event, of a claimable qa item no QA run took
+// within QAUnclaimedAfter (the QA runner went away): it goes to the user once.
+const (
+	QAUnclaimed      = "unclaimed"
+	KindQAUnclaimed  = "qa_unclaimed"
+	QAUnclaimedAfter = 6 * time.Hour
+)
 
 // QAClaimable reports whether a qa item can be claimed as a QA run now: merged, deployed (for a
 // repo that runs only once deployed), not left to the user, and with attempts left.

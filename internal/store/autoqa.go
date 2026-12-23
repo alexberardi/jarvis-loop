@@ -2,6 +2,8 @@ package store
 
 import (
 	"database/sql"
+	"fmt"
+	"slices"
 	"time"
 
 	"github.com/alexberardi/jarvis-loop/internal/pipeline"
@@ -52,4 +54,44 @@ func (s *Store) qaLeaseEnded(tx *sql.Tx, l Lease, why string, now time.Time) err
 	}
 	tr.Data["lease"], tr.Data["runner"] = l.ID, l.Runner
 	return s.event(tx, transitionEvent(l.ItemID, "loopd", tr))
+}
+
+// qaUnclaimed hands to the user, once, each claimable qa item that no QA run took for
+// pipeline.QAUnclaimedAfter although a QA runner that could serve it was seen at some time (so its
+// merge line did not ping the user; with no such runner the merge line already did).
+func (s *Store) qaUnclaimed(tx *sql.Tx, now time.Time) error {
+	runners, err := runnersSeen(tx)
+	if err != nil {
+		return err
+	}
+	var qa []pipeline.RunnerSeen
+	for _, r := range runners {
+		if slices.Contains(r.Stages, pipeline.QA) {
+			qa = append(qa, r)
+		}
+	}
+	if len(qa) == 0 {
+		return nil
+	}
+	items, err := qaCandidates(tx)
+	if err != nil {
+		return err
+	}
+	for _, it := range items {
+		if now.Sub(it.UpdatedAt) < pipeline.QAUnclaimedAfter || !slices.ContainsFunc(qa, func(r pipeline.RunnerSeen) bool {
+			return len(pipeline.Unservable(it.Needs(), it.Repo, []pipeline.RunnerSeen{r}, r.LastSeen)) == 0
+		}) {
+			continue
+		}
+		why := fmt.Sprintf("no QA run took it in %d h", int(pipeline.QAUnclaimedAfter.Hours()))
+		it.QAUser, it.Question, it.UpdatedAt = pipeline.QAUnclaimed, why, now
+		if err := saveItem(tx, it); err != nil {
+			return err
+		}
+		tr := pipeline.Transition{Item: it, From: pipeline.QA, To: pipeline.QA, Kind: pipeline.KindQAUnclaimed, Data: map[string]any{"error": why}}
+		if err := s.event(tx, transitionEvent(it.ID, "loopd", tr)); err != nil {
+			return err
+		}
+	}
+	return nil
 }
