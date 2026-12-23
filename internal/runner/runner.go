@@ -305,6 +305,9 @@ func (r *Runner) claimAndRunIn(claimCtx, ctx context.Context, stages []string) (
 		return false, nil // an upgrade is swapping the binaries; the drain follows
 	}
 	defer r.runMu.RUnlock()
+	if r.Draining() { // an upgrade swapped and drained between the check above and the lock
+		return false, nil
+	}
 	if why := r.Paused(); why != "" {
 		if !slices.Contains(stages, StageLand) {
 			return false, nil

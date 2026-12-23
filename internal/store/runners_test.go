@@ -58,3 +58,29 @@ func TestLoopFailed(t *testing.T) {
 		t.Fatalf("%+v %v %v", e, ok, err)
 	}
 }
+
+// A failed loop-deploy is one run on GitHub, whichever runners see it: one event per revision.
+// Each runner's upgrade is its own failure.
+func TestLoopFailedDeployOncePerRevision(t *testing.T) {
+	s, _ := open(t)
+	ctx := context.Background()
+	const a, b = "0123456789abcdef0123456789abcdef01234567", "89abcdef0123456789abcdef0123456789abcdef"
+	for _, c := range []struct{ runner, what, rev string }{
+		{"devbox", "deploy", a}, {"mini", "deploy", a}, {"mini", "deploy", b},
+		{"devbox", "upgrade", a}, {"mini", "upgrade", a},
+	} {
+		if err := s.LoopFailed(ctx, c.runner, c.what, "flyctl deploy", c.rev); err != nil {
+			t.Fatal(err)
+		}
+	}
+	count := func(what, rev string) (n int) {
+		if err := s.w.QueryRow(`SELECT COUNT(*) FROM events WHERE kind = ? AND json_extract(data, '$.what') = ? AND json_extract(data, '$.revision') = ?`,
+			KindLoopFailed, what, rev).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	if d, db, u := count("deploy", a), count("deploy", b), count("upgrade", a); d != 1 || db != 1 || u != 2 {
+		t.Fatalf("deploy %s: %d, deploy %s: %d, upgrade %s: %d; want 1, 1, 2", a, d, b, db, a, u)
+	}
+}

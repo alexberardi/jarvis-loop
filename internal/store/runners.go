@@ -79,6 +79,14 @@ func (s *Store) LoopFailed(ctx context.Context, runnerName, what, step, revision
 		return &pipeline.Error{Code: pipeline.CodeInvalidField, Message: "revision must be a commit sha"}
 	}
 	return s.tx(ctx, func(tx *sql.Tx) error {
+		if what == "deploy" { // one loop-deploy run, however many runners report it
+			var seen int
+			if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM events WHERE kind = ?
+				AND json_extract(data, '$.what') = 'deploy' AND json_extract(data, '$.revision') = ?`,
+				KindLoopFailed, revision).Scan(&seen); err != nil || seen > 0 {
+				return err
+			}
+		}
 		return s.event(tx, Event{Actor: "runner:" + runnerName, Kind: KindLoopFailed,
 			Data: map[string]any{"what": what, "step": step, "revision": revision}})
 	})

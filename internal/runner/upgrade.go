@@ -352,7 +352,8 @@ type DeployRun struct {
 }
 
 // reportDeployFailure tells loopd once about a failed loop-deploy run (which already tried the
-// deploy twice). Only a runner that lands asks GitHub. It says whether st changed.
+// deploy twice). Every runner with a GitHub client (r.Land) asks, so several report the same run;
+// loopd records one failure per revision (store.LoopFailed). It says whether st changed.
 func (r *Runner) reportDeployFailure(ctx context.Context, st *UpgradeState) bool {
 	dr, ok := r.Land.(DeployRuns)
 	if !ok || r.Land == nil {
