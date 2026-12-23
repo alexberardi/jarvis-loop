@@ -261,8 +261,10 @@ Each piece is usable on its own.
   Slack-versus-window call to the agent. The window wins because questions, "why is this stuck"
   and "what do I do" are conversation, which buttons don't handle well. *Amended 2026-12-22 by the
   user: the window stays the place to talk, and the loop's Slack bot is back for its threads,
-  buttons and notifications. The @orchestrator Slack app stays off
-  ([decision](../decisions/2026-12-22-slack-back-next-to-the-window.md)).*
+  buttons and notifications. The @orchestrator Slack app stayed off
+  ([decision](../decisions/2026-12-22-slack-back-next-to-the-window.md)) until later that day, when
+  the user turned it back on for two-way DMs and mentions
+  ([decision](../decisions/2026-12-22-orchestrator-slack-on.md)).*
 - **D6. The chat runs in the Claude app, and the site doesn't act on the loop (Q2).** (D8 later gave the site one
   write: filing a request, which only lands in the user's inbox.) The user proposed a public
   site with an orchestrator chat in it. A public chat that controls agents able to push and merge
