@@ -264,6 +264,7 @@ func TestAuth(t *testing.T) {
 	e.refused(runnerTok, "POST", "/items/1/qa", map[string]any{}, 403, "forbidden")
 	e.refused(runnerTok, "POST", "/items/1/verified", map[string]any{}, 403, "forbidden")
 	e.refused(runnerTok, "POST", "/items/1/reopen", map[string]any{"words": "x"}, 403, "forbidden")
+	e.refused(runnerTok, "POST", "/items/1/retry-qa", map[string]any{"reason": "x"}, 403, "forbidden")
 	// Both.
 	id := e.addItem("from the user")
 	var it struct{ ID int64 }

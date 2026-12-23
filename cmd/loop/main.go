@@ -43,6 +43,9 @@ const usage = `usage: loop <command> [args]
   qa <id>                     check it yourself once merged (it waits in qa)
   verified <id> [--words TEXT]
   reopen <id> "<what is wrong>"
+  retry-qa <id> "<why>" [--after N]
+                              a qa item whose QA failed on the setup back in the QA queue
+                              (attempts at 0); with --after, once item N (the fix) is done
   priority <id> <P1-P5>
   edit <id> [--title TEXT] [--ask TEXT]   before build starts (in triage or on its question)
   link <id> --after 12,13     make it wait for those items too
@@ -257,6 +260,7 @@ var commands = map[string]command{
 	"qa":        {1, 1, nil, cmdQA},
 	"verified":  {1, 1, []string{"words"}, cmdVerified},
 	"reopen":    {2, 2, nil, cmdReopen},
+	"retry-qa":  {2, 2, []string{"after"}, cmdRetryQA},
 	"priority":  {2, 2, nil, cmdPriority},
 	"edit":      {1, 1, []string{"title", "ask"}, cmdEdit},
 	"link":      {1, 1, []string{"after"}, cmdLink},
@@ -819,6 +823,34 @@ func cmdReopen(c *client, pos []string, _ map[string][]string) error {
 		return err
 	}
 	fmt.Fprintf(c.out, "#%d done; filed #%d (%s): %s\n", out.Item.ID, out.Filed.ID, out.Filed.Priority, out.Filed.Title)
+	return nil
+}
+
+func cmdRetryQA(c *client, pos []string, f map[string][]string) error {
+	id, err := itemID(pos[0])
+	if err != nil {
+		return err
+	}
+	body := map[string]any{"reason": pos[1]}
+	if a := last(f, "after"); a != "" {
+		after, err := itemID(a)
+		if err != nil {
+			return err
+		}
+		body["after"], _ = strconv.ParseInt(after, 10, 64)
+	}
+	var it struct {
+		ID       int64 `json:"id"`
+		QAWaitOn int64 `json:"qa_wait_on"`
+	}
+	if _, err := c.json("POST", "/items/"+id+"/retry-qa", body, &it); err != nil {
+		return err
+	}
+	if it.QAWaitOn != 0 {
+		fmt.Fprintf(c.out, "#%d goes back in the QA queue once #%d is done\n", it.ID, it.QAWaitOn)
+	} else {
+		fmt.Fprintf(c.out, "#%d is back in the QA queue\n", it.ID)
+	}
 	return nil
 }
 

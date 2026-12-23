@@ -182,6 +182,9 @@ type Item struct {
 	// (a QAUserCategories category or QAGaveUp; "": it did not), with the reason in Question.
 	QAAttempts int    `json:"qa_attempts,omitempty"`
 	QAUser     string `json:"qa_user,omitempty"`
+	// QAWaitOn is the item whose landing (done) puts this qa item back in the QA queue once
+	// (QAReset): its QA failed on the setup, which that item fixes (#53). 0: none.
+	QAWaitOn int64 `json:"qa_wait_on,omitempty"`
 	// AwaitingDeploy: the item is in qa, but its repo's change runs only once deployed (the loop
 	// itself): the user is asked to check after a runner reports a build that contains the merge
 	// (docs/decisions/2026-10-16-qa-after-deploy.md).

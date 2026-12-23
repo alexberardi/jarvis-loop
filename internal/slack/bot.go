@@ -1018,6 +1018,13 @@ func (b *Bot) orchestratorLine(ctx context.Context, e store.Event) string {
 		}
 	case "rebuild":
 		what = fmt.Sprintf("sent it back to build (%s)", strings.ReplaceAll(Escape(str(e.Data, "cause")), "_", " "))
+	case pipeline.KindQAReset:
+		what = "put it back in the QA queue (attempts at 0)"
+	case pipeline.KindQAWaitOn:
+		what = "puts it back in the QA queue once #? is done"
+		if after, ok := e.Data["after"].(float64); ok {
+			what = "puts it back in the QA queue once " + b.refID(ctx, int64(after)) + " is done"
+		}
 	default:
 		what = Escape(e.Kind)
 	}

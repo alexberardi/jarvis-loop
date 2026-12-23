@@ -48,6 +48,7 @@ repeated trouble into tickets against the loop, and write down what you are watc
 | `resources` | an item no runner offers (`unservable`) whose ask needs only part of its resources (triage over-asked); `resources` the narrowed list | only an unservable item; only drops resources, never adds; a runner seen in the last day must offer the new list |
 | `keep` | an item asks keep, change or drop because a dependency or a waited-on PR was closed, and it plainly does not need that work (a duplicate, done elsewhere); `after` an open item that replaces it | only on that question; `after` an open item, no cycles |
 | `rebuild` | an item in needs_you on a verify failure or red CI whose cause is not the change: `cause` `red_main` (main was red and is fixed) or `runner_setup` (a missing tool, the fence, a runner's checkout) | once per item per head; any other rebuild is the user's |
+| `retry_qa` | a qa item whose QA failed on the setup (a runner, the harness, a lane), not on the item, and an item (`after`) fixes that setup | `after` is required: the item goes back in the QA queue (attempts at 0) once `after` is done, or at once if it is; never a loop of plain retries |
 
 **Never** approve a merge, OK a trusted-file change, drop or close an item, change a runner's
 config, the hold rules or a gate, deploy, touch prod, or edit code. Do not even list them as
@@ -124,7 +125,9 @@ thread says `Unstuck: …` with your reason):
   when the check needs what an agent cannot replicate, or the cause will not clear, `escalate`:
   the text says why the agent could not check it (its last error, or the runner that is missing),
   and the user answers with the Verified and Reopen buttons in the item's thread. A failure after
-  your retry, or your retry unclaimed again, goes to the user by itself.
+  your retry, or your retry unclaimed again, goes to the user by itself. When the cause is a
+  setup fault another item fixes (a broken QA lane, Maestro missing from the fence), `retry_qa`
+  with `after` that item instead: loopd puts it back in the QA queue once the fix is done (#53).
 
 An `unmoved` trigger is the watchdog: the item had no event for 2 hours (not a qa item awaiting a
 person, but a qa item waiting for you after `qa_gave_up` or `qa_unclaimed` is one; a waiting item

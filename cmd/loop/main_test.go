@@ -239,6 +239,12 @@ func TestCLIQA(t *testing.T) {
 	if code, _, errs := c.run(userTok, "reopen", "1", "broken"); code != 1 || !strings.Contains(errs, "wrong_stage") {
 		t.Fatalf("reopen in triage: %d %q", code, errs)
 	}
+	if code, _, errs := c.run(userTok, "retry-qa", "1", "the lane is fixed", "--after", "2"); code != 1 || !strings.Contains(errs, "wrong_stage") {
+		t.Fatalf("retry-qa in triage: %d %q", code, errs)
+	}
+	if code, _, errs := c.run(runnerTok, "retry-qa", "1", "x"); code != 1 || !strings.Contains(errs, "forbidden") {
+		t.Fatalf("retry-qa with a runner token: %d %q", code, errs)
+	}
 }
 
 func TestCLIAfter(t *testing.T) {
