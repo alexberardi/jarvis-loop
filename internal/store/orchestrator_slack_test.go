@@ -378,3 +378,119 @@ func TestOrchSnapshotConversations(t *testing.T) {
 		t.Fatalf("DM: %+v", dm)
 	}
 }
+
+// A step the loop can do itself (#40) is a step action: one Accept runs it as the approver with
+// the answer, in one transaction. A resources step sets them (#38's case); an add files the item
+// and puts its id in the answer (#31's case); a failing action refuses the lot and the item stays
+// in needs_you; Done on a free-text step says what it can see changed.
+func TestAcceptStepAction(t *testing.T) {
+	s, clk := open(t)
+	ctx := context.Background()
+	const you = "slack:U0APPROVER"
+	it := add(t, s, "x", "")
+	// Past triage (resources are triage's before it), failed on its emulator resource.
+	it.Stage, it.ReturnStage, it.Question, it.Resources = pipeline.NeedsYou, pipeline.Build, "emulator down", []string{"emulator"}
+	if err := s.tx(ctx, func(tx *sql.Tx) error { return saveItem(tx, it) }); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.OrchEscalateStep(ctx, orch, it.ID, "q", "retry", "r", "", "", "hand", &StepAction{Kind: StepResources, Resources: "none"}); code(err) != pipeline.CodeInvalidField {
+		t.Fatalf("step and step_action: %v", err)
+	}
+	if _, err := s.OrchEscalateStep(ctx, orch, it.ID, "q", "retry", "r", "", "", "", &StepAction{Kind: "drop"}); code(err) != pipeline.CodeInvalidField {
+		t.Fatalf("unknown kind: %v", err)
+	}
+	esc, err := s.OrchEscalateStep(ctx, orch, it.ID, "the emulator is not needed", "retry without the emulator", "r", "", "", "",
+		&StepAction{Kind: StepResources, Resources: "none"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if esc.Data["step_does"] != fmt.Sprintf("set #%d's resources to none", it.ID) {
+		t.Fatalf("escalation %+v", esc.Data)
+	}
+	// One press: no pending accept to wait for.
+	if _, err := s.AcceptPending(ctx, you, esc.ID); code(err) != pipeline.CodeInvalidField {
+		t.Fatalf("pending on a step action: %v", err)
+	}
+	got, err := s.AcceptRecommendation(ctx, you, esc.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Stage != pipeline.Build || len(got.Resources) != 0 {
+		t.Fatalf("after accept: %s %v", got.Stage, got.Resources)
+	}
+	dd, _ := s.GetItem(ctx, it.ID)
+	evs := dd.Events
+	if r := evs[len(evs)-2]; r.Kind != pipeline.KindResources || r.Actor != you {
+		t.Fatalf("resources event %+v", r)
+	}
+
+	// An add: the item is filed by the approver and the answer names it.
+	clk.Advance(pipeline.OrchEscalateEvery)
+	stuckAgain(t, s, it.ID)
+	addEsc, err := s.OrchEscalateStep(ctx, orch, it.ID, "needs a verify fix first", "wait for {item}, then retry", "r", "", "", "",
+		&StepAction{Kind: StepAdd, Title: "fix verify", Ask: "the flake", Priority: "P1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.AcceptRecommendation(ctx, you, addEsc.ID); err != nil {
+		t.Fatal(err)
+	}
+	filed := it.ID + 1
+	d, err := s.GetItem(ctx, filed)
+	if err != nil || d.Item.Title != "fix verify" || d.Item.Priority != "P1" {
+		t.Fatalf("filed %+v %v", d.Item, err)
+	}
+	if e := d.Events; e[0].Kind != "created" || e[0].Actor != you {
+		t.Fatalf("created %+v", e[0])
+	}
+	if e := newest(t, s, it.ID); e.Kind != "answered" || e.Data["answer"] != fmt.Sprintf("wait for #%d, then retry", filed) {
+		t.Fatalf("answer %+v", e)
+	}
+
+	// A failing action refuses the lot: nothing filed, the item stays in needs_you.
+	clk.Advance(pipeline.OrchEscalateEvery)
+	stuckAgain(t, s, it.ID)
+	bad, err := s.OrchEscalateStep(ctx, orch, it.ID, "q", "retry", "r", "", "", "", &StepAction{Kind: StepLink, After: []int64{it.ID}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.AcceptRecommendation(ctx, you, bad.ID); code(err) != pipeline.CodeInvalidField {
+		t.Fatalf("self link: %v", err)
+	}
+	if d, _ := s.GetItem(ctx, it.ID); d.Item.Stage != pipeline.NeedsYou || len(d.Item.DependsOn) != 0 {
+		t.Fatalf("half applied: %s %v", d.Item.Stage, d.Item.DependsOn)
+	}
+	if e := newest(t, s, it.ID); e.Kind != "refused" {
+		t.Fatalf("no refusal: %+v", e)
+	}
+
+	// Done on a free-text step says what changed since the escalation, and nothing when nothing did.
+	clk.Advance(pipeline.OrchEscalateEvery)
+	hand, err := s.OrchEscalateNight(ctx, orch, it.ID, "q", "retry", "r", "", "", "loop resources it none")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if seen, err := s.StepSeen(ctx, hand.ID); err != nil || len(seen) != 0 {
+		t.Fatalf("seen before the step: %v %v", seen, err)
+	}
+	if _, err := s.SetResources(ctx, you, it.ID, "emulator"); err != nil {
+		t.Fatal(err)
+	}
+	if seen, _ := s.StepSeen(ctx, hand.ID); len(seen) != 1 || seen[0] != fmt.Sprintf("#%d's resources set to emulator", it.ID) {
+		t.Fatalf("seen %v", seen)
+	}
+}
+
+// stuckAgain puts an item past triage back in needs_you with a question.
+func stuckAgain(t *testing.T, s *Store, id int64) {
+	t.Helper()
+	d, err := s.GetItem(context.Background(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	it := d.Item
+	it.Stage, it.ReturnStage, it.Question = pipeline.NeedsYou, pipeline.Build, "again"
+	if err := s.tx(context.Background(), func(tx *sql.Tx) error { return saveItem(tx, it) }); err != nil {
+		t.Fatal(err)
+	}
+}

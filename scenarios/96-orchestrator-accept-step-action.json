@@ -1,0 +1,39 @@
+{
+  "name": "orchestrator-accept-step-action",
+  "about": "#40, the #38 case: the step is a loop command (step_action resources), not a hand step. The message says what Accept does; one Accept sets the item's resources as the user and records the answer in one go, so the item re-claims with the new resources instead of failing the same way.",
+  "stages": ["build"],
+  "capabilities": ["gpu"],
+  "steps": [
+    {"do": "add", "item": "a", "title": "Round the timer display"},
+    {"do": "triage", "item": "a", "resources": "gpu"},
+    {"do": "script", "item": "a", "play": "question"},
+    {"do": "runner", "claims": "a"},
+    {"do": "runner_idle"},
+    {"do": "expect", "stage": {"a": "needs_you"}},
+
+    {"do": "orchestrator", "item": "a", "action": "POST /orchestrator/escalations",
+     "body": {"item_id": "{id}", "text": "the build does not need the gpu", "recommendation": "retry without the gpu", "reason": "the change has no screenshots",
+              "step_action": {"kind": "resources", "resources": "none"}}},
+    {"do": "clock", "advance": "2m"},
+    {"do": "expect", "messages": [{"thread": "a", "from": "orchestrator",
+      "text": "\\*Recommend:\\* retry without the gpu.*\\n\\*Accept also does it:\\* set #[0-9]+'s resources to none, as you, with the answer\\.",
+      "buttons": ["Accept", "Other…"]}]},
+
+    {"do": "script", "item": "a", "play": "happy"},
+    {"do": "press", "as": "approver", "item": "a", "button": "orch_accept"},
+    {"do": "expect", "stage": {"a": "build"},
+     "events": [
+       {"item": "a", "kind": "resources", "actor": "approver", "data": {"to": "^\\[\\]$"}, "count": 1},
+       {"item": "a", "kind": "answered", "actor": "approver", "data": {"answer": "^retry without the gpu$", "accepted": "^[0-9]+$"}, "count": 1}
+     ],
+     "no_events": [{"item": "a", "kind": "orchestrator.accept_pending"}],
+     "messages": [{"thread": "a", "from": "orchestrator", "text": "Accepted by you\\."}]},
+
+    {"do": "runner", "claims": "a"},
+    {"do": "runner_idle"}
+  ],
+  "expect": {
+    "stage": {"a": "review"},
+    "events": [{"item": "a", "kind": "answered", "actor": "approver", "count": 1}]
+  }
+}

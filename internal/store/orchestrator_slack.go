@@ -305,7 +305,21 @@ func (s *Store) AcceptRecommendation(ctx context.Context, actor string, escalati
 					"the recommendation needs your hand first (%s): Accept holds the item for it, then 'Done — re-queue' records the answer", step)
 			}
 		}
-		tr, err := pipeline.ApplyAnswer(it, strings.TrimSpace(str(esc.Data, "recommendation")))
+		answer := strings.TrimSpace(str(esc.Data, "recommendation"))
+		act, err := stepActionOf(esc.Data)
+		if err != nil {
+			return err
+		}
+		if act != nil {
+			// The step is a loop command: run it as the approver, with the answer or not at all.
+			if answer, err = s.runStep(tx, actor, *act, answer); err != nil {
+				return err
+			}
+			if it, err = loadItem(tx, it.ID); err != nil {
+				return err
+			}
+		}
+		tr, err := pipeline.ApplyAnswer(it, answer)
 		if err != nil {
 			return err
 		}

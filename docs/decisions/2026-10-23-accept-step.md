@@ -35,3 +35,5 @@ Rejected: always two presses (punishes the common plain accept); a new stage bet
 Tests: `TestAcceptStep` (store), `TestNightStepStays` (store), a `hand step` case in
 `TestDecideNight` (pipeline), `TestRecommendationAcceptStep` (slack), and the sandbox scenario
 `96-orchestrator-accept-step.json`.
+
+Amended 2026-12-23 by [2026-12-23-accept-step-action.md](2026-12-23-accept-step-action.md): a step the loop can do (`step_action`) is one press, and Done says what it saw.
