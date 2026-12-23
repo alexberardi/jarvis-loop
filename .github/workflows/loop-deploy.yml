@@ -1,0 +1,67 @@
+# Deploys loopd to fly after every green main (docs/decisions/2026-12-23-loop-deploys-itself.md).
+# The runners then follow loopd's revision on their own (internal/runner/upgrade.go).
+#
+# One-time setup (the user): a fly deploy token for this app only, as the repo secret
+# FLY_API_TOKEN:
+#   fly tokens create deploy --app jarvis-loopd --expiry 8760h | gh secret set FLY_API_TOKEN -R alexberardi/jarvis-loop
+#
+# The name "loop-deploy" is what the runner looks for: main's CI watch leaves this run out (it is
+# no CI), and the landing runner posts a failed run to #loop as one line (a run already tries the
+# deploy twice).
+name: loop-deploy
+
+on:
+  workflow_run:
+    workflows: [ci]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  contents: read
+
+# One deploy at a time, never cancelled half way (fly is mid-swap of the one machine).
+concurrency:
+  group: loop-deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      SHA: ${{ github.event.workflow_run.head_sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          # The image keeps .git for the vcs stamp (.dockerignore): no token may be left in it.
+          persist-credentials: false
+      - name: still main's head
+        id: head
+        # A green CI that finished after a newer commit's must not deploy the older build over it:
+        # the newer commit's own CI deploys that one.
+        run: |
+          main=$(git ls-remote "https://github.com/${{ github.repository }}" refs/heads/main | cut -f1)
+          if [ "$main" != "$SHA" ]; then
+            echo "main moved on to $main; its CI deploys it"
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: superfly/flyctl-actions/setup-flyctl@master
+        if: steps.head.outputs.skip != 'true'
+      - name: flyctl deploy (twice)
+        if: steps.head.outputs.skip != 'true'
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+        run: |
+          deploy() { flyctl deploy --app jarvis-loopd --strategy immediate --remote-only; }
+          deploy || { echo "deploy failed once; trying again in 30 s"; sleep 30; deploy; }
+      - name: healthz
+        if: steps.head.outputs.skip != 'true'
+        run: |
+          for _ in $(seq 1 30); do
+            if curl -fsS --max-time 5 https://jarvis-loopd.fly.dev/healthz; then echo; exit 0; fi
+            sleep 10
+          done
+          echo "loopd did not answer /healthz within 5 minutes of the deploy"
+          exit 1

@@ -1,0 +1,29 @@
+{
+  "name": "loop-deploy-fail-not-main-red",
+  "about": "Land merges a green PR; on the squash commit main's ci passes while the loop-deploy run (CI's deploy of loopd to fly, docs/decisions/2026-12-23-loop-deploys-itself.md) fails. That is no CI: main_ci is green, no freeze, no main-red P1, nobody is @mentioned.",
+  "stages": ["build", "review", "land"],
+  "steps": [
+    {"do": "add", "item": "a", "title": "Fix the digest wording"},
+    {"do": "triage", "item": "a"},
+    {"do": "ci", "main": {"ci": "pending", "loop-deploy": "pending"}},
+    {"do": "runner", "claims": "a"},
+    {"do": "runner_idle"},
+    {"do": "ci", "item": "a", "checks": {"check": "pass"}},
+    {"do": "runner", "claims": "a"},
+    {"do": "runner_idle"},
+    {"do": "runner", "claims": "a"},
+    {"do": "expect", "stage": {"a": "done"}, "leased": {"a": false},
+     "messages": [{"thread": "a", "text": "watching main's CI\\.$"}]},
+    {"do": "ci", "main": {"ci": "pass", "loop-deploy": "fail"}},
+    {"do": "clock", "advance": "30s"},
+    {"do": "runner_idle"}
+  ],
+  "expect": {
+    "stage": {"a": "done"},
+    "events": [
+      {"item": "a", "kind": "main_ci", "actor": "runner", "data": {"result": "^green$"}, "count": 1}
+    ],
+    "no_events": [{"kind": "created", "actor": "runner"}, {"kind": "frozen"}],
+    "no_messages": [{"text": "main red|<@|[Ff]rozen"}]
+  }
+}
