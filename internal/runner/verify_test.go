@@ -822,3 +822,54 @@ func TestFailingNamesAndFailsOnMainStatus(t *testing.T) {
 		t.Errorf("timed out on both sides: passed %v, %q", v.Passed(), v.Status())
 	}
 }
+
+// A change failure that names nothing matches the base only when it is the same kind of failure
+// (#24 review): a lint error on the change is not main's step timeout.
+func TestSameFailure(t *testing.T) {
+	step := "race tests"
+	timedOut := baseRun{Failing: []string{step}, TimedOut: true}
+	exit1 := baseRun{Failing: []string{step}, ExitCode: 1}
+	named := baseRun{Failing: []string{"TestCameraHLS", "ex/camera"}, ExitCode: 1}
+	for _, c := range []struct {
+		name string
+		b    baseRun
+		res  VerifyResult
+		log  string
+		want bool
+	}{
+		{"timed out on both sides", timedOut, VerifyResult{TimedOut: true}, "", true},
+		{"base timed out, change lint exit 1", timedOut, VerifyResult{ExitCode: 1}, "lint: 3 problems\n", false},
+		{"base exit 1, change timed out", exit1, VerifyResult{TimedOut: true}, "", false},
+		{"same exit, nothing named", exit1, VerifyResult{ExitCode: 1}, "lint: 3 problems\n", true},
+		{"other exit, nothing named", exit1, VerifyResult{ExitCode: 2}, "vet: x.go:3: unused\n", false},
+		{"cached before the kind was stored", baseRun{Failing: []string{step}}, VerifyResult{ExitCode: 1}, "", false},
+		{"same tests named", named, VerifyResult{ExitCode: 1}, "--- FAIL: TestCameraHLS (0.5s)\n", true},
+		{"a test main passes", named, VerifyResult{ExitCode: 1}, "--- FAIL: TestNew (0.5s)\n", false},
+		{"base passed", baseRun{Passed: true}, VerifyResult{ExitCode: 1}, "", false},
+	} {
+		if got := sameFailure(c.b, c.res, failingNames(c.log, step), step); got != c.want {
+			t.Errorf("%s: sameFailure = %v, want %v", c.name, got, c.want)
+		}
+	}
+}
+
+// The base run gets the step's full timeout, so it runs only when that much of the run's cap is
+// left after the head (#24 review); otherwise the step stays failed.
+func TestBaseRunFits(t *testing.T) {
+	now := time.Date(2026, 12, 22, 10, 0, 0, 0, time.UTC)
+	for _, c := range []struct {
+		name     string
+		deadline time.Time
+		want     bool
+	}{
+		{"no cap", time.Time{}, true},
+		{"35m left for a 30m step", now.Add(35 * time.Minute), true},
+		{"exactly 30m left", now.Add(30 * time.Minute), true},
+		{"5m left after a 30m head timeout", now.Add(5 * time.Minute), false},
+		{"past the deadline", now.Add(-time.Minute), false},
+	} {
+		if got := baseRunFits(c.deadline, now, 30*time.Minute); got != c.want {
+			t.Errorf("%s: baseRunFits = %v, want %v", c.name, got, c.want)
+		}
+	}
+}

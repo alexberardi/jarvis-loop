@@ -20,11 +20,14 @@ merge, never from a runner's own verify, and know nothing about a single runner.
   **whole step** (steps are opaque shell lines, so there is no per-test rerun). Not for `pipeline:`
   steps (they compare with the base themselves), steps in another repo's checkout (already at its
   base), masked-path failures, environment failures (exit 3 and the like), or a step cut short by
-  the run's time cap (not a fair comparison).
+  the run's time cap (not a fair comparison). The base run gets the step's full timeout, so it
+  runs only when that much is left before the run's deadline (max_run_minutes - 1m); otherwise
+  the step stays failed (a cached base result is still used).
 - **What failed** is read from the log: `--- FAIL` tests, `FAIL\t<pkg>` packages, and the tests
   listed under go test's `panic: test timed out`; the step's name when nothing is named (a plain
   exit 1, or the step's own timeout). If the base failed too, and failed **every** name the change
-  failed, the failure is main's: the step counts as passed with the status
+  failed, the failure is main's (when the change named nothing but the step, only for the same
+  kind of failure: both timed out, or the same exit code; a lint exit 1 is not main's timeout): the step counts as passed with the status
   `passed (fails on main too: TestX, pkg; exit 1, 4m 10s)`, which is the PR footer's line. The
   base's log is evidence (`verify-<n>-<step>-base.log`). A change that fails anything more, or a
   base that passes, fails verify as before.
@@ -39,8 +42,8 @@ merge, never from a runner's own verify, and know nothing about a single runner.
   **freezes nothing**: one runner's red (a Mac-only failure) must not block other runners or
   items. Its title does not match `pipeline.IsMainRed`, so the freeze rules leave it alone.
 - **needs_you** follows: no verify_failed is sent, so there is no bounce.
-- **The orchestrator's daily add cap** never refuses a red-main finding (`pipeline.IsRedMainFinding`:
-  titles starting `main red in `, `main red after #` or `main red on runner `), and such an add is
+- **The orchestrator's daily add cap** never refuses a red-main finding (P1, with a title `pipeline.IsRedMainFinding`
+  matches: `main red in `, `main red after #` or `main red on runner `), and such an add is
   no night action. The runner's own findings do not go through the orchestrator at all.
 
 ## Not done

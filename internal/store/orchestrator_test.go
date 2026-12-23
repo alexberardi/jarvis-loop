@@ -226,6 +226,11 @@ func TestOrchAddLimitAndDedupe(t *testing.T) {
 	if _, _, err := s.OrchAdd(ctx, orch, n, "error kind z", "r"); code(err) != pipeline.CodeLimit {
 		t.Fatalf("sixth add in a day: %v", err)
 	}
+	// A red-main title alone does not get past the cap: it must be P1 too.
+	notP1 := NewItem{Title: "main red in jarvis-server: TestSomething", Repo: "jarvis-server", Priority: "P2"}
+	if _, _, err := s.OrchAdd(ctx, orch, notP1, "red title at p2", "r"); code(err) != pipeline.CodeLimit {
+		t.Fatalf("red-main title at P2 past the cap: %v", err)
+	}
 	// A red main's finding is filed past the cap, and is no night action (#24).
 	red := NewItem{Title: "main red on runner mbp in jarvis-server: TestOneCameraFeedsHLSAndWebRTCViewers", Repo: "jarvis-server", Priority: "P1"}
 	if got, dup, err := s.OrchAdd(ctx, orch, red, "camera hls red on mac", "race suite red on main"); err != nil || dup {

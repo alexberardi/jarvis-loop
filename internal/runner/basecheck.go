@@ -28,6 +28,29 @@ type baseRun struct {
 	Passed  bool     `json:"passed"`
 	Failing []string `json:"failing,omitempty"`
 	Log     string   `json:"log,omitempty"`
+	// How it failed, to match a failure that names nothing only with the same kind (#24 review).
+	TimedOut bool `json:"timed_out,omitempty"`
+	ExitCode int  `json:"exit_code,omitempty"`
+}
+
+// sameFailure says whether the change's failure (names, from failingNames, and res) is the base's
+// b: every name the change failed also failed on the base and, when the change named nothing but
+// the step, the same kind of failure (both timed out, or the same exit code with neither timing
+// out). An entry cached before the kind was stored never matches a nameless failure.
+func sameFailure(b baseRun, res VerifyResult, names []string, step string) bool {
+	if b.Passed || slices.ContainsFunc(names, func(n string) bool { return !slices.Contains(b.Failing, n) }) {
+		return false
+	}
+	if len(names) == 1 && names[0] == step {
+		return b.TimedOut == res.TimedOut && (res.TimedOut || b.ExitCode == res.ExitCode)
+	}
+	return true
+}
+
+// baseRunFits says whether a base run at the step's full timeout ends before the run's deadline
+// (zero: no deadline), so the base check never outlives loopd's per-run cap.
+func baseRunFits(deadline, now time.Time, timeout time.Duration) bool {
+	return deadline.IsZero() || deadline.Sub(now) >= timeout
 }
 
 // goHungTestRe is a test go test's -timeout panic lists under "running tests:".
@@ -74,8 +97,9 @@ func failingNames(log, step string) []string {
 // for that commit and step) and, when the base fails every test the change failed, sets
 // res.FailsOnBase and adds the base's log as evidence. Anything that keeps the comparison from
 // being fair (the step was cut short by the run's cap, the base checkout or its run failing on
-// its environment) leaves res as it was: failed. An error is only a stop.
-func (r *Runner) checkBase(ctx context.Context, ru *run, st VerifyStep, head, dir, tag, headLog string, limit time.Duration, res *VerifyResult) error {
+// its environment, too little time left before the run's deadline for a base run) leaves res as
+// it was: failed. An error is only a stop.
+func (r *Runner) checkBase(ctx context.Context, ru *run, st VerifyStep, head, dir, tag, headLog string, limit time.Duration, deadline time.Time, res *VerifyResult) error {
 	if limit < st.Timeout() {
 		return nil
 	}
@@ -94,7 +118,11 @@ func (r *Runner) checkBase(ctx context.Context, ru *run, st VerifyStep, head, di
 	if err == nil && json.Unmarshal(raw, &b) == nil {
 		lg.Info("verify: the base's result for this step is cached", "base", mb, "passed", b.Passed)
 	} else {
-		ok, err := r.runOnBase(ctx, ru, st, mb, dir, limit, &b)
+		if !baseRunFits(deadline, r.Clock.Now(), st.Timeout()) {
+			lg.Warn("verify: too little of the run's time cap left to run the step on the base; the step stays failed", "base", mb, "left", deadline.Sub(r.Clock.Now()), "step_timeout", st.Timeout())
+			return nil
+		}
+		ok, err := r.runOnBase(ctx, ru, st, mb, dir, st.Timeout(), &b)
 		if err != nil || !ok {
 			return err
 		}
@@ -112,8 +140,9 @@ func (r *Runner) checkBase(ctx context.Context, ru *run, st VerifyStep, head, di
 		}
 	}
 	names := failingNames(headLog, st.Name)
-	if b.Passed || slices.ContainsFunc(names, func(n string) bool { return !slices.Contains(b.Failing, n) }) {
-		lg.Info("verify: the failure is the change's", "base", mb, "base_passed", b.Passed, "change_failing", names, "base_failing", b.Failing)
+	if !sameFailure(b, *res, names, st.Name) {
+		lg.Info("verify: the failure is the change's", "base", mb, "base_passed", b.Passed, "change_failing", names, "base_failing", b.Failing,
+			"change_timed_out", res.TimedOut, "base_timed_out", b.TimedOut, "change_exit", res.ExitCode, "base_exit", b.ExitCode)
 		return nil
 	}
 	name := tag + "-base.log"
@@ -185,6 +214,7 @@ func (r *Runner) runOnBase(ctx context.Context, ru *run, st VerifyStep, base, di
 	b.Passed = v.Passed()
 	if !b.Passed {
 		b.Failing, b.Log = failingNames(string(out), st.Name), verifyFailLog(string(out))
+		b.TimedOut, b.ExitCode = timedOut, exit
 	}
 	return true, nil
 }
