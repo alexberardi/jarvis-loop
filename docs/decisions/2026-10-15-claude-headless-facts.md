@@ -89,7 +89,9 @@ the version it needs. **What the spec got wrong or left open is in bold.**
   repository's own settings cannot loosen it.
 - `strictAllowlist: true` (honoured from `--settings`): hosts outside the allowlist are refused
   instead of going to the classifier's per-command host lists.
-- **`allowLocalBinding` has no effect on Linux.** Each sandboxed command gets its own loopback: it
+- **`allowLocalBinding` has no effect on Linux, but on macOS it does** (without it Seatbelt
+  refuses `bind 127.0.0.1:0`; set since item #21, see the runner decision file). On Linux each
+  sandboxed command gets its own loopback: it
   can serve and connect to what *it* started, but not to servers on the host or started by an
   earlier command. **So the spec's "localhost binding (sandboxed jarvisd)" cannot work inside the
   sandbox:** `scripts/sandbox up` daemonizes jarvisd with `setsid` in one Bash call and the

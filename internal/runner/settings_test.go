@@ -79,8 +79,8 @@ func TestSettingsShape(t *testing.T) {
 					AllowWrite, DenyWrite, DenyRead []string
 				}
 				Network struct {
-					AllowedDomains, DeniedDomains []string
-					StrictAllowlist               bool
+					AllowedDomains, DeniedDomains      []string
+					StrictAllowlist, AllowLocalBinding bool
 				}
 			} `json:"sandbox"`
 		}
@@ -114,7 +114,8 @@ func TestSettingsShape(t *testing.T) {
 			t.Errorf("the guard must see every tool")
 		}
 		sb := s.Sandbox
-		if !sb.Enabled || !sb.FailIfUnavailable || sb.AutoAllowBashIfSandboxed || sb.AllowUnsandboxedCommands || !sb.Network.StrictAllowlist {
+		if !sb.Enabled || !sb.FailIfUnavailable || sb.AutoAllowBashIfSandboxed || sb.AllowUnsandboxedCommands || !sb.Network.StrictAllowlist ||
+			!sb.Network.AllowLocalBinding {
 			t.Errorf("%s: sandbox switches %+v", mode, sb)
 		}
 		if !slices.Contains(sb.Filesystem.DenyRead, "/home/u/.ssh") || !slices.Contains(sb.Filesystem.DenyWrite, "/home/u/.ssh") {
