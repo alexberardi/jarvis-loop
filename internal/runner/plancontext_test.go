@@ -71,10 +71,11 @@ func TestPlanItemsGetTheApprovedBlueprint(t *testing.T) {
 	g, p := planRig(t, fakeclaude.PlanBrief)
 	bp := approvedPlan(g, p)
 	brief, _ := g.st.GetPlanDoc(g.ctx, p.ID, "brief", 1)
-	pieces := g.plan(p.ID).Items
-	if len(pieces) != 3 {
-		t.Fatalf("hand-off filed %d items", len(pieces))
+	items := g.plan(p.ID).Items
+	if len(items) != 4 || items[0].Piece != 0 {
+		t.Fatalf("the brief's spec docs item and the hand-off's 3: %+v", items)
 	}
+	spec, pieces := items[0], items[1:]
 	check := func(stage string, ru *run, b string, piece int) {
 		t.Helper()
 		if got := g.read(filepath.Join(ru.wt, ".loop", "context", "blueprint.md")); got != bp.Markdown {
@@ -103,8 +104,20 @@ func TestPlanItemsGetTheApprovedBlueprint(t *testing.T) {
 		}
 	}
 
+	// The spec docs item the brief's approval filed: the approved brief, and a line saying what it is.
+	ru, b := g.prepareClaimed(StageTriage, spec.ID)
+	if got := g.read(filepath.Join(ru.wt, ".loop", "context", "brief.md")); got != brief.Markdown {
+		t.Fatalf("spec item: brief.md is not the approved brief:\n%s", got)
+	}
+	if want := "**This item is the spec docs of plan P1.** Its ask says what to write; the brief the user approved is in `.loop/context/brief.md`."; !strings.Contains(b, want) {
+		t.Fatalf("spec item: the brief lacks %q:\n%s", want, b[strings.Index(b, ItemHeading):])
+	}
+	g.r.cleanup(g.ctx, ru, g.r.Log)
+	g.exec(`UPDATE leases SET ended_at = 1 WHERE ended_at IS NULL`)
+	g.exec(`UPDATE items SET stage = 'closed' WHERE id = ?`, spec.ID)
+
 	// Triage of piece 1, as the hand-off filed it.
-	ru, b := g.prepareClaimed(StageTriage, pieces[0].ID)
+	ru, b = g.prepareClaimed(StageTriage, pieces[0].ID)
 	check(StageTriage, ru, b, 1)
 	g.r.cleanup(g.ctx, ru, g.r.Log)
 	g.exec(`UPDATE leases SET ended_at = 1 WHERE ended_at IS NULL`)

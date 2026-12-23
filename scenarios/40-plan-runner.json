@@ -1,6 +1,6 @@
 {
   "name": "plan-runner",
-  "about": "Plans, scenario 2 end to end (docs/phases/07-planning.md) through the real runner with the fake claude: a runner with stage plan claims the plan's turns. The product turn runs in work/plan-1/ (a new session; the prompt opens with the product brief) and writes out/brief.md, ready; the brief is approved; engineering's first turn (its own session, no message) writes a blueprint with 3 pieces (2 and 3 depend on 1), ready; approving it files 3 items with those dependencies, and the runner claims only piece 1.",
+  "about": "Plans, scenario 2 end to end (docs/phases/07-planning.md) through the real runner with the fake claude: a runner with stage plan claims the plan's turns. The product turn runs in work/plan-1/ (a new session; the prompt opens with the product brief) and writes out/brief.md, ready; the brief is approved; engineering's first turn (its own session, no message) writes a blueprint with 3 pieces (2 and 3 depend on 1), ready; approving it files 3 items with those dependencies, and the runner claims only piece 1. The brief's approval also filed the spec docs item (piece 0, item #27), triaged first.",
   "stages": ["triage", "build", "review", "plan"],
   "steps": [
     {"do": "plan", "plan": "p", "title": "Pantry list", "priority": "P2", "text": "I want a pantry list in the app"},

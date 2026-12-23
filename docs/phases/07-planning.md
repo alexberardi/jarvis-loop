@@ -15,6 +15,7 @@ there).
 ```
 #plan top-level message (or /loop plan "idea" [in repo])
   → plan #N, stage brief:      product agent ⇄ user in the thread  → [Approve brief]
+                               (loopd files the spec docs item in the plan's first repo)
   → stage blueprint:           engineering agent ⇄ user            → [Approve blueprint]
   → stage split:               loopd files one item per piece, with dependencies
   → items in triage; plan done when its last item is done (dropped items don't count)
@@ -152,9 +153,13 @@ and `plans`/`depends_on` expectations (04b), `scenarios/37-plan-stale-approve.js
 - **Personas** are skills, like triage/build/review: `skills/product/SKILL.md`,
   `skills/engineering/SKILL.md`. Each has a byte-identical system prompt and tool set across plans
   (a per-persona prefix golden, as phase 5 did per stage).
-  - Product: asks what the user wants, who it's for, success criteria, out of scope; reads code
-    only to ground what exists; writes the brief to `out/brief.md` when it has one, revises it on
-    request, and says when it thinks it's ready to approve.
+  - Product: asks what the user wants, who it's for, success criteria, out of scope; writes the
+    brief to `out/brief.md`, revises it on request, and says when it thinks it's ready to approve.
+    Since item #27 (2026-12-22) it specs the way the user does in the window: one numbered question
+    per reply (S1, M1…: context, its recommendation first, the alternatives a line each), after
+    checking what the product already has (source, `docs/STATUS.md`, specs, decisions); a running
+    Decisions table in the brief (`# | Question | Decision`, the user's words; "you decide" records
+    its recommendation, marked as its call) ([decision](../decisions/2026-12-22-plan-specs-like-the-window.md)).
   - Engineering: starts after the brief is approved, in its own session, from the brief and the
     code. Writes `out/blueprint.md`: approach, affected modules, interfaces, test plan, harness
     verification plan (scenarios, shots), risks, and the pieces. Each piece: title, repo, size,
@@ -282,8 +287,15 @@ plan's **approved** blueprint and brief (the versions named by `blueprint_approv
 `.loop/context/blueprint.md` and `brief.md`, and the brief says the piece is in the ask and the
 whole blueprint is there for the sections it points at, so the agent reads them instead of asking
 (item #78 had asked the user to paste a section). A fetch that fails is a "Not available this run"
-line; the run goes on. Committing the plan into the repo is not built yet. Scenario
-`58-plan-item-context`.
+line; the run goes on. Scenario `58-plan-item-context`.
+
+Since item #27 (2026-12-22), approving a brief files the **spec docs item** in the plan's first
+repo in the same transaction (`pipeline.SpecDocsItem`: source plan, piece 0, the plan's priority
+and feature, by loopd): its build adds the approved brief as the repo's spec doc and its Decisions
+table as `docs/decisions/<the user's local date>-<slug>.md`, through the normal review and land;
+the blueprint does not wait on it. The thread names it ("Filed #N to add the spec and its decisions
+to <repo> …"); the split message lists the pieces only, each linked to its board page. A plan with
+no repo files none. Scenario `107-plan-one-question`.
 
 ## Harness (loop-sandbox scenarios, test-first)
 
