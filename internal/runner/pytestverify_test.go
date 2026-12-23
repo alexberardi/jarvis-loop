@@ -218,3 +218,27 @@ func TestPytestVerifyBaseHarnessError(t *testing.T) {
 		t.Fatalf("event %s %+v", ev.Outcome, ev.Data)
 	}
 }
+
+// A test in a file that fails to collect on the base is kept, so the base round's file ERROR makes
+// it known instead of a new test (#31: main has import-pollution collection errors).
+func TestPytestOnBaseCollectError(t *testing.T) {
+	dir := t.TempDir()
+	for _, f := range []string{"tests/test_a.py", "tests/test_b.py"} {
+		if err := os.MkdirAll(filepath.Join(dir, "tests"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, f), nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	collect := func(side, cmdline string, shown bool) (int, string, error) {
+		return 1, "tests/test_a.py::test_ok\n\n=== short test summary info ===\nERROR tests/test_b.py - ImportError: x\n1 test collected, 1 error\n", nil
+	}
+	got, err := (&Runner{}).pytestOnBase(collect, "pytest", dir, []string{"tests/test_a.py::test_ok", "tests/test_a.py::test_new", "tests/test_b.py::test_x", "tests/test_c.py::test_y"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"tests/test_a.py::test_ok", "tests/test_b.py::test_x"}; !slices.Equal(got, want) {
+		t.Errorf("kept %q, want %q", got, want)
+	}
+}

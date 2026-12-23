@@ -1,7 +1,6 @@
 package runner
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -225,15 +224,25 @@ func (r *Runner) pytestVerify(ctx context.Context, ru *run, st VerifyStep, head,
 			res.TimedOut = true
 			return 0, "", errPipelineRound
 		}
-		var buf bytes.Buffer
-		out := io.Writer(&buf)
-		if shown {
-			out = io.MultiWriter(log, &buf)
-		}
-		env := append(r.verifyEnv(ru, head, evDir, ru.verifySandbox), "LOOP_PYTEST_SIDE="+side)
-		exit, timedOut, err := r.verifyProcess(ctx, ru, cwd, cmdline, env, []string{dir}, out, st.Name, left)
+		// A file, not a buffer: verifyProcess waits for the process only, not for exec's copy goroutine.
+		f, err := os.CreateTemp(dir, "pytest-round-*.log")
 		if err != nil {
 			return 0, "", err
+		}
+		defer os.Remove(f.Name())
+		env := append(r.verifyEnv(ru, head, evDir, ru.verifySandbox), "LOOP_PYTEST_SIDE="+side)
+		exit, timedOut, err := r.verifyProcess(ctx, ru, cwd, cmdline, env, []string{dir}, f, st.Name, left)
+		f.Close()
+		if err != nil {
+			return 0, "", err
+		}
+		b, err := os.ReadFile(f.Name())
+		if err != nil {
+			return 0, "", err
+		}
+		out := string(b)
+		if shown {
+			log.Write(b)
 		}
 		if timedOut {
 			res.TimedOut = true
@@ -242,10 +251,10 @@ func (r *Runner) pytestVerify(ctx context.Context, ru *run, st VerifyStep, head,
 		if exit != 0 && exit != 1 {
 			res.ExitCode = exit
 			res.Err = fmt.Sprintf("pytest exited %d on the %s's round %d (%s), so it is no result", exit, sideName(side), n, pytestExit(exit))
-			fmt.Fprintf(log, "[pytest verify] %s; its output ends:\n%s\n", res.Err, tail(buf.String(), 20))
+			fmt.Fprintf(log, "[pytest verify] %s; its output ends:\n%s\n", res.Err, tail(out, 20))
 			return 0, "", errPipelineRound
 		}
-		return exit, buf.String(), nil
+		return exit, out, nil
 	}
 	round := func(side string, ids []string) (pytestOutcome, error) {
 		n++
@@ -297,7 +306,8 @@ func (r *Runner) pytestVerify(ctx context.Context, ru *run, st VerifyStep, head,
 }
 
 // pytestOnBase is the ids the base checkout dir has: a collect run over their files says which (a
-// file id, a collection error on the change, counts when the file is there).
+// file id, a collection error on the change, counts when the file is there, and so does any id in
+// a file that fails to collect on the base).
 func (r *Runner) pytestOnBase(pytest func(side, cmdline string, shown bool) (int, string, error), cmd, dir string, ids []string) ([]string, error) {
 	var files []string
 	for _, id := range ids {
@@ -315,8 +325,11 @@ func (r *Runner) pytestOnBase(pytest func(side, cmdline string, shown bool) (int
 		return nil, err
 	}
 	collected := parseCollected(out)
+	// A file that fails to collect on the base keeps its ids: the base round's file ERROR makes them known.
+	broken := parsePytest(out).Failed
 	for _, id := range ids {
-		if collected[id] || !strings.Contains(id, "::") && slices.Contains(files, id) {
+		file, _, _ := strings.Cut(id, "::")
+		if collected[id] || broken[file] || !strings.Contains(id, "::") && slices.Contains(files, id) {
 			kept = append(kept, id)
 		}
 	}
