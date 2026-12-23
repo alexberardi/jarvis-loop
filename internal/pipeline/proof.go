@@ -650,7 +650,7 @@ func QAGroup(p *Proof, awaitingDeploy bool) (group, detail string) {
 	case st == CheckManual:
 		return QANeedsYou, "look at " + strings.Join(p.Looks(), "; ")
 	case awaitingDeploy:
-		return QAWaiting, "waits for the deploy, then your check (no proof)"
+		return QAWaiting, "waits for the deploy, then a check (no proof)"
 	}
 	return QANeedsYou, "no proof: your check"
 }

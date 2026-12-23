@@ -311,7 +311,7 @@ func TestQAGroup(t *testing.T) {
 		group, detail string
 	}{
 		{"no proof", nil, false, QANeedsYou, "no proof: your check"},
-		{"no proof, before the deploy", nil, true, QAWaiting, "waits for the deploy, then your check (no proof)"},
+		{"no proof, before the deploy", nil, true, QAWaiting, "waits for the deploy, then a check (no proof)"},
 		{"usage and e2e", mk(`[{"kind":"usage","event":"claimed","actor":["runner:mbp","runner:mini"]},{"kind":"e2e","tests":["TestA"]}]`), false,
 			QAWaiting, "waits for: usage: `claimed` by runner:mbp or runner:mini; e2e: TestA (waits for the next regression run)"},
 		{"before the deploy", mk(`[{"kind":"usage","event":"rebuild","match":{"source":["needs_you"]}}]`), true,
