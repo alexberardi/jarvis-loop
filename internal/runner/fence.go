@@ -37,11 +37,18 @@ func DefaultVerifyMask(home string) []string {
 
 // DefaultVerifyWritable are the paths under home fenced commands may write besides their own
 // working dirs, the runner's fence caches and a private /tmp: the harness's cache (models, the
-// mobile build dir and the emulator's AVD) and ~/.android (adb's key and the emulator's state).
+// mobile build dir and the emulator's AVD), ~/.android (adb's key and the emulator's state) and
+// ~/.maestro (Maestro's logs and driver state).
 // Toolchain caches are not shared with the user's: Go, npm, pip and Gradle get the runner's own
 // (fenceCacheEnv), so fenced code cannot poison what the user's unfenced builds read.
 func DefaultVerifyWritable(home string) []string {
-	return []string{filepath.Join(home, ".cache", "jarvis-harness"), filepath.Join(home, ".android")}
+	return []string{filepath.Join(home, ".cache", "jarvis-harness"), filepath.Join(home, ".android"), filepath.Join(home, ".maestro")}
+}
+
+// installReadOnly are the programs inside the writable paths, read-only again: Maestro's own
+// install (~/.maestro/bin and lib), which the user runs unfenced.
+func installReadOnly(home string) []string {
+	return []string{filepath.Join(home, ".maestro", "bin"), filepath.Join(home, ".maestro", "lib")}
 }
 
 // fenceCaches are the toolchain caches fenced commands get, under <work_root>/fence-cache/.

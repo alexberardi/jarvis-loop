@@ -56,7 +56,7 @@ func (r *Runner) fenceCommand(f fenceSpec) (*exec.Cmd, error) {
 			s.Writable = append(s.Writable, realPath(p))
 		}
 	}
-	for _, p := range append(worktreePlumbing(dir, admin), o.ReadOnly...) {
+	for _, p := range append(append(worktreePlumbing(dir, admin), o.ReadOnly...), installReadOnly(f.home)...) {
 		if _, err := os.Stat(p); err == nil {
 			s.Protected = append(s.Protected, realPath(p))
 		}

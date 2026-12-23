@@ -187,7 +187,8 @@ func qaBrief(it Item, r RunInfo) string {
 	case r.Harness != nil && slices.Contains(it.Resources, pipeline.ResourceEmulator):
 		fmt.Fprintf(&b, "- **QA target: an emulator of this run's own** (never `emulator-5554`), through %s's e2e lane, which brings its own sandbox up with the dev model: "+
 			"`loop-harness run 'scripts/e2e mobile --name \"$LOOP_SANDBOX\" --mobile-repo \"$LOOP_WORKTREE\" --filter \"<regex of the flows>\"'`. "+
-			"It plays the Maestro flows of your checkout's HEAD commit: commit a QA flow there (never push) that starts with `- startRecording: qa-%d` and ends with `- stopRecording` for the video (the skill has the rest). `adb` is refused to you, inside `loop-harness run` too. Never prod.\n",
+			"It plays the Maestro flows of your checkout's HEAD commit: to check what no flow covers, add `.maestro/qa-%d.yaml` and commit it there (a local commit the runner never pushes; never push it yourself). "+
+			"Add `--record \"$LOOP_EVIDENCE_DIR/rec\"` to film each flow for the MP4 (the skill has the rest). `adb` is refused to you, inside `loop-harness run` too. Never prod.\n",
 			harnessRepoName(r), it.ID)
 	case r.Harness != nil:
 		b.WriteString("- **QA target: the dev-box sandbox** the harness brings up from this checkout (`loop-harness up`), with the dev model. Never prod.\n")

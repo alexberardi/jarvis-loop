@@ -790,7 +790,7 @@ func (r *Runner) prepare(ctx context.Context, ru *run) (string, error) {
 		Item: ru.item.ID, Worktree: ru.wt, Scratch: ru.scratch, SandboxDir: filepath.Join(ru.wt, ".sandbox", ru.sandbox),
 		Branch: ru.branch, Remote: "origin", Home: home,
 		Protected: r.cfgOf(ru).Protected(), Secrets: r.cfgOf(ru).Secrets(), Words: []string{r.cfgOf(ru).UserEmulator},
-		LoopdAddrs: r.cfgOf(ru).LoopdAddrs(), DenyWrite: deny, ReadOnly: ru.stage != StageBuild,
+		LoopdAddrs: r.cfgOf(ru).LoopdAddrs(), DenyWrite: deny, ReadOnly: readOnlyStage(ru.stage),
 		Report: filepath.Join(ru.dir, "refusals.jsonl"), Armed: filepath.Join(ru.dir, "armed"),
 	}
 	if ru.stage == StageBuild {
@@ -816,7 +816,7 @@ func (r *Runner) prepare(ctx context.Context, ru *run) (string, error) {
 	in := SettingsInput{
 		Mode: r.cfgOf(ru).Mode, Guard: r.cfgOf(ru).Guard, Home: home, Protected: r.cfgOf(ru).Protected(), Secrets: r.cfgOf(ru).Secrets(),
 		LoopdAddrs: r.cfgOf(ru).LoopdAddrs(), AllowedDomains: r.cfgOf(ru).AllowedDomains, ExcludedCommands: ru.repo.ExcludedCommands,
-		ReadOnly: ru.stage != StageBuild,
+		ReadOnly: readOnlyStage(ru.stage),
 	}
 	if ru.hasHarness() {
 		in.Harness = true
@@ -2074,4 +2074,12 @@ func GHVerify(ctx context.Context, slug string, pr int) (PRInfo, error) {
 	}
 	var info PRInfo
 	return info, json.Unmarshal(out, &info)
+}
+
+// readOnlyStage: every stage but build and QA is refused git commits. QA commits its Maestro flow
+// locally, as jarvis-server's e2e lane plays HEAD's flows; its worktree is detached at the merge
+// and removed after the run, and the guard refuses every push
+// (docs/decisions/2026-12-23-qa-commits-locally.md).
+func readOnlyStage(stage string) bool {
+	return stage != StageBuild && stage != StageQA
 }

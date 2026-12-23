@@ -474,7 +474,7 @@ func Brief(stage string, it Item, r RunInfo) string {
 	case StageReview:
 		fmt.Fprintf(&b, "- Worktree (your working directory, the PR at `%s`, detached; never commit): `%s`\n", short7(r.HeadSHA), r.Worktree)
 	case StageQA:
-		fmt.Fprintf(&b, "- Worktree (your working directory, the merge commit `%s`, detached; never commit): `%s`\n", short7(r.HeadSHA), r.Worktree)
+		fmt.Fprintf(&b, "- Worktree (your working directory, the merge commit `%s`, detached; commit only a QA flow, never push): `%s`\n", short7(r.HeadSHA), r.Worktree)
 	default:
 		fmt.Fprintf(&b, "- Worktree (your working directory): `%s`\n- Branch: `%s` (checked out; commit on it, the runner pushes it)\n", r.Worktree, r.Branch)
 		if r.Resumed > 0 {
