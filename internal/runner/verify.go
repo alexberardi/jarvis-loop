@@ -58,7 +58,7 @@ type VerifyResult struct {
 	// Retried is the first try's status when the step failed on its environment and ran again
 	// after a purge ("" when it ran once).
 	Retried string
-	// Regressed and Flaky are a pipeline step's (pipelineverify.go) confirmed regressions and the
+	// Regressed and Flaky are a pipeline or pytest step's (pipelineverify.go, pytestverify.go) confirmed regressions and the
 	// suspects that did not confirm (not counted).
 	Regressed []string
 	Flaky     []string
@@ -609,9 +609,12 @@ func (r *Runner) verifyStep(ctx context.Context, ru *run, n int, st VerifyStep, 
 	}
 	started := r.Clock.Now()
 	r.Log.Info("verify starting", "item", ru.item.ID, "step", st.Name, "dir", cwd)
-	if st.Pipeline != nil {
+	switch {
+	case st.Pipeline != nil:
 		err = r.pipelineVerify(ctx, ru, st, head, evDir, dir, logf, limit, &res)
-	} else {
+	case st.Pytest != nil:
+		err = r.pytestVerify(ctx, ru, st, head, evDir, dir, logf, limit, &res)
+	default:
 		res.ExitCode, res.TimedOut, err = r.verifyProcess(ctx, ru, cwd, st.Run, r.verifyEnv(ru, head, evDir, ru.verifySandbox), []string{dir}, logf, st.Name, limit)
 	}
 	logf.Close()
@@ -648,8 +651,8 @@ func (r *Runner) verifyStep(ctx context.Context, ru *run, n int, st VerifyStep, 
 		f.Name = tag + "-" + safeName(f.Name)
 		res.Evidence = append(res.Evidence, f)
 	}
-	if !res.Passed() && res.Err == "" && res.Masked == "" && st.Pipeline == nil && st.Repo == "" && !verifyEnvFailure(res) {
-		// Does main fail it too? (A pipeline step compares with the base itself; another repo's
+	if !res.Passed() && res.Err == "" && res.Masked == "" && st.Pipeline == nil && st.Pytest == nil && st.Repo == "" && !verifyEnvFailure(res) {
+		// Does main fail it too? (A pipeline or pytest step compares with the base itself; another repo's
 		// checkout is at its base already.)
 		if err := r.checkBase(ctx, ru, st, head, dir, tag, string(b), limit, deadline, &res); err != nil {
 			return res, err
