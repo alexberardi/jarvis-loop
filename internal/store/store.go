@@ -1019,20 +1019,9 @@ func (s *Store) Claim(ctx context.Context, runnerName string, req pipeline.Claim
 		}
 		if slices.Contains(req.Stages, pipeline.QA) {
 			// QA runs only for a runner that names the qa stage (docs/decisions/2026-12-23-automated-qa.md).
-			qa, err := qaCandidates(tx)
-			if err != nil {
+			if waiting, deps, err = withQA(tx, waiting, deps); err != nil {
 				return err
 			}
-			qdeps, err := dependencyStages(tx, qa)
-			if err != nil {
-				return err
-			}
-			deps = maps.Clone(deps)
-			if deps == nil {
-				deps = map[int64]pipeline.Stage{}
-			}
-			maps.Copy(deps, qdeps)
-			waiting = append(slices.Clone(waiting), qa...)
 		}
 		// A land item put back by ci_pending waits for its not-before time (pipeline.Ready).
 		w, ok := pipeline.ChooseWorkPaced(ctl, pace, pipeline.Ready(waiting, now), deps, snap, turns, orch, reg, cs.holds, req, cs.frozen)
@@ -1175,8 +1164,31 @@ func (s *Store) claimState(tx *sql.Tx, now time.Time) (claimState, error) {
 	if err != nil {
 		return cs, err
 	}
+	// A held slot may serve a qa item too (#42): SlotHolds keeps qa only for a runner naming that stage.
+	hw, hdeps, err := withQA(tx, waiting, deps)
+	if err != nil {
+		return cs, err
+	}
 	return claimState{ctl: ctl, waiting: waiting, deps: deps, live: snap, runners: runners, frozen: frozen, pace: pace,
-		holds: pipeline.SlotHolds(ctl, pace, waiting, deps, snap, runners, frozen, now)}, nil
+		holds: pipeline.SlotHolds(ctl, pace, hw, hdeps, snap, runners, frozen, now)}, nil
+}
+
+// withQA returns copies of waiting and deps with the qa candidates and their dependencies added.
+func withQA(tx *sql.Tx, waiting []pipeline.Item, deps map[int64]pipeline.Stage) ([]pipeline.Item, map[int64]pipeline.Stage, error) {
+	qa, err := qaCandidates(tx)
+	if err != nil {
+		return nil, nil, err
+	}
+	qdeps, err := dependencyStages(tx, qa)
+	if err != nil {
+		return nil, nil, err
+	}
+	deps = maps.Clone(deps)
+	if deps == nil {
+		deps = map[int64]pipeline.Stage{}
+	}
+	maps.Copy(deps, qdeps)
+	return append(slices.Clone(waiting), qa...), deps, nil
 }
 
 // RunnerPanel is the board's runners: those seen within pipeline.RunnerSeenWindow, by name, and
