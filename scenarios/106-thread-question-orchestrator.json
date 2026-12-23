@@ -1,0 +1,41 @@
+{
+  "name": "thread-question-orchestrator",
+  "about": "#22: with the @orchestrator app off (as live since #163), the approver's reply in an item's #loop thread that its stage does not take is a message to the orchestrator about the item. An item that needs macos waits in build, unservable: the bot's message says what to change where. The approver asks \"what do you need me to do?\" in its thread; someone else's reply is not passed on; the orchestrator's turn answers with the steps, and the loop bot posts that answer in the thread. In needs_you, a short question is passed on the same way instead of being recorded as the answer, and an answer is still the answer.",
+  "stages": ["build", "orchestrate"],
+  "no_orchestrator_app": true,
+  "steps": [
+    {"do": "add", "item": "a", "title": "Mac menu bar app", "priority": "P1"},
+    {"do": "triage", "item": "a", "resources": "macos"},
+    {"do": "script", "for": "orchestrate", "play": "persona"},
+    {"do": "expect", "stage": {"a": "build"},
+     "events": [{"item": "a", "kind": "unservable", "count": 1}],
+     "messages": [{"thread": "a", "from": "bot", "text": "waits in build, but no runner seen in the last 24h offers macos\\. .*To fix it, add the repo to `repos` and each resource to `capabilities` in a runner's runner\\.json and restart that runner, or change what the item needs: `loop resources 1 <list\\|none>`"}]},
+
+    {"do": "reply", "as": "other", "item": "a", "text": "is this close?"},
+    {"do": "reply", "as": "approver", "item": "a", "text": "what do you need me to do?"},
+    {"do": "expect",
+     "events": [{"kind": "orchestrator.message", "data": {"text": "^what do you need me to do\\?$", "approver": "^true$"}, "count": 1}]},
+    {"do": "runner", "claims": "orchestrator"},
+    {"do": "runner_idle"},
+    {"do": "expect", "stage": {"a": "build"},
+     "events": [{"kind": "orchestrate_done", "count": 1}, {"kind": "orchestrator.reply", "count": 1}],
+     "messages": [{"thread": "a", "from": "bot", "text": "^Stuck: #1 waits in build for a runner with macos: add them to a runner's runner\\.json \\(`repos`, `capabilities`\\) and restart it, or run `loop resources 1 none`\\.$"}]},
+
+    {"do": "add", "item": "b", "title": "Pick the timer sound"},
+    {"do": "triage", "item": "b"},
+    {"do": "script", "item": "b", "play": "question"},
+    {"do": "runner", "claims": "b"},
+    {"do": "runner_idle"},
+    {"do": "expect", "stage": {"b": "needs_you"}},
+    {"do": "reply", "as": "approver", "item": "b", "text": "why is this stuck?"},
+    {"do": "expect", "stage": {"b": "needs_you"},
+     "events": [{"kind": "orchestrator.message", "count": 2}],
+     "no_events": [{"item": "b", "kind": "answered"}]},
+    {"do": "reply", "as": "approver", "item": "b", "text": "round it up"},
+    {"do": "expect", "stage": {"b": "build"},
+     "events": [{"item": "b", "kind": "answered", "count": 1}, {"kind": "orchestrator.message", "count": 2}]}
+  ],
+  "expect": {
+    "agent_runs": {"orchestrate": 1}
+  }
+}

@@ -66,6 +66,7 @@ type pItem struct {
 	Leased     bool     `json:"leased"`
 	WaitingOn  []int64  `json:"waiting_on"`
 	AgeInStage int64    `json:"age_in_stage_seconds"`
+	Unservable []string `json:"unservable"`
 }
 
 type pTrigger struct {
@@ -368,6 +369,10 @@ func personaReply(tr pTrigger, items []pItem) (string, []any) {
 			stuck = append(stuck, fmt.Sprintf("#%d waits on your approval", it.ID))
 		case len(it.WaitingOn) > 0:
 			stuck = append(stuck, fmt.Sprintf("#%d waits on #%d", it.ID, it.WaitingOn[0]))
+		case len(it.Unservable) > 0:
+			// The skill: a question about an item gets the steps back.
+			stuck = append(stuck, fmt.Sprintf("#%d waits in %s for a runner with %s: add them to a runner's runner.json (`repos`, `capabilities`) and restart it, or run `loop resources %d none`",
+				it.ID, it.Stage, strings.Join(it.Unservable, " + "), it.ID))
 		}
 	}
 	if len(stuck) == 0 {
