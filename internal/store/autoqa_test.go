@@ -1,0 +1,268 @@
+package store
+
+import (
+	"context"
+	"io"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/alexberardi/jarvis-loop/internal/pipeline"
+)
+
+// mp4Head is the start of an MP4 (an ftyp box), which http.DetectContentType sniffs as video/mp4.
+const mp4Head = "\x00\x00\x00\x18ftypmp42\x00\x00\x00\x00mp42isom"
+
+func qaClaim(t *testing.T, s *Store, caps ...string) *Claim {
+	t.Helper()
+	c, err := s.Claim(context.Background(), runner, pipeline.ClaimRequest{Runner: runner, Agent: "qa-1", Capabilities: caps,
+		Stages: []pipeline.Stage{pipeline.QA}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
+
+func video(t *testing.T, s *Store, id int64) Evidence {
+	t.Helper()
+	ev, err := s.AddEvidence(context.Background(), runner, id, "the QA run", "qa.mp4", strings.NewReader(mp4Head+"frames"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ev.ContentType != VideoType {
+		t.Fatalf("content type %q", ev.ContentType)
+	}
+	return ev
+}
+
+// A merged qa item is claimed only by a runner that names the qa stage and has its resources;
+// a verified run with its video moves it to done, with the video's number on the event.
+func TestAutoQAClaimAndVerified(t *testing.T) {
+	s, _ := open(t)
+	ctx := context.Background()
+	it := toMerged(t, s, runner, nil, map[string]string{"needs_qa": "true"})
+	if c := claim(t, s, "a"); c != nil {
+		t.Fatalf("a runner without the qa stage claimed %+v", c)
+	}
+	c := qaClaim(t, s)
+	if c == nil || c.Item.ID != it.ID || c.Stage != pipeline.QA || c.Item.QAAttempts != 1 {
+		t.Fatalf("qa claim: %+v", c)
+	}
+	if again := qaClaim(t, s); again != nil {
+		t.Fatalf("a second QA run of the same item: %+v", again)
+	}
+	if _, err := s.Advance(ctx, runner, it.ID, pipeline.QAPassed, map[string]string{"summary": "works"}, nil); code(err) != pipeline.CodeEvidenceRequired {
+		t.Fatalf("verified without evidence: %v", err)
+	}
+	ev := video(t, s, it.ID)
+	got, err := s.Advance(ctx, runner, it.ID, pipeline.QAPassed, map[string]string{"summary": "the alarm rang at 7:00"}, nil)
+	if err != nil || got.Stage != pipeline.Done || got.Verify != pipeline.DoneVerified {
+		t.Fatalf("verified: %+v %v", got, err)
+	}
+	e := lastEvent(t, s, it.ID, "advanced")
+	if e == nil || e.Outcome != string(pipeline.QAPassed) || e.Data["video"] != float64(ev.N) {
+		t.Fatalf("event: %+v", e)
+	}
+}
+
+func TestAutoQANeedsResources(t *testing.T) {
+	s, _ := open(t)
+	it := toMerged(t, s, runner, nil, map[string]string{"needs_qa": "true"})
+	if _, err := s.w.Exec(`UPDATE items SET resources = 'emulator' WHERE id = ?`, it.ID); err != nil {
+		t.Fatal(err)
+	}
+	if c := qaClaim(t, s); c != nil {
+		t.Fatalf("claimed without the emulator: %+v", c)
+	}
+	if c := qaClaim(t, s, "emulator"); c == nil {
+		t.Fatal("not claimed with the emulator")
+	}
+}
+
+// needs_user takes only a known category; the item stays in qa, no longer claimable, and the
+// user's Verified still works.
+func TestAutoQANeedsUser(t *testing.T) {
+	s, _ := open(t)
+	ctx := context.Background()
+	it := toMerged(t, s, runner, nil, map[string]string{"needs_qa": "true"})
+	qaClaim(t, s)
+	for _, cat := range []string{"", "too_hard", "manual"} {
+		f := map[string]string{"summary": "s", "category": cat, "reason": "r"}
+		if _, err := s.Advance(ctx, runner, it.ID, pipeline.QANeedsUser, f, nil); err == nil {
+			t.Fatalf("category %q taken", cat)
+		}
+	}
+	got, err := s.Advance(ctx, runner, it.ID, pipeline.QANeedsUser,
+		map[string]string{"summary": "s", "category": "by_ear", "reason": "the chime's loudness"}, nil)
+	if err != nil || got.Stage != pipeline.QA || got.QAUser != "by_ear" || got.Question != "the chime's loudness" {
+		t.Fatalf("needs_user: %+v %v", got, err)
+	}
+	if c := qaClaim(t, s); c != nil {
+		t.Fatalf("claimed after needs_user: %+v", c)
+	}
+	if got, err := s.Verified(ctx, user, it.ID, "Verified button"); err != nil || got.Stage != pipeline.Done {
+		t.Fatalf("the user's verified: %+v %v", got, err)
+	}
+}
+
+// A reopen files the P2 follow-up with the failing step, as the user's Reopen does.
+func TestAutoQAReopen(t *testing.T) {
+	s, _ := open(t)
+	ctx := context.Background()
+	it := toMerged(t, s, runner, nil, map[string]string{"needs_qa": "true"})
+	qaClaim(t, s)
+	video(t, s, it.ID)
+	if _, err := s.Advance(ctx, runner, it.ID, pipeline.QAReopen, map[string]string{"summary": "no sound"}, nil); code(err) != pipeline.CodeMissingField {
+		t.Fatalf("reopen without failing_step: %v", err)
+	}
+	got, err := s.Advance(ctx, runner, it.ID, pipeline.QAReopen, map[string]string{"summary": "the alarm never rang", "failing_step": "3. wait for 7:00"}, nil)
+	if err != nil || got.Stage != pipeline.Done || got.Verify != pipeline.DoneFailed {
+		t.Fatalf("reopen: %+v %v", got, err)
+	}
+	e := lastEvent(t, s, it.ID, "advanced")
+	n, _ := e.Data["reopen_item"].(float64)
+	d, err := s.GetItem(ctx, int64(n))
+	if err != nil || d.Item.ReopenOf != it.ID || d.Item.Priority != pipeline.ReopenPriority || !strings.Contains(d.Item.Ask, "3. wait for 7:00") {
+		t.Fatalf("filed: %+v %v", d.Item, err)
+	}
+	if d, _ := s.GetItem(ctx, it.ID); d.Lease != nil {
+		t.Fatalf("lease still live: %+v", d.Lease)
+	}
+}
+
+// Failed runs count as attempts; after two the item is the user's, with the reason. An expired
+// lease counts too, and an overtime one does not go to needs_you.
+func TestAutoQAAttempts(t *testing.T) {
+	s, clk := open(t)
+	ctx := context.Background()
+	it := toMerged(t, s, runner, nil, map[string]string{"needs_qa": "true"})
+	qaClaim(t, s)
+	got, err := s.Advance(ctx, runner, it.ID, pipeline.Failed, map[string]string{"error": "harness down"}, nil)
+	if err != nil || got.Stage != pipeline.QA || got.QAUser != "" {
+		t.Fatalf("first failure: %+v %v", got, err)
+	}
+	if e := lastEvent(t, s, it.ID, pipeline.KindQAFailed); e == nil || e.Data["gave_up"] != false {
+		t.Fatalf("qa_failed: %+v", e)
+	}
+	if c := qaClaim(t, s); c == nil || c.Item.QAAttempts != 2 {
+		t.Fatalf("second claim: %+v", c)
+	}
+	clk.Advance(time.Duration(pipeline.DefaultControl().MaxRunMinutes+1) * time.Minute)
+	if err := s.Sweep(ctx); err != nil {
+		t.Fatal(err)
+	}
+	d, _ := s.GetItem(ctx, it.ID)
+	if d.Item.Stage != pipeline.QA || d.Item.QAUser != pipeline.QAGaveUp || !strings.Contains(d.Item.Question, "QA run") {
+		t.Fatalf("after the second attempt: %+v", d.Item)
+	}
+	if !strings.HasPrefix(pipeline.QAUserReason(d.Item), "QA agent gave up after 2 attempts") {
+		t.Fatalf("reason: %q", pipeline.QAUserReason(d.Item))
+	}
+	if c := qaClaim(t, s); c != nil {
+		t.Fatalf("a third attempt: %+v", c)
+	}
+}
+
+// A usage limit gives the attempt back.
+func TestAutoQAUsageLimit(t *testing.T) {
+	s, _ := open(t)
+	ctx := context.Background()
+	it := toMerged(t, s, runner, nil, map[string]string{"needs_qa": "true"})
+	qaClaim(t, s)
+	got, err := s.Advance(ctx, runner, it.ID, pipeline.UsageLimit, map[string]string{"error": "limit"}, nil)
+	if err != nil || got.Stage != pipeline.QA || got.QAAttempts != 0 {
+		t.Fatalf("usage limit: %+v %v", got, err)
+	}
+}
+
+// MP4s may be up to MaxVideoBytes, other evidence stays at MaxEvidenceBytes; videos expire after
+// VideoRetention, their rows kept.
+func TestVideoEvidenceLimitAndRetention(t *testing.T) {
+	s, clk := open(t)
+	ctx := context.Background()
+	it := add(t, s, "x", "")
+	claim(t, s, "a")
+	big := io.MultiReader(strings.NewReader(mp4Head), io.LimitReader(zeros{}, MaxEvidenceBytes+1))
+	ev, err := s.AddEvidence(ctx, runner, it.ID, "", "qa.mp4", big)
+	if err != nil || ev.ContentType != VideoType {
+		t.Fatalf("a 20 MB+ MP4: %+v %v", ev, err)
+	}
+	tooBig := io.MultiReader(strings.NewReader(mp4Head), io.LimitReader(zeros{}, MaxVideoBytes))
+	if _, err := s.AddEvidence(ctx, runner, it.ID, "", "huge.mp4", tooBig); code(err) != CodeTooLarge {
+		t.Fatalf("over 60 MB: %v", err)
+	}
+	if _, err := s.AddEvidence(ctx, runner, it.ID, "", "big.bin", io.LimitReader(zeros{}, MaxEvidenceBytes+1)); code(err) != CodeTooLarge {
+		t.Fatalf("a 20 MB+ non-video: %v", err)
+	}
+	evidence(t, s, it.ID)
+	clk.Advance(VideoRetention - time.Minute)
+	if n, err := s.ExpireVideos(ctx); err != nil || n != 0 {
+		t.Fatalf("early expiry: %d %v", n, err)
+	}
+	clk.Advance(time.Minute)
+	if n, err := s.ExpireVideos(ctx); err != nil || n != 1 {
+		t.Fatalf("expiry: %d %v", n, err)
+	}
+	if _, _, err := s.OpenEvidence(ctx, it.ID, ev.N); code(err) != CodeNotFound || !strings.Contains(err.Error(), "expired") {
+		t.Fatalf("expired video: %v", err)
+	}
+	if _, f, err := s.OpenEvidence(ctx, it.ID, ev.N+1); err != nil {
+		t.Fatalf("the log went with the video: %v", err)
+	} else {
+		f.Close()
+	}
+	d, _ := s.GetItem(ctx, it.ID)
+	if len(d.Evidence) != 2 {
+		t.Fatalf("rows: %+v", d.Evidence)
+	}
+}
+
+// A claimable qa item that no QA run takes for 6 h (its QA runner went away) goes to the user once;
+// with no QA runner ever seen it stays as it is (its merge line already asked the user).
+func TestAutoQAUnclaimed(t *testing.T) {
+	s, clk := open(t)
+	ctx := context.Background()
+	it := toMerged(t, s, runner, nil, map[string]string{"needs_qa": "true"})
+	clk.Advance(pipeline.QAUnclaimedAfter + time.Minute)
+	if err := s.Sweep(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if e := lastEvent(t, s, it.ID, pipeline.KindQAUnclaimed); e != nil {
+		t.Fatalf("no QA runner ever seen, handed over: %+v", e)
+	}
+	// A QA runner shows up with nothing it may claim (another repo's slot), then goes away.
+	if _, err := s.Claim(ctx, "mac", pipeline.ClaimRequest{Runner: "mac", Agent: "a", RunnerStages: []pipeline.Stage{pipeline.QA},
+		Stages: []pipeline.Stage{pipeline.QA}, Repos: []string{"alexberardi/other"}}); err != nil {
+		t.Fatal(err)
+	}
+	clk.Advance(2 * time.Minute)
+	if err := s.Sweep(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if e := lastEvent(t, s, it.ID, pipeline.KindQAUnclaimed); e != nil {
+		t.Fatalf("a QA runner that cannot serve it, handed over: %+v", e)
+	}
+	if _, err := s.Claim(ctx, "devbox", pipeline.ClaimRequest{Runner: "devbox", Agent: "a", RunnerStages: []pipeline.Stage{pipeline.QA, pipeline.Build},
+		Stages: []pipeline.Stage{pipeline.Build}}); err != nil {
+		t.Fatal(err)
+	}
+	clk.Advance(2 * time.Minute)
+	if err := s.Sweep(ctx); err != nil {
+		t.Fatal(err)
+	}
+	e := lastEvent(t, s, it.ID, pipeline.KindQAUnclaimed)
+	if e == nil {
+		t.Fatal("not handed over")
+	}
+	d, err := s.GetItem(ctx, it.ID)
+	if err != nil || d.Item.QAUser != pipeline.QAUnclaimed || pipeline.QAClaimable(d.Item) || pipeline.QAUserReason(d.Item) != "no QA run took it in 6 h" {
+		t.Fatalf("item: %+v %v", d.Item, err)
+	}
+	clk.Advance(pipeline.QAUnclaimedAfter + time.Minute)
+	if err := s.Sweep(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if n := countEvents(t, s, pipeline.KindQAUnclaimed); n != 1 {
+		t.Fatalf("%d hand-overs, want 1", n)
+	}
+}

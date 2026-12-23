@@ -633,6 +633,11 @@ func (r *Runner) uploadNotesAndEvidence(ctx context.Context, ru *run, out outcom
 	}
 	labels := evidenceLabels(v)
 	labels[name] = label
+	if vals := runSecrets(ru); len(vals) > 0 {
+		for k, l := range labels {
+			labels[k] = redactValues(l, vals)
+		}
+	}
 	for _, f := range files {
 		if err := r.Client.Upload(ctx, ru.item.ID, f.Path, f.Name, labels[f.Name]); err != nil {
 			r.fail(ctx, ru, out, "uploading evidence "+f.Name+": "+err.Error())

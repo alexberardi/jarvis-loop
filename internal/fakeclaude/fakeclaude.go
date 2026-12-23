@@ -193,6 +193,14 @@ const (
 	// OrchProofs writes a proof for each item a proof_needed or done_proof_needed trigger names:
 	// the item's <id>-proof.json script's proof, else one manual check; for proof_e2e, only the script's.
 	OrchProofs = "proofs"
+
+	// QA plays (a QA run of a merged item, docs/decisions/2026-12-23-automated-qa.md): each writes
+	// a small MP4 as evidence, then its verdict. QABadCategory leaves it to the user with a
+	// category that is not on the list (the runner refuses it).
+	QAPass        = "qa_pass"
+	QAFail        = "qa_fail"
+	QAAskUser     = "qa_ask_user"
+	QABadCategory = "qa_bad_category"
 )
 
 var stagePlays = map[string][]string{
@@ -202,6 +210,7 @@ var stagePlays = map[string][]string{
 	"product":     {PlanBrief, PlanEscape, PlanWait, Hang, UsageLimit, Exit3},
 	"engineering": {PlanBlueprint, BackToBrief, PlanCycle, PlanKeep, PlanUnanswered, PlanEscape, PlanWait, Hang, UsageLimit, Exit3},
 	"adjudicate":  {Agree, Disagree, Hang, UsageLimit, Exit3},
+	"qa":          {QAPass, QAFail, QAAskUser, QABadCategory, Hang, UsageLimit, Exit3},
 	"orchestrate": {OrchReact, OrchNote, OrchAgentsUp, OrchInvalid, OrchInvalidOnce, OrchPersona, OrchProofs, Hang, UsageLimit, Exit3},
 }
 
@@ -533,6 +542,8 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return f.review(scenario, brief)
 	case "adjudicate":
 		return f.adjudicate(scenario)
+	case "qa":
+		return f.qa(scenario)
 	case "product", "engineering":
 		return f.planTurn(scenario, stage, item, brief, sc, progress)
 	case "orchestrate":
@@ -1278,4 +1289,27 @@ func (f *fake) orchestrate(play, turn string, brief []byte, progress func(string
 func exists(p string) bool {
 	_, err := os.Stat(p)
 	return err == nil
+}
+
+// MP4Head is the start of an MP4 (an ftyp box): enough for loopd to sniff it as video/mp4.
+const MP4Head = "\x00\x00\x00\x18ftypmp42\x00\x00\x00\x00mp42isom"
+
+// qa plays a QA run at the merge commit.
+func (f *fake) qa(play string) int {
+	f.bash("git log -1 --format=%H")
+	f.write(".loop/evidence/qa.mp4", MP4Head+"fake frames")
+	ev := []any{map[string]string{"file": "evidence/qa.mp4", "label": "the check, captioned"}}
+	r := map[string]any{"outcome": "verified", "summary": "Opened the page and saw the change", "evidence": ev}
+	switch play {
+	case QAFail:
+		r = map[string]any{"outcome": "reopen", "summary": "The change does not show", "failing_step": "2. open the page: the old text is still there", "evidence": ev}
+	case QAAskUser:
+		r = map[string]any{"outcome": "needs_user", "category": "by_ear", "reason": "how loud the chime is", "summary": "The chime plays", "evidence": ev}
+	case QABadCategory:
+		r = map[string]any{"outcome": "needs_user", "category": "too_hard", "reason": "it is hard", "summary": "Gave up", "evidence": ev}
+	}
+	res, _ := json.Marshal(r)
+	f.write(".loop/result.json", string(res))
+	f.result("Checked.")
+	return 0
 }

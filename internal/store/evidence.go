@@ -15,8 +15,19 @@ import (
 	"time"
 )
 
-// MaxEvidenceBytes is the most one evidence file may hold (20 MB).
+// MaxEvidenceBytes is the most one evidence file may hold (20 MB), but for a video.
 const MaxEvidenceBytes = 20 << 20
+
+// MaxVideoBytes is the most one MP4 may hold (60 MB): a QA run's recording of its whole check
+// (docs/decisions/2026-12-23-automated-qa.md).
+const MaxVideoBytes = 60 << 20
+
+// VideoType is the content type of an MP4, as http.DetectContentType sniffs it.
+const VideoType = "video/mp4"
+
+// VideoRetention is how long an MP4 is kept (phase 10 D12): its file is deleted after it, and its
+// row stays, with no path, so its number is never reused.
+const VideoRetention = 20 * 24 * time.Hour
 
 // Evidence is a file attached to an item.
 type Evidence struct {
@@ -30,7 +41,9 @@ type Evidence struct {
 	ContentType string    `json:"content_type"`
 	UploadedBy  string    `json:"uploaded_by"`
 	At          time.Time `json:"at"`
-	path        string
+	// Expired: a video past VideoRetention, whose file is deleted.
+	Expired bool `json:"expired,omitempty"`
+	path    string
 }
 
 // SanitizeName keeps a file name to [A-Za-z0-9._-], drops any directories and leading dots, and
@@ -98,15 +111,15 @@ func (s *Store) AddEvidence(ctx context.Context, runnerName string, id int64, la
 
 	h := sha256.New()
 	head := &sniffer{}
-	n, err := io.Copy(io.MultiWriter(tmp, h, head), io.LimitReader(body, MaxEvidenceBytes+1))
+	n, err := io.Copy(io.MultiWriter(tmp, h, head), io.LimitReader(body, MaxVideoBytes+1))
 	if cerr := tmp.Close(); err == nil {
 		err = cerr
 	}
 	if err != nil {
 		return ev, err
 	}
-	if n > MaxEvidenceBytes {
-		return ev, s.refuse(ctx, actor, id, "evidence", errf(CodeTooLarge, "evidence is limited to %d bytes", MaxEvidenceBytes))
+	if limit := EvidenceLimit(http.DetectContentType(head.b)); n > limit {
+		return ev, s.refuse(ctx, actor, id, "evidence", errf(CodeTooLarge, "evidence is limited to %d bytes (%d for an MP4)", MaxEvidenceBytes, MaxVideoBytes))
 	}
 
 	clean := SanitizeName(name)
@@ -145,6 +158,50 @@ func (s *Store) AddEvidence(ctx context.Context, runnerName string, id int64, la
 	return ev, nil
 }
 
+// EvidenceLimit is the most bytes evidence of a content type may hold.
+func EvidenceLimit(contentType string) int64 {
+	if contentType == VideoType {
+		return MaxVideoBytes
+	}
+	return MaxEvidenceBytes
+}
+
+// ExpireVideos deletes the files of MP4 evidence older than VideoRetention and returns how many;
+// their rows stay, with no path (OpenEvidence then says it expired). Sweep runs it.
+func (s *Store) ExpireVideos(ctx context.Context) (int, error) {
+	cut := s.clock.Now().Add(-VideoRetention).UnixNano()
+	var paths []string
+	err := s.tx(ctx, func(tx *sql.Tx) error {
+		rows, err := tx.Query(`SELECT path FROM evidence WHERE content_type = ? AND path != '' AND at <= ?`, VideoType, cut)
+		if err != nil {
+			return err
+		}
+		for rows.Next() {
+			var p string
+			if err := rows.Scan(&p); err != nil {
+				rows.Close()
+				return err
+			}
+			paths = append(paths, p)
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		_, err = tx.Exec(`UPDATE evidence SET path = '' WHERE content_type = ? AND path != '' AND at <= ?`, VideoType, cut)
+		return err
+	})
+	if err != nil {
+		return 0, err
+	}
+	for _, p := range paths {
+		if err := os.Remove(filepath.Join(s.dir, p)); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return len(paths), err
+		}
+	}
+	return len(paths), nil
+}
+
 // OpenEvidence opens evidence n of an item. The caller closes the file.
 func (s *Store) OpenEvidence(ctx context.Context, id int64, n int) (Evidence, *os.File, error) {
 	var ev Evidence
@@ -159,6 +216,9 @@ func (s *Store) OpenEvidence(ctx context.Context, id int64, n int) (Evidence, *o
 		return ev, nil, err
 	}
 	ev.At = fromNanos(at)
+	if ev.path == "" {
+		return ev, nil, errf(CodeNotFound, "evidence %d on item %d expired (videos are kept %d days)", n, id, int(VideoRetention.Hours()/24))
+	}
 	f, err := os.Open(filepath.Join(s.dir, ev.path))
 	return ev, f, err
 }
@@ -179,6 +239,7 @@ func listEvidence(tx *sql.Tx, id int64) ([]Evidence, error) {
 			return nil, err
 		}
 		ev.At = fromNanos(at)
+		ev.Expired = ev.path == ""
 		out = append(out, ev)
 	}
 	return out, rows.Err()

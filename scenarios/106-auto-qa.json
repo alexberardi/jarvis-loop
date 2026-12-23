@@ -1,0 +1,65 @@
+{
+  "name": "auto-qa",
+  "about": "Automated QA (docs/decisions/2026-12-23-automated-qa.md). The runner names the qa stage. a and b are marked for QA and merge into qa; the merge line says the QA agent checks it, with no ping. a's QA run uploads an MP4 and returns verified: a is done, with the video as evidence and 'QA verified by agent' in its thread. b's QA run returns needs_user with a category not on the list: the runner refuses it, retries once, and the run fails; b stays in qa with one attempt used. Its second run asks the user by_ear, which is on the list: b waits for the user with the Verified and Reopen buttons, and nothing claims it again.",
+  "stages": ["build", "review", "land", "qa"],
+  "steps": [
+    {"do": "add", "item": "a", "title": "Show the pairing code larger"},
+    {"do": "command", "as": "approver", "text": "qa 1"},
+    {"do": "triage", "item": "a"},
+    {"do": "script", "item": "a", "for": "qa", "play": "qa_pass"},
+    {"do": "ci", "main": {"ci": "pass"}},
+    {"do": "runner", "claims": "a"},
+    {"do": "runner_idle"},
+    {"do": "ci", "item": "a", "checks": {"check": "pass"}},
+    {"do": "runner", "claims": "a"},
+    {"do": "runner_idle"},
+    {"do": "runner", "claims": "a"},
+    {"do": "runner_idle"},
+    {"do": "expect", "stage": {"a": "qa"},
+     "messages": [{"thread": "a", "from": "bot", "text": "^#1 Show the pairing code larger: Merged — the QA agent checks it\\.", "buttons": ["Verified", "Reopen"]}]},
+    {"do": "runner", "claims": "a"},
+    {"do": "runner_idle"},
+    {"do": "expect", "stage": {"a": "done"},
+     "events": [{"item": "a", "kind": "advanced", "outcome": "qa_verified", "actor": "runner", "data": {"summary": "^Opened the page and saw the change$", "video": "^[0-9]+$"}, "count": 1}],
+     "evidence": [{"item": "a", "name": "qa.mp4", "label": "the check, captioned", "count": 1}],
+     "messages": [{"thread": "a", "from": "bot", "text": "^QA verified by agent: Opened the page and saw the change\\. Done\\.$"}],
+     "run_files": [{"item": "a", "stage": "qa", "file": "brief.md", "text": "# QA stage", "no_text": "Notes so far|The build's summary"}]},
+
+    {"do": "add", "item": "b", "title": "Make the chime louder"},
+    {"do": "command", "as": "approver", "text": "qa 2"},
+    {"do": "triage", "item": "b"},
+    {"do": "script", "item": "b", "for": "qa", "play": "qa_bad_category"},
+    {"do": "runner", "claims": "b"},
+    {"do": "runner_idle"},
+    {"do": "ci", "item": "b", "checks": {"check": "pass"}},
+    {"do": "runner", "claims": "b"},
+    {"do": "runner_idle"},
+    {"do": "runner", "claims": "b"},
+    {"do": "runner_idle"},
+    {"do": "expect", "stage": {"b": "qa"}},
+    {"do": "runner", "claims": "b"},
+    {"do": "runner_idle"},
+    {"do": "expect", "stage": {"b": "qa"},
+     "events": [{"item": "b", "kind": "qa_failed", "data": {"error": "category must be one of physical_device, by_ear, real_account, payment, judgement", "gave_up": "^false$"}, "count": 1}],
+     "messages": [{"thread": "b", "from": "bot", "text": "^QA run failed \\(.*category must be one of.*\\); the QA agent tries once more\\.$"}]},
+    {"do": "script", "item": "b", "for": "qa", "play": "qa_ask_user"},
+    {"do": "runner", "claims": "b"},
+    {"do": "runner_idle"},
+    {"do": "expect", "stage": {"b": "qa"},
+     "events": [{"item": "b", "kind": "advanced", "outcome": "qa_needs_user", "data": {"category": "^by_ear$"}, "count": 1}],
+     "messages": [{"thread": "b", "from": "bot", "text": "^<@[A-Z0-9]+> #2 Make the chime louder: QA needs you \\(by ear\\): how loud the chime is\\. The agent checked: The chime plays\\. Verified or Reopen when you have looked\\.$", "buttons": ["Verified", "Reopen"]}]},
+    {"do": "runner", "claims": "none"},
+    {"do": "press", "item": "b", "button": "qa_verified", "as": "approver"}
+  ],
+  "expect": {
+    "stage": {"a": "done", "b": "done"},
+    "agent_runs": {"qa": 3},
+    "no_events": [
+      {"item": "b", "kind": "advanced", "outcome": "qa_verified"},
+      {"item": "a", "kind": "qa_failed"}
+    ],
+    "events": [
+      {"item": "b", "kind": "verified", "actor": "approver", "count": 1}
+    ]
+  }
+}

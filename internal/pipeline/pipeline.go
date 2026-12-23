@@ -26,8 +26,9 @@ const (
 	Waiting  Stage = "waiting"
 	NeedsYou Stage = "needs_you"
 	Held     Stage = "held"
-	// QA is a merged item waiting for the user's own check (docs/decisions/2026-10-15-qa.md):
-	// nothing claims it; the user's Verified or Reopen moves it to done.
+	// QA is a merged item waiting for its check (docs/decisions/2026-10-15-qa.md): a runner with
+	// the qa stage claims it for a QA run (autoqa.go), and the user's Verified or Reopen still
+	// moves it to done.
 	QA     Stage = "qa"
 	Done   Stage = "done"
 	Closed Stage = "closed"
@@ -174,6 +175,10 @@ type Item struct {
 	NeedsQA bool `json:"needs_qa"`
 	// ReopenOf is the qa item whose Reopen filed this one.
 	ReopenOf int64 `json:"reopen_of,omitempty"`
+	// QAAttempts counts its QA runs (autoqa.go); QAUser is why automated QA left it to the user
+	// (a QAUserCategories category or QAGaveUp; "": it did not), with the reason in Question.
+	QAAttempts int    `json:"qa_attempts,omitempty"`
+	QAUser     string `json:"qa_user,omitempty"`
 	// AwaitingDeploy: the item is in qa, but its repo's change runs only once deployed (the loop
 	// itself): the user is asked to check after a runner reports a build that contains the merge
 	// (docs/decisions/2026-10-16-qa-after-deploy.md).

@@ -217,6 +217,39 @@ func TestBoardEvidence(t *testing.T) {
 	}
 }
 
+// A QA run's MP4 plays on the item page, inline, under a CSP that lets the page load media from
+// itself.
+func TestBoardVideo(t *testing.T) {
+	srv, st := boardSetup(t)
+	ctx := context.Background()
+	it, err := st.AddItem(ctx, "user:alex", store.NewItem{Title: "x", Repo: "o/r"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.Claim(ctx, "devbox", pipeline.ClaimRequest{Agent: "t", Stages: []pipeline.Stage{pipeline.Triage}}); err != nil {
+		t.Fatal(err)
+	}
+	mp4 := "\x00\x00\x00\x18ftypmp42\x00\x00\x00\x00mp42isomframes"
+	if _, err := st.AddEvidence(ctx, "devbox", it.ID, "the QA run", "qa.mp4", strings.NewReader(mp4)); err != nil {
+		t.Fatal(err)
+	}
+	cookie := &http.Cookie{Name: "loop_board", Value: boardTok}
+	resp, body := get(t, srv.URL+"/board/items/1", cookie)
+	if !strings.Contains(body, `<video controls preload="metadata" src="/board/items/1/evidence/1"></video>`) {
+		t.Errorf("item page has no video:\n%s", body)
+	}
+	if csp := resp.Header.Get("Content-Security-Policy"); !strings.Contains(csp, "media-src 'self'") {
+		t.Errorf("csp %q", csp)
+	}
+	if resp, _ := get(t, srv.URL+"/board", cookie); strings.Contains(resp.Header.Get("Content-Security-Policy"), "media-src") {
+		t.Errorf("the board page allows media: %q", resp.Header.Get("Content-Security-Policy"))
+	}
+	resp, got := get(t, srv.URL+"/board/items/1/evidence/1", cookie)
+	if resp.StatusCode != 200 || resp.Header.Get("Content-Type") != "video/mp4" || !strings.HasPrefix(resp.Header.Get("Content-Disposition"), "inline") || got != mp4 {
+		t.Errorf("video: %d %v", resp.StatusCode, resp.Header)
+	}
+}
+
 // goldenItems has a card for every column the board fills, plus the edge cases: done 15 days ago
 // (gone), closed (shown with the toggle only).
 func goldenItems() []store.BoardItem {
