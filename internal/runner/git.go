@@ -92,8 +92,19 @@ func (g Git) setConfig(ctx context.Context, mirror, key, value string) error {
 
 // MirrorExclude is the mirror's info/exclude: the runner's own files, and what a repo's setup
 // commands install into the worktree (dependencies the repo may not ignore itself), so they are
-// never committed and never make the worktree look dirty.
-const MirrorExclude = "# the runner's files, never committed\n.loop/\n# installed by the repo's setup commands\n.venv/\nnode_modules/\n"
+// never committed and never make the worktree look dirty. The last block is the empty files
+// Claude Code's Bash sandbox creates in the agent's cwd as mount points for the paths it protects
+// (its protected-paths list; update this when that list grows). Anchored to the root; exclude
+// never hides a tracked file, and each "!/name/" keeps a real directory of a stubbed name (a
+// repo's own .vscode/ or .claude/skills/) visible, since the stubs are only ever plain files.
+const MirrorExclude = "# the runner's files, never committed\n.loop/\n# installed by the repo's setup commands\n.venv/\nnode_modules/\n" +
+	"# mount points Claude Code's sandbox creates in the agent's cwd, never committed\n" +
+	"/.bash_profile\n/.bashrc\n/.gitconfig\n/.gitmodules\n/.mcp.json\n/.profile\n/.ripgreprc\n/.zprofile\n/.zshrc\n" +
+	"/.idea\n!/.idea/\n/.vscode\n!/.vscode/\n" +
+	"/.claude/launch.json\n/.claude/loop.md\n/.claude/scheduled_tasks.json\n/.claude/settings.json\n/.claude/settings.local.json\n" +
+	"/.claude/agents\n!/.claude/agents/\n/.claude/commands\n!/.claude/commands/\n/.claude/hooks\n!/.claude/hooks/\n" +
+	"/.claude/output-styles\n!/.claude/output-styles/\n/.claude/routines\n!/.claude/routines/\n" +
+	"/.claude/skills\n!/.claude/skills/\n/.claude/workflows\n!/.claude/workflows/\n"
 
 // EnsureMirror creates or refreshes the runner's own bare mirror of a repo: objects seeded from
 // the user's clone when given (read only), then fetched from the remote. The user's clone is
