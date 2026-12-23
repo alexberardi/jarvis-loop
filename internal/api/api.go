@@ -78,6 +78,7 @@ func (s *server) routes() *http.ServeMux {
 	route("POST /items/{id}/qa", user, s.setQA)
 	route("POST /items/{id}/verified", user, s.verified)
 	route("POST /items/{id}/reopen", user, s.reopen)
+	route("POST /items/{id}/retry-qa", user, s.retryQA)
 	route("POST /plans", user, s.createPlan)
 	route("GET /plans", reads, s.listPlans)
 	route("GET /plans/{id}", reads, s.getPlan)
@@ -107,6 +108,7 @@ func (s *server) routes() *http.ServeMux {
 	route("POST /orchestrator/items/{id}/proof", orch, s.orchProof)
 	route("POST /orchestrator/items/{id}/resources", orch, s.orchResources)
 	route("POST /orchestrator/items/{id}/keep", orch, s.orchKeep)
+	route("POST /orchestrator/items/{id}/retry-qa", orch, s.orchRetryQA)
 	route("POST /orchestrator/items/{id}/rebuild", orch, s.orchRebuild)
 	route("POST /orchestrator/escalations", orch, s.orchEscalate)
 	route("POST /orchestrator/agents", orch, s.orchAgents)
@@ -1042,6 +1044,28 @@ func (s *server) reopen(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"item": it, "filed": filed})
+}
+
+// retryQA is the user's retry-qa (store.RetryQA): a qa item back in the QA queue, now or once
+// after lands.
+func (s *server) retryQA(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	var body struct {
+		After  int64  `json:"after"`
+		Reason string `json:"reason"`
+	}
+	if !decode(w, r, &body) {
+		return
+	}
+	it, err := s.st.RetryQA(r.Context(), PrincipalFrom(r.Context()).Actor(), id, body.After, body.Reason)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, it)
 }
 
 // maxSlots bounds a runner's reported slots.

@@ -194,6 +194,25 @@ func OrchQARetry(it Item, reason string) (Transition, error) {
 	return Transition{Item: it, From: QA, To: QA, Kind: KindQARetried, Data: data}, nil
 }
 
+// KindQAReset is a qa item put back in the QA queue with its attempts at 0 (#53); KindQAWaitOn is
+// one set to be put back once the item that fixes its QA setup reaches done (data after).
+const (
+	KindQAReset  = "qa_reset"
+	KindQAWaitOn = "qa_wait_on"
+)
+
+// QAReset puts a qa item back in the QA queue (#53): its attempts at 0, not the user's or the
+// orchestrator's, no longer waiting for a fix. For an item whose QA failed on the setup (a runner,
+// the harness, a lane), not on the item.
+func QAReset(it Item, reason string) (Transition, error) {
+	if it.Stage != QA {
+		return Transition{}, errf(CodeWrongStage, "#%d is %s, not qa: only a qa item's QA is retried", it.ID, it.Stage)
+	}
+	data := map[string]any{"reason": reason, "prev_qa_user": it.QAUser, "prev_attempts": it.QAAttempts}
+	it.QAAttempts, it.QAUser, it.Question, it.QAWaitOn = 0, "", "", 0
+	return Transition{Item: it, From: QA, To: QA, Kind: KindQAReset, Data: data}, nil
+}
+
 // QAUserReason is the line that says why a qa item waits for the user after automated QA, "" when
 // it does not (yet).
 func QAUserReason(it Item) string {

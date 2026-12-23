@@ -1,0 +1,53 @@
+{
+  "name": "qa-retry-after-fix",
+  "about": "#53: a's QA runs both fail without a verdict (its QA lane is broken), so it waits outside the QA queue. The user's loop retry-qa with --after b (the lane's fix) records the wait (qa_wait_on) and a stays out of the queue while b is built, reviewed and landed. When b reaches done, loopd puts a back in the QA queue once (qa_reset, attempts at 0); its next QA run passes and it is done.",
+  "stages": ["build", "review", "land", "qa"],
+  "steps": [
+    {"do": "add", "item": "a", "title": "Make the chime louder"},
+    {"do": "command", "as": "approver", "text": "qa 1"},
+    {"do": "triage", "item": "a"},
+    {"do": "script", "item": "a", "for": "qa", "play": "qa_bad_category"},
+    {"do": "ci", "main": {"ci": "pass"}},
+    {"do": "runner", "claims": "a"},
+    {"do": "runner_idle"},
+    {"do": "ci", "item": "a", "checks": {"check": "pass"}},
+    {"do": "runner", "claims": "a"},
+    {"do": "runner_idle"},
+    {"do": "runner", "claims": "a"},
+    {"do": "runner_idle"},
+    {"do": "runner", "claims": "a"},
+    {"do": "runner_idle"},
+    {"do": "runner", "claims": "a"},
+    {"do": "runner_idle"},
+    {"do": "expect", "stage": {"a": "qa"},
+     "events": [{"item": "a", "kind": "qa_failed", "data": {"gave_up": "^true$"}, "count": 1}]},
+
+    {"do": "add", "item": "b", "title": "Fix the QA lane"},
+    {"do": "triage", "item": "b"},
+    {"do": "retry_qa", "item": "a", "after": ["b"], "reason": "QA failed on the lane, which b fixes"},
+    {"do": "expect", "stage": {"a": "qa"},
+     "events": [{"item": "a", "kind": "qa_wait_on", "actor": "user", "data": {"after": "^2$", "reason": "^QA failed on the lane, which b fixes$"}, "count": 1}]},
+    {"do": "runner", "claims": "b"},
+    {"do": "runner_idle"},
+    {"do": "ci", "item": "b", "checks": {"check": "pass"}},
+    {"do": "runner", "claims": "b"},
+    {"do": "runner_idle"},
+    {"do": "runner", "claims": "b"},
+    {"do": "runner_idle"},
+    {"do": "expect", "stage": {"a": "qa", "b": "done"},
+     "events": [{"item": "a", "kind": "qa_reset", "actor": "loopd", "data": {"after": "^2$", "prev_qa_user": "^orchestrator$"}, "count": 1}]},
+
+    {"do": "script", "item": "a", "for": "qa", "play": "qa_pass"},
+    {"do": "runner", "claims": "a"},
+    {"do": "runner_idle"}
+  ],
+  "expect": {
+    "stage": {"a": "done", "b": "done"},
+    "agent_runs": {"qa": 3},
+    "events": [
+      {"item": "a", "kind": "qa_failed", "count": 2},
+      {"item": "a", "kind": "qa_reset", "count": 1},
+      {"item": "a", "kind": "advanced", "outcome": "qa_verified", "count": 1}
+    ]
+  }
+}

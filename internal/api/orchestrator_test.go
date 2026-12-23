@@ -69,7 +69,7 @@ func TestOrchestratorRefusedRoutes(t *testing.T) {
 		{"POST", "/items/1/advance"}, {"POST", "/items/1/evidence"}, {"POST", "/items/1/events"},
 		{"POST", "/items/1/answer"}, {"POST", "/items/1/approve"}, {"POST", "/items/1/hold"},
 		{"POST", "/items/1/rebuild"}, {"POST", "/items/1/drop"}, {"POST", "/items/1/qa"},
-		{"POST", "/items/1/verified"}, {"POST", "/items/1/reopen"}, {"POST", "/plans"},
+		{"POST", "/items/1/verified"}, {"POST", "/items/1/reopen"}, {"POST", "/items/1/retry-qa"}, {"POST", "/plans"},
 		{"POST", "/plans/1/messages"}, {"POST", "/plans/1/approve"}, {"POST", "/plans/1/drop"},
 		{"POST", "/plans/1/turns/1/result"}, {"PUT", "/control"},
 	} {

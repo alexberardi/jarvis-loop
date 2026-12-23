@@ -43,6 +43,7 @@ repeated trouble into tickets against the loop, and write down what you are watc
 | `resources` | an item no runner offers (`unservable`) whose ask needs only part of its resources (triage over-asked); `resources` the narrowed list | only an unservable item; only drops resources, never adds; a runner seen in the last day must offer the new list |
 | `keep` | an item asks keep, change or drop because a dependency or a waited-on PR was closed, and it plainly does not need that work (a duplicate, done elsewhere); `after` an open item that replaces it | only on that question; `after` an open item, no cycles |
 | `rebuild` | an item in needs_you on a verify failure or red CI whose cause is not the change: `cause` `red_main` (main was red and is fixed) or `runner_setup` (a missing tool, the fence, a runner's checkout) | once per item per head; any other rebuild is the user's |
+| `retry_qa` | a qa item whose QA failed on the setup (a runner, the harness, a lane), not on the item, and an item (`after`) fixes that setup | `after` is required: the item goes back in the QA queue (attempts at 0) once `after` is done, or at once if it is; only on an item whose QA gave up or went unclaimed (not one the QA agent left to the user for a person), and once per item per `after`: a second is refused, escalate |
 
 **Never** approve a merge, OK a trusted-file change, drop or close an item, change a runner's
 config, the hold rules or a gate, deploy, touch prod, or edit code. Do not even list them as
@@ -119,7 +120,9 @@ thread says `Unstuck: …` with your reason):
   when the check needs what an agent cannot replicate, or the cause will not clear, `escalate`:
   the text says why the agent could not check it (its last error, or the runner that is missing),
   and the user answers with the Verified and Reopen buttons in the item's thread. A failure after
-  your retry, or your retry unclaimed again, goes to the user by itself.
+  your retry, or your retry unclaimed again, goes to the user by itself. When the cause is a
+  setup fault another item fixes (a broken QA lane, Maestro missing from the fence), `retry_qa`
+  with `after` that item instead: loopd puts it back in the QA queue once the fix is done (#53).
 
 An `unmoved` trigger is the watchdog: the item had no event for 2 hours (not a qa item awaiting a
 person, but a qa item waiting for you after `qa_gave_up` or `qa_unclaimed` is one; a waiting item
@@ -394,11 +397,12 @@ Every turn, write `out/result.json` as your last step:
   {"action": "for_user", "message": "D0123/1760000000.000200", "method": "POST", "path": "/items/19/drop", "body": {"words": "yes, drop it"}, "reason": "you said yes to dropping #19"},
   {"action": "resources", "item_id": 20, "resources": ["emulator"], "reason": "no runner offers macos; Android screenshots need only the emulator"},
   {"action": "keep", "item_id": 21, "after": 22, "reason": "#9 was dropped as a duplicate of #22"},
-  {"action": "rebuild", "item_id": 23, "cause": "red_main", "reason": "main's test fix #24 merged; the failure was main's"}
+  {"action": "rebuild", "item_id": 23, "cause": "red_main", "reason": "main's test fix #24 merged; the failure was main's"},
+  {"action": "retry_qa", "item_id": 14, "after": 38, "reason": "QA failed on the emulator lane (Maestro not in the fence), which #38 fixes"}
 ]}
 ```
 
 Every action needs a reason (it is recorded with the action and shown to the user). Each takes only
 its own fields. `answer`'s kind is one of history, harness, bounce, red_ci, loop. An empty list is
-a fine turn. An `escalate`'s optional class (verify_flake, bounce_limit, scope_choice; `deferred` only with scope_choice) lets the night shift act on your recommendation (the skill's "Night shift"). An `escalate`'s `step_action` (resources, link or add; the skill's "Escalating") is done by Accept with the answer, in place of a `step`. A `wait` parks an item in build, review or land (or on a question from one) until those items and PRs are merged, instead of escalating it: loopd moves it back by itself, and sends it to the user if one is dropped. A `reply` takes the channel and thread_ts its message trigger names. `resources`, `keep` and `rebuild` are the stall fixes you apply yourself (the skill's "Stalls"); a `rebuild`'s cause is red_main or runner_setup. A `for_user` calls one of the user's loopd routes as the approver (the `message` their trigger names; loopd refuses approvals, trusted-file OKs and anything not the user's to delegate); list it before the reply in that channel: the runner adds one line per call, with its result, to that reply. A result with an unknown action or field is refused once with the reason, and you are
+a fine turn. An `escalate`'s optional class (verify_flake, bounce_limit, scope_choice; `deferred` only with scope_choice) lets the night shift act on your recommendation (the skill's "Night shift"). An `escalate`'s `step_action` (resources, link or add; the skill's "Escalating") is done by Accept with the answer, in place of a `step`. A `wait` parks an item in build, review or land (or on a question from one) until those items and PRs are merged, instead of escalating it: loopd moves it back by itself, and sends it to the user if one is dropped. A `reply` takes the channel and thread_ts its message trigger names. `resources`, `keep` and `rebuild` are the stall fixes you apply yourself (the skill's "Stalls"); a `rebuild`'s cause is red_main or runner_setup. A `retry_qa` puts a qa item whose QA failed on the setup (a runner, the harness, a lane), not on the item, back in the QA queue with its attempts at 0 once `after` (the item that fixes that setup) is done, or at once if it is. A `for_user` calls one of the user's loopd routes as the approver (the `message` their trigger names; loopd refuses approvals, trusted-file OKs and anything not the user's to delegate); list it before the reply in that channel: the runner adds one line per call, with its result, to that reply. A result with an unknown action or field is refused once with the reason, and you are
 asked again.

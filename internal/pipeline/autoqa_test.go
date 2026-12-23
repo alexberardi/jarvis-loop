@@ -132,3 +132,31 @@ func TestQAOrchestratorFirst(t *testing.T) {
 		t.Fatalf("reason %q", r)
 	}
 }
+
+// #53: a qa item whose QA ran out (attempts, unclaimed, the orchestrator's) is claimable again
+// after a reset, with its attempts back at 0; outside qa the reset is refused.
+func TestQAReset(t *testing.T) {
+	qa := ClaimRequest{Agent: "a", Stages: []Stage{QA}}
+	for _, user := range []string{QAGaveUp, QAUnclaimed, QAOrchestrator} {
+		it := qaItem(func(it *Item) {
+			it.QAAttempts, it.QAUser, it.Question, it.QAWaitOn = MaxQAAttempts+1, user, "maestro missing", 38
+		})
+		tr, err := QAReset(it, "the emulator lane is fixed")
+		if err != nil {
+			t.Fatalf("%s: %v", user, err)
+		}
+		got := tr.Item
+		if got.QAAttempts != 0 || got.QAUser != "" || got.Question != "" || got.QAWaitOn != 0 || tr.Kind != KindQAReset || tr.To != QA {
+			t.Errorf("%s: reset to %+v (%s)", user, got, tr.Kind)
+		}
+		if tr.Data["prev_qa_user"] != user || tr.Data["prev_attempts"] != MaxQAAttempts+1 || tr.Data["reason"] != "the emulator lane is fixed" {
+			t.Errorf("%s: data %v", user, tr.Data)
+		}
+		if _, ok := ChooseWork(DefaultControl(), []Item{got}, nil, nil, nil, nil, nil, nil, qa, nil); !ok {
+			t.Errorf("%s: not claimable after the reset", user)
+		}
+	}
+	if _, err := QAReset(qaItem(func(it *Item) { it.Stage = Done }), "r"); err == nil {
+		t.Error("reset outside qa: want refused")
+	}
+}

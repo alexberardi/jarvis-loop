@@ -901,8 +901,11 @@ func (s *Store) planHeartbeat(tx *sql.Tx, runnerName, leaseID, note, actJSON str
 }
 
 // planItemSettled is called when an item reaches done or closed: a split plan whose items are all
-// settled, at least one done, is done.
+// settled, at least one done, is done. The qa items waiting on a done one go back in the QA queue.
 func (s *Store) planItemSettled(tx *sql.Tx, it pipeline.Item) error {
+	if err := s.requeueQAWaiting(tx, it); err != nil {
+		return err
+	}
 	if it.PlanID == 0 || (it.Stage != pipeline.Done && it.Stage != pipeline.Closed) {
 		return nil
 	}

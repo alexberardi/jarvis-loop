@@ -59,6 +59,9 @@ const (
 	ActResources = "resources"
 	ActKeep      = "keep"
 	ActRebuild   = "rebuild"
+	// ActRetryQA puts a qa item whose QA failed on the setup back in the QA queue once the item
+	// that fixes that setup (after) is done (#53).
+	ActRetryQA = "retry_qa"
 )
 
 // orchFields are each action's fields besides action and reason (every one needs a reason), and
@@ -80,6 +83,7 @@ var orchFields = map[string]struct{ allowed, required []string }{
 	ActResources:   {[]string{"item_id", "resources"}, []string{"item_id", "resources"}},
 	ActKeep:        {[]string{"item_id", "after"}, []string{"item_id"}},
 	ActRebuild:     {[]string{"item_id", "cause"}, []string{"item_id", "cause"}},
+	ActRetryQA:     {[]string{"item_id", "after"}, []string{"item_id", "after"}},
 }
 
 // MaxOrchActions is the most actions one turn may ask for.
@@ -268,6 +272,9 @@ func (a OrchAction) route() (path string, body map[string]any) {
 	case ActRebuild:
 		body["cause"] = a.Cause
 		return item + "rebuild", body
+	case ActRetryQA:
+		body["after"] = a.After
+		return item + "retry-qa", body
 	default: // ActNote
 		body["text"] = a.Text
 		return "/orchestrator/notes", body
@@ -328,13 +335,14 @@ Every turn, write ` + "`out/result.json`" + ` as your last step:
   {"action": "for_user", "message": "D0123/1760000000.000200", "method": "POST", "path": "/items/19/drop", "body": {"words": "yes, drop it"}, "reason": "you said yes to dropping #19"},
   {"action": "resources", "item_id": 20, "resources": ["emulator"], "reason": "no runner offers macos; Android screenshots need only the emulator"},
   {"action": "keep", "item_id": 21, "after": 22, "reason": "#9 was dropped as a duplicate of #22"},
-  {"action": "rebuild", "item_id": 23, "cause": "red_main", "reason": "main's test fix #24 merged; the failure was main's"}
+  {"action": "rebuild", "item_id": 23, "cause": "red_main", "reason": "main's test fix #24 merged; the failure was main's"},
+  {"action": "retry_qa", "item_id": 14, "after": 38, "reason": "QA failed on the emulator lane (Maestro not in the fence), which #38 fixes"}
 ]}
 ` + "```" + `
 
 Every action needs a reason (it is recorded with the action and shown to the user). Each takes only
 its own fields. ` + "`answer`" + `'s kind is one of history, harness, bounce, red_ci, loop. An empty list is
-a fine turn. An ` + "`escalate`" + `'s optional class (verify_flake, bounce_limit, scope_choice; ` + "`deferred`" + ` only with scope_choice) lets the night shift act on your recommendation (the skill's "Night shift"). An ` + "`escalate`" + `'s ` + "`step_action`" + ` (resources, link or add; the skill's "Escalating") is done by Accept with the answer, in place of a ` + "`step`" + `. A ` + "`wait`" + ` parks an item in build, review or land (or on a question from one) until those items and PRs are merged, instead of escalating it: loopd moves it back by itself, and sends it to the user if one is dropped. A ` + "`reply`" + ` takes the channel and thread_ts its message trigger names. ` + "`resources`" + `, ` + "`keep`" + ` and ` + "`rebuild`" + ` are the stall fixes you apply yourself (the skill's "Stalls"); a ` + "`rebuild`" + `'s cause is red_main or runner_setup. A ` + "`for_user`" + ` calls one of the user's loopd routes as the approver (the ` + "`message`" + ` their trigger names; loopd refuses approvals, trusted-file OKs and anything not the user's to delegate); list it before the reply in that channel: the runner adds one line per call, with its result, to that reply. A result with an unknown action or field is refused once with the reason, and you are
+a fine turn. An ` + "`escalate`" + `'s optional class (verify_flake, bounce_limit, scope_choice; ` + "`deferred`" + ` only with scope_choice) lets the night shift act on your recommendation (the skill's "Night shift"). An ` + "`escalate`" + `'s ` + "`step_action`" + ` (resources, link or add; the skill's "Escalating") is done by Accept with the answer, in place of a ` + "`step`" + `. A ` + "`wait`" + ` parks an item in build, review or land (or on a question from one) until those items and PRs are merged, instead of escalating it: loopd moves it back by itself, and sends it to the user if one is dropped. A ` + "`reply`" + ` takes the channel and thread_ts its message trigger names. ` + "`resources`" + `, ` + "`keep`" + ` and ` + "`rebuild`" + ` are the stall fixes you apply yourself (the skill's "Stalls"); a ` + "`rebuild`" + `'s cause is red_main or runner_setup. A ` + "`retry_qa`" + ` puts a qa item whose QA failed on the setup (a runner, the harness, a lane), not on the item, back in the QA queue with its attempts at 0 once ` + "`after`" + ` (the item that fixes that setup) is done, or at once if it is. A ` + "`for_user`" + ` calls one of the user's loopd routes as the approver (the ` + "`message`" + ` their trigger names; loopd refuses approvals, trusted-file OKs and anything not the user's to delegate); list it before the reply in that channel: the runner adds one line per call, with its result, to that reply. A result with an unknown action or field is refused once with the reason, and you are
 asked again.
 `
 

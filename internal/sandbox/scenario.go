@@ -1025,6 +1025,21 @@ func (p *player) step(st Step) error {
 			return err
 		}
 		return s.user.do("POST", fmt.Sprintf("/items/%d/resources", r.id), map[string]any{"resources": strings.Split(st.Resources, ",")}, nil)
+	case "retry_qa":
+		// The user's loop retry-qa (#53): with After, once that item (the fix) is done.
+		r, err := p.ref(st.Item)
+		if err != nil {
+			return err
+		}
+		body := map[string]any{"reason": st.Reason}
+		if len(st.After) > 0 {
+			d, err := p.ref(st.After[0])
+			if err != nil {
+				return err
+			}
+			body["after"] = d.id
+		}
+		return s.user.do("POST", fmt.Sprintf("/items/%d/retry-qa", r.id), body, nil)
 	case "park":
 		// The user's loop wait: park the item on items and PRs.
 		r, err := p.ref(st.Item)

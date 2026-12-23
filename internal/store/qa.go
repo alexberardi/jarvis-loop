@@ -3,6 +3,8 @@ package store
 import (
 	"context"
 	"database/sql"
+	"fmt"
+	"slices"
 	"strconv"
 
 	"github.com/alexberardi/jarvis-loop/internal/pipeline"
@@ -118,4 +120,93 @@ func (s *Store) Deployed(ctx context.Context, runnerName string, id int64, data 
 	}
 	out.At = s.clock.Now()
 	return out, nil
+}
+
+// RetryQA puts a qa item whose QA failed on the setup (a runner, the harness, a lane) back in
+// the QA queue, attempts at 0 (pipeline.QAReset, #53): the user's retry-qa, and the orchestrator's
+// (OrchRetryQA). With after (an item that fixes the setup) not done yet, the item waits for it
+// instead (qa_wait_on) and loopd resets it once when after reaches done (requeueQAWaiting). The
+// event records the actor and reason.
+func (s *Store) RetryQA(ctx context.Context, actor string, id, after int64, reason string) (pipeline.Item, error) {
+	return s.retryQA(ctx, actor, id, after, reason, nil)
+}
+
+// retryQA is RetryQA with check, the orchestrator's limits, run first on the item and its events.
+func (s *Store) retryQA(ctx context.Context, actor string, id, after int64, reason string, check func(pipeline.Item, []Event) error) (pipeline.Item, error) {
+	// s.orch is the generic "rule with a reason" path; the user's call goes through it too.
+	return s.orch(ctx, actor, id, "retry-qa", reason, func(tx *sql.Tx, it pipeline.Item, evs []Event) (pipeline.Transition, error) {
+		if check != nil {
+			if err := check(it, evs); err != nil {
+				return pipeline.Transition{}, err
+			}
+		}
+		tr, err := pipeline.QAReset(it, reason)
+		if err != nil || after == 0 {
+			return tr, err
+		}
+		if after == id {
+			return pipeline.Transition{}, errf(pipeline.CodeInvalidField, "#%d cannot wait on itself", id)
+		}
+		fix, err := loadItem(tx, after)
+		if err != nil {
+			return pipeline.Transition{}, err
+		}
+		switch fix.Stage {
+		case pipeline.Done:
+			tr.Data["after"] = after
+			return tr, nil
+		case pipeline.Closed:
+			return pipeline.Transition{}, errf(pipeline.CodeWrongStage, "#%d is closed: it will not land", after)
+		}
+		it.QAWaitOn = after
+		return pipeline.Transition{Item: it, From: pipeline.QA, To: pipeline.QA, Kind: pipeline.KindQAWaitOn, Data: map[string]any{"after": after}}, nil
+	})
+}
+
+// OrchRetryQA is the orchestrator's retry_qa (the self-unstick, #25 and #53): only with the item
+// that fixes the setup, only on a qa item whose QA ran out (not queued, not handed to the user for
+// a person), and once per item per fix, so it cannot loop resets; the user's retry-qa has no limit.
+func (s *Store) OrchRetryQA(ctx context.Context, actor string, id, after int64, reason string) (pipeline.Item, error) {
+	if after == 0 {
+		return pipeline.Item{}, s.refuse(ctx, actor, id, "retry-qa", errf(pipeline.CodeInvalidField,
+			"after is required: the item that fixes the QA setup (a plain QA retry is retry, once)"))
+	}
+	return s.retryQA(ctx, actor, id, after, reason, func(it pipeline.Item, evs []Event) error {
+		for _, e := range evs {
+			if (e.Kind == pipeline.KindQAReset || e.Kind == pipeline.KindQAWaitOn) && fmt.Sprint(e.Data["after"]) == strconv.FormatInt(after, 10) {
+				return errf(pipeline.CodeInvalidField, "#%d was already retried after #%d: once per fix; ask the user", id, after)
+			}
+		}
+		if !slices.Contains([]string{pipeline.QAOrchestrator, pipeline.QAGaveUp, pipeline.QAUnclaimed}, it.QAUser) {
+			return errf(pipeline.CodeWrongStage, "#%d's QA did not run out (qa_user %q): only a qa item whose QA gave up or went unclaimed is retried", id, it.QAUser)
+		}
+		return nil
+	})
+}
+
+// requeueQAWaiting puts the qa items that wait on it back in the QA queue once it reaches done
+// (RetryQA's after): event qa_reset by loopd.
+func (s *Store) requeueQAWaiting(tx *sql.Tx, it pipeline.Item) error {
+	if it.Stage != pipeline.Done {
+		return nil
+	}
+	waiting, err := queryItems(tx, `SELECT `+itemCols+` FROM items WHERE stage = 'qa' AND qa_wait_on = ? ORDER BY id`, it.ID)
+	if err != nil {
+		return err
+	}
+	for _, w := range waiting {
+		tr, err := pipeline.QAReset(w, "#"+strconv.FormatInt(it.ID, 10)+" landed, which fixes its QA setup")
+		if err != nil {
+			return err
+		}
+		tr.Data["after"] = it.ID
+		tr.Item.UpdatedAt = s.clock.Now()
+		if err := saveItem(tx, tr.Item); err != nil {
+			return err
+		}
+		if err := s.event(tx, transitionEvent(w.ID, "loopd", tr)); err != nil {
+			return err
+		}
+	}
+	return nil
 }
