@@ -170,7 +170,8 @@ func (b *Bot) CatchUp(ctx context.Context) {
 				continue
 			}
 			for i := len(d.Events) - 1; i >= 0; i-- {
-				if ev := d.Events[i]; ev.To == string(stage) && ev.From != ev.To {
+				// A deploy keeps the item in qa but is what asks for the check (QA after deploy).
+				if ev := d.Events[i]; ev.To == string(stage) && (ev.From != ev.To || ev.Kind == "deployed") {
 					b.handleEvent(ctx, ev)
 					break
 				}
