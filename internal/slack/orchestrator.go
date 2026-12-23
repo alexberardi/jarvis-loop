@@ -212,12 +212,13 @@ func (o *Orchestrator) handleEvent(ctx context.Context, e store.Event) {
 // on the user's answer, never an approval or a trusted-file OK (those stay on their own buttons).
 func (o *Orchestrator) recommendation(ctx context.Context, e store.Event, mention bool) (string, []map[string]any) {
 	var head string
-	accept, trust := false, false
+	accept, trust, qa := false, false, false
 	if e.ItemID != 0 {
 		if d, err := o.c.Store.GetItem(ctx, e.ItemID); err == nil {
 			head = "*" + ref(e.ItemID, d.Item.Title) + "*"
 			accept = d.Item.Stage == pipeline.NeedsYou
 			trust = waitsForTrust(d.Item)
+			qa = d.Item.Stage == pipeline.QA
 		} else {
 			head = fmt.Sprintf("*#%d*", e.ItemID)
 		}
@@ -277,6 +278,12 @@ func (o *Orchestrator) recommendation(ctx context.Context, e store.Event, mentio
 			button(acceptLabel, actionAccept, value, "primary"),
 			button("Other…", actionOther, value, ""),
 		}})
+	}
+	if qa && !approval {
+		// A qa item's merge line has no buttons when a QA agent took it: the escalation carries them.
+		qb := qaActions(e.ItemID)
+		qb["block_id"] = fmt.Sprintf("qa:%d", e.ItemID) // unique when several items share a batch message
+		blocks = append(blocks, qb)
 	}
 	return text, blocks
 }

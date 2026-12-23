@@ -154,7 +154,7 @@ func (b *Bot) qaReply(ctx context.Context, m slackEvent, id int64, text string) 
 			b.threadReply(ctx, m.ThreadTS, fmt.Sprintf("Not taken: the QA agent checks it once it's deployed (or `/loop verified %d`, `/loop reopen %d <what is wrong>`).", id, id))
 			return
 		}
-		b.threadReply(ctx, m.ThreadTS, "Not taken: press Verified if it works, or Reopen and then reply with what is wrong.")
+		b.threadReply(ctx, m.ThreadTS, fmt.Sprintf("Not taken: `/loop verified %d` if it works, or `/loop reopen %d <what is wrong>` (or the Verified and Reopen buttons where QA asked you).", id, id))
 		return
 	}
 	if _, _, err := b.c.Store.Reopen(ctx, actorPrefix+m.User, id, text); err != nil {
@@ -274,11 +274,14 @@ func (b *Bot) autoQAMessage(e store.Event, d store.Detail) (Message, bool) {
 }
 
 func (b *Bot) withQAButtons(text string, id int64) Message {
+	return Message{Text: text, Blocks: []map[string]any{section(text), qaActions(id)}}
+}
+
+// qaActions is the Verified and Reopen buttons for a qa item.
+func qaActions(id int64) map[string]any {
 	value := strconv.FormatInt(id, 10)
-	return Message{Text: text, Blocks: []map[string]any{section(text),
-		{"type": "actions", "block_id": "qa", "elements": []any{
-			button("Verified", "qa_verified", value, "primary"),
-			button("Reopen", "qa_reopen", value, "danger"),
-		}},
+	return map[string]any{"type": "actions", "block_id": "qa", "elements": []any{
+		button("Verified", "qa_verified", value, "primary"),
+		button("Reopen", "qa_reopen", value, "danger"),
 	}}
 }

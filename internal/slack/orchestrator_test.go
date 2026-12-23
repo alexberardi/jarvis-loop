@@ -3,6 +3,7 @@ package slack
 import (
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -691,5 +692,40 @@ func TestNightWordIsTheApprovers(t *testing.T) {
 	}
 	if n := len(e.messages()); n != 1 {
 		t.Fatalf("the approver's night went to a turn: %d messages", n)
+	}
+}
+
+// A qa item escalated to the user (QA gave up, the orchestrator could not settle it) carries
+// Verified and Reopen: its merge line has none when a QA agent took it (user, 2026-12-23).
+func TestEscalationOfAQAItemHasQAButtons(t *testing.T) {
+	e := newOrchEnv(t)
+	id := e.add("chime louder")
+	e.toQA(id)
+	e.orchCalls()
+	e.escalate(id, "QA could not hear the chime", "check it by ear")
+	e.o.Drain(e.ctx)
+	e.clk.Advance(2 * time.Minute)
+	e.o.Tick(e.ctx)
+	_, orch := e.orchCalls()
+	posts := only(t, orch, "chat.postMessage")
+	if len(posts) != 1 {
+		t.Fatalf("posts %+v", posts)
+	}
+	if ids := actionIDs(posts[0]); !slices.Contains(ids, "qa_verified") || !slices.Contains(ids, "qa_reopen") {
+		t.Fatalf("buttons %v", ids)
+	}
+}
+
+func TestEscalationOfAQAItemWithoutTheOrchestratorApp(t *testing.T) {
+	e := newBotEnv(t)
+	id := e.add("chime louder")
+	e.toQA(id)
+	e.calls()
+	if _, err := e.st.OrchEscalate(e.ctx, orchActor, id, "QA could not hear the chime", "check it by ear", "by ear"); err != nil {
+		t.Fatal(err)
+	}
+	posts := only(t, e.calls(), "chat.postMessage")
+	if len(posts) != 1 || !slices.Contains(actionIDs(posts[0]), "qa_verified") {
+		t.Fatalf("posts %+v", posts)
 	}
 }

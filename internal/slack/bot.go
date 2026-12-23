@@ -648,6 +648,9 @@ func (b *Bot) describe(ctx context.Context, e store.Event, d store.Detail) (Mess
 		if r := str(e.Data, "recommendation"); r != "" {
 			text += "\n*Recommend:* " + f("recommendation", 600) + " _Because_ " + f("reason", 400)
 		}
+		if d.Item.Stage == pipeline.QA {
+			return b.withQAButtons(text, id), true
+		}
 		return Message{Text: text, Blocks: []map[string]any{section(text)}}, true
 	}
 	if e.Kind == store.KindUnservable {

@@ -34,7 +34,7 @@
     {"do": "press", "item": "a", "button": "qa_reopen", "as": "other"},
     {"do": "expect", "stage": {"a": "qa"}, "events": [{"item": "a", "kind": "refused", "actor": "other", "data": {"action": "^qa_reopen$"}, "count": 1}]},
     {"do": "reply", "item": "a", "as": "approver", "text": "checking tonight"},
-    {"do": "expect", "stage": {"a": "qa"}, "messages": [{"thread": "a", "from": "bot", "text": "^Not taken: press Verified if it works, or Reopen"}]},
+    {"do": "expect", "stage": {"a": "qa"}, "messages": [{"thread": "a", "from": "bot", "text": "^Not taken: `/loop verified [0-9]+` if it works, or `/loop reopen"}]},
     {"do": "press", "item": "a", "button": "qa_reopen", "as": "approver"},
     {"do": "expect", "stage": {"a": "qa"}, "messages": [{"thread": "a", "from": "bot", "text": "^Reply in this thread with what is wrong"}]},
     {"do": "reply", "item": "a", "as": "approver", "text": "the code is still small on the phone"},
