@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -516,6 +517,9 @@ func MainFixed(mergeBase, mainHead string, atBase, atHead []WorkflowRun) bool {
 // were cancelled (a newer push to main, or by hand: the commit was never fully checked), else "red"
 // with the failing runs' names.
 func MainResult(runs []WorkflowRun) (string, []string) {
+	// The loop's deploy runs on main's commit after CI, but it is not CI: its failure is reported
+	// on its own (upgrade.go) and never freezes main.
+	runs = slices.DeleteFunc(slices.Clone(runs), func(r WorkflowRun) bool { return r.Workflow == DeployWorkflow })
 	if len(runs) == 0 {
 		return "", nil
 	}

@@ -58,6 +58,11 @@ type Runner struct {
 	// With the revision loopd reports for itself, it says which qa items of a qa_after_deploy
 	// repo are deployed: both builds must contain the merge (deploy.go).
 	Revision string
+	// BinDir is the directory of this runner's binaries, which it upgrades in place to loopd's
+	// newer build (upgrade.go); "" never upgrades (tests, --once, --dry-run).
+	BinDir string
+	// UpgradeBuild builds rev's binaries named into out; nil builds them from the mirror.
+	UpgradeBuild func(ctx context.Context, rev, out string, names []string) error
 	// HeartbeatEvery and KillGrace default to 60 s and 10 s.
 	HeartbeatEvery time.Duration
 	KillGrace      time.Duration
@@ -96,6 +101,8 @@ type Runner struct {
 	draining atomic.Bool
 	waits    waitSet // what Run waits on, for the drain's log
 
+	// runMu is read-held by each claim until its run ends, and held by an upgrade's build and swap.
+	runMu  sync.RWMutex
 	liveMu sync.Mutex
 	live   map[int64]*liveRun // item -> its agent run on this runner, until its cleanup ends (#453)
 }
@@ -162,6 +169,9 @@ func (r *Runner) Run(ctx context.Context) error {
 	// asks loopd every poll; without a qa_after_deploy repo there is nothing to ask about.
 	if r.hasQAAfterDeployRepo() {
 		loop("deployed-report loop", func() { r.reportDeployedLoop(claimCtx) })
+	}
+	if r.BinDir != "" {
+		loop("upgrade loop", func() { r.upgradeLoop(claimCtx) })
 	}
 	if r.Land != nil {
 		loop("held-watch loop", func() { r.heldWatchLoop(claimCtx) })
@@ -289,6 +299,13 @@ func (r *Runner) ClaimAndRunIn(ctx context.Context, stages []string) (bool, erro
 // claimAndRunIn claims with claimCtx and works the claim with ctx.
 func (r *Runner) claimAndRunIn(claimCtx, ctx context.Context, stages []string) (bool, error) {
 	if r.Draining() {
+		return false, nil
+	}
+	if !r.runMu.TryRLock() {
+		return false, nil // an upgrade is swapping the binaries; the drain follows
+	}
+	defer r.runMu.RUnlock()
+	if r.Draining() { // an upgrade swapped and drained between the check above and the lock
 		return false, nil
 	}
 	if why := r.Paused(); why != "" {

@@ -314,6 +314,13 @@ func (c *Client) SetState(ctx context.Context, state string) error {
 	return err
 }
 
+// LoopFailed tells loopd that the loop's deploy (what "deploy") or this runner's upgrade ("upgrade")
+// to revision failed twice at step; the bot posts one line in #loop.
+func (c *Client) LoopFailed(ctx context.Context, what, step, revision string) error {
+	_, err := c.json(ctx, "POST", "/runners/self/loop-failed", map[string]any{"what": what, "step": step, "revision": revision}, nil)
+	return err
+}
+
 // Advance finishes the stage with an outcome.
 func (c *Client) Advance(ctx context.Context, id int64, outcome string, fields map[string]string, paths []string) error {
 	_, err := c.json(ctx, "POST", fmt.Sprintf("/items/%d/advance", id),

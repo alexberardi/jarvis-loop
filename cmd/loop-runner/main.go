@@ -98,6 +98,21 @@ func run(args []string) error {
 	case fs.NArg() > 0:
 		return fmt.Errorf("unknown subcommand %q (want reload, drain or version)", fs.Arg(0))
 	}
+	// A self-upgrade (internal/runner/upgrade.go) whose new build keeps failing to start puts the
+	// old one back, before the config loads: a new build may fail right there.
+	binDir := ""
+	if exe, err := os.Executable(); err == nil && !*once && !*dry {
+		if exe, err = filepath.EvalSymlinks(exe); err == nil && filepath.Base(exe) == "loop-runner" {
+			binDir = filepath.Dir(exe)
+			rev, _ := build.Revision()
+			if back, err := runner.CheckRollback(binDir, rev); err != nil {
+				fmt.Fprintln(os.Stderr, "loop-runner: upgrade rollback check:", err)
+			} else if back {
+				fmt.Fprintln(os.Stderr, "loop-runner: this build failed to start twice after an upgrade; the old build is back, restarting into it")
+				return errDrained
+			}
+		}
+	}
 	cfg, err := runner.LoadConfig(runner.Expand(*cfgPath))
 	if err != nil {
 		return err
@@ -154,6 +169,7 @@ func run(args []string) error {
 	// docs/decisions/2026-10-23-loopd-on-fly.md).
 	rev, why := build.Revision()
 	r.Revision = rev
+	r.BinDir = binDir
 	if rev == "" {
 		log.Warn("build revision unknown: no deployed reports for qa_after_deploy repos (use /loop verified)", "why", why)
 	}

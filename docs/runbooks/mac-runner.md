@@ -62,6 +62,9 @@ worked while loopd was on the dev box, kept for a rollback.
    opens PRs with it, as on the dev box.
 4. **The binaries**: copy `dist/darwin-arm64/*` to `~/.local/bin/` (or clone jarvis-loop and run
    the build above there). `loop-guard` must sit next to `loop-runner` (or set `guard`).
+   Later upgrades are automatic: the runner builds loopd's newer main itself with the `go` on the
+   LaunchAgent's PATH (the mise shims below), keeps the old binaries as `<name>.prev` and drains
+   ([decision](../decisions/2026-12-23-loop-deploys-itself.md)).
 5. **`runner.json`** at loop-runner's default `--config` path (the same place as on the dev box),
    mode 0600. The MBP's is shown; the mini's is the same with `"name": "mini"` and its own token:
 

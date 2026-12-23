@@ -2,6 +2,7 @@ package runner
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strconv"
 )
@@ -65,4 +66,56 @@ func (g GH) RerunFailed(ctx context.Context, slug string, runID int64) error {
 	}
 	_, err := g.run(ctx, "run", "rerun", strconv.FormatInt(runID, 10), "--repo", slug, "--failed")
 	return err
+}
+
+// LastDeploy is the newest loop-deploy run on main (gh run list --workflow), with its first
+// failed step (gh run view --json jobs) when it failed.
+func (g GH) LastDeploy(ctx context.Context, slug string) (DeployRun, error) {
+	out, err := g.run(ctx, "run", "list", "--repo", slug, "--workflow", DeployWorkflow+".yml", "--branch", "main", "--limit", "1",
+		"--json", "databaseId,headSha,conclusion")
+	if err != nil {
+		return DeployRun{}, err
+	}
+	var runs []struct {
+		ID         int64  `json:"databaseId"`
+		SHA        string `json:"headSha"`
+		Conclusion string `json:"conclusion"`
+	}
+	if err := json.Unmarshal([]byte(out), &runs); err != nil || len(runs) == 0 {
+		return DeployRun{}, err
+	}
+	run := DeployRun{ID: runs[0].ID, SHA: runs[0].SHA, Conclusion: runs[0].Conclusion}
+	if run.Conclusion != "failure" {
+		return run, nil
+	}
+	out, err = g.run(ctx, "run", "view", strconv.FormatInt(run.ID, 10), "--repo", slug, "--json", "jobs")
+	if err != nil {
+		return run, nil // the step is a nicety: the failure is still told
+	}
+	run.Step = FailedStep([]byte(out))
+	return run, nil
+}
+
+// FailedStep is the first failed step of `gh run view --json jobs`, as "job: step".
+func FailedStep(jobsJSON []byte) string {
+	var v struct {
+		Jobs []struct {
+			Name  string `json:"name"`
+			Steps []struct {
+				Name       string `json:"name"`
+				Conclusion string `json:"conclusion"`
+			} `json:"steps"`
+		} `json:"jobs"`
+	}
+	if json.Unmarshal(jobsJSON, &v) != nil {
+		return ""
+	}
+	for _, j := range v.Jobs {
+		for _, s := range j.Steps {
+			if s.Conclusion == "failure" {
+				return j.Name + ": " + s.Name
+			}
+		}
+	}
+	return ""
 }
