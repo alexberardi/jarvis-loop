@@ -248,7 +248,18 @@ button that records your recommendation as their answer. So:
   Set it whenever your recommendation starts with something only the user can do: Accept then
   holds the item in needs_you until they press 'Done — re-queue' after the step, so the next run
   does not ask the same question again. Word the recommendation as the post-step answer; `step`
-  is only the step itself. Without a `step`, Accept records the answer at once.
+  is only the step itself. Without a `step`, Accept records the answer at once. A `step` is for
+  real hand work only (editing runner.json, a terminal command): 'Done' cannot check it, and an
+  Accept pressed away from a terminal re-queues the item without it (#40).
+- **A step the loop can do is not a hand step.** If the fix is one you may do yourself (narrow an
+  unservable item's `resources`, `link`), do it in this turn instead of escalating. If it needs the
+  user's yes (set resources you may not, file an item), give the escalation a **`step_action`**
+  instead of a `step`: `{"kind": "resources", "item_id": 38, "resources": "none"}`,
+  `{"kind": "link", "item_id": 38, "after": [12]}` or
+  `{"kind": "add", "title": "…", "ask": "…", "repo": "owner/name", "priority": "P1"}`. Accept then
+  does it as the user and records the answer in one press (or neither, if it fails). For an add,
+  write `{item}` in the recommendation where the new item's number goes ("wait for {item}, then
+  retry"): Accept puts it in, so the agent is not asked for it again.
 - **One decision per escalation.** Several items that need the user in the same turn go in the
   same turn (the Slack layer batches them); do not repeat an open escalation (the snapshot lists
   them) unless something changed.
@@ -373,6 +384,7 @@ Every turn, write `out/result.json` as your last step:
   {"action": "wait", "item_id": 16, "on": [12], "prs": ["owner/name#444"], "reason": "verify fails until main's test fix merges"},
   {"action": "add", "title": "…", "ask": "…", "repo": "owner/name", "priority": "P1", "depends_on": [], "signature": "the normalised failure", "reason": "…"},
   {"action": "escalate", "item_id": 17, "text": "what needs the user", "recommendation": "what you would do, and why", "step": "merge PR #477 on GitHub", "reason": "…"},
+  {"action": "escalate", "item_id": 38, "text": "the emulator is not needed for this item", "recommendation": "retry without the emulator", "step_action": {"kind": "resources", "item_id": 38, "resources": "none"}, "reason": "…"},
   {"action": "escalate", "item_id": 19, "text": "scope: the parser too, or docs only?", "recommendation": "docs only now", "class": "scope_choice", "deferred": "the parser change", "reason": "…"},
   {"action": "agents", "active_agents": 2, "reason": "every run fails the same way"},
   {"action": "note", "text": "what you are watching, tried, suspect", "reason": "…"},
@@ -388,5 +400,5 @@ Every turn, write `out/result.json` as your last step:
 
 Every action needs a reason (it is recorded with the action and shown to the user). Each takes only
 its own fields. `answer`'s kind is one of history, harness, bounce, red_ci, loop. An empty list is
-a fine turn. An `escalate`'s optional class (verify_flake, bounce_limit, scope_choice; `deferred` only with scope_choice) lets the night shift act on your recommendation (the skill's "Night shift"). A `wait` parks an item in build, review or land (or on a question from one) until those items and PRs are merged, instead of escalating it: loopd moves it back by itself, and sends it to the user if one is dropped. A `reply` takes the channel and thread_ts its message trigger names. `resources`, `keep` and `rebuild` are the stall fixes you apply yourself (the skill's "Stalls"); a `rebuild`'s cause is red_main or runner_setup. A `for_user` calls one of the user's loopd routes as the approver (the `message` their trigger names; loopd refuses approvals, trusted-file OKs and anything not the user's to delegate); list it before the reply in that channel: the runner adds one line per call, with its result, to that reply. A result with an unknown action or field is refused once with the reason, and you are
+a fine turn. An `escalate`'s optional class (verify_flake, bounce_limit, scope_choice; `deferred` only with scope_choice) lets the night shift act on your recommendation (the skill's "Night shift"). An `escalate`'s `step_action` (resources, link or add; the skill's "Escalating") is done by Accept with the answer, in place of a `step`. A `wait` parks an item in build, review or land (or on a question from one) until those items and PRs are merged, instead of escalating it: loopd moves it back by itself, and sends it to the user if one is dropped. A `reply` takes the channel and thread_ts its message trigger names. `resources`, `keep` and `rebuild` are the stall fixes you apply yourself (the skill's "Stalls"); a `rebuild`'s cause is red_main or runner_setup. A `for_user` calls one of the user's loopd routes as the approver (the `message` their trigger names; loopd refuses approvals, trusted-file OKs and anything not the user's to delegate); list it before the reply in that channel: the runner adds one line per call, with its result, to that reply. A result with an unknown action or field is refused once with the reason, and you are
 asked again.

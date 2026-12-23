@@ -389,6 +389,12 @@ func (s *Store) OrchEscalate(ctx context.Context, actor string, id int64, text, 
 // Accept then holds the item until they confirm the step (AcceptPending, AcceptRecommendation),
 // and the night shift never acts on it.
 func (s *Store) OrchEscalateNight(ctx context.Context, actor string, id int64, text, recommendation, reason, class, deferred, step string) (Event, error) {
+	return s.OrchEscalateStep(ctx, actor, id, text, recommendation, reason, class, deferred, step, nil)
+}
+
+// OrchEscalateStep is OrchEscalateNight with a step action (nil: none) in place of a hand step:
+// a loop command (StepAction) that Accept runs for the approver with the answer, in one press.
+func (s *Store) OrchEscalateStep(ctx context.Context, actor string, id int64, text, recommendation, reason, class, deferred, step string, action *StepAction) (Event, error) {
 	var out Event
 	err := s.tx(ctx, func(tx *sql.Tx) error {
 		r, err := pipeline.NeedReason(reason)
@@ -403,6 +409,19 @@ func (s *Store) OrchEscalateNight(ctx context.Context, actor string, id int64, t
 		}
 		if strings.TrimSpace(step) != "" && strings.TrimSpace(recommendation) == "" {
 			return errf(pipeline.CodeMissingField, "step goes with a recommendation: it is what Accept holds for until the step is done")
+		}
+		if action != nil {
+			if strings.TrimSpace(step) != "" {
+				return errf(pipeline.CodeInvalidField, "step or step_action, not both: a step action is the step, done on Accept")
+			}
+			if strings.TrimSpace(recommendation) == "" {
+				return errf(pipeline.CodeMissingField, "step_action goes with a recommendation: Accept runs it, then answers with that")
+			}
+			a, err := checkStep(*action, id)
+			if err != nil {
+				return err
+			}
+			action = &a
 		}
 		if class != "" && id == 0 {
 			return errf(pipeline.CodeMissingField, "a night class needs item_id: the night shift acts on an item")
@@ -435,6 +454,10 @@ func (s *Store) OrchEscalateNight(ctx context.Context, actor string, id int64, t
 		data := map[string]any{"text": strings.TrimSpace(text), "recommendation": strings.TrimSpace(recommendation), "reason": r, "approval": approval}
 		if st := strings.TrimSpace(step); st != "" {
 			data["step"] = clipText(st, 400)
+		}
+		if action != nil {
+			data["step_action"] = *action
+			data["step_does"] = action.Describe()
 		}
 		if class != "" {
 			set, err := s.nightSetting(tx)

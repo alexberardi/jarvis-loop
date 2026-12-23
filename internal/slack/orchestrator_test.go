@@ -379,8 +379,41 @@ func TestRecommendationAcceptStep(t *testing.T) {
 	}
 	_, orch = e.orchCalls()
 	settled := only(t, orch, "chat.update")
-	if len(settled) != 1 || !strings.Contains(allText(settled[0]), "Accepted by you.") || len(actionIDs(settled[0])) != 0 {
+	if len(settled) != 1 || !strings.Contains(allText(settled[0]), "I could not check the step") || len(actionIDs(settled[0])) != 0 {
 		t.Fatalf("settle %+v", orch)
+	}
+}
+
+// A step the loop can do (step_action) is one press (#40): the message says what Accept does,
+// and Accept files the item as the user and answers with its number.
+func TestRecommendationAcceptStepAction(t *testing.T) {
+	e := newOrchEnv(t)
+	id := e.add("x")
+	e.toNeedsYou(id, "which ticket is the verify fix?")
+	e.orchCalls()
+	if _, err := e.st.OrchEscalateStep(e.ctx, orchActor, id, "the verify fix has no ticket yet",
+		"the verify fix is {item}", "it needs one", "", "", "", &store.StepAction{Kind: store.StepAdd, Title: "fix verify"}); err != nil {
+		t.Fatal(err)
+	}
+	e.orchCalls()
+	e.clk.Advance(2 * time.Minute)
+	e.o.Tick(e.ctx)
+	_, orch := e.orchCalls()
+	posts := only(t, orch, "chat.postMessage")
+	if len(posts) != 1 {
+		t.Fatalf("posts %+v", orch)
+	}
+	p := posts[0]
+	if txt := allText(p); !strings.Contains(txt, `*Accept also does it:* file "fix verify", as you`) || strings.Contains(txt, "step first") {
+		t.Fatalf("message %s", txt)
+	}
+	e.orchPress(Approver, ChannelLoop, "1.1", actionAccept, elementValue(p, actionAccept), blocksOf(p))
+	d := e.item(id)
+	if ev := lastEvent(d); d.Item.Stage == pipeline.NeedsYou || ev.Kind != "answered" || ev.Data["answer"] != fmt.Sprintf("the verify fix is #%d", id+1) {
+		t.Fatalf("accept: %s %+v", d.Item.Stage, ev)
+	}
+	if f := e.item(id + 1); f.Item.Title != "fix verify" || f.Events[0].Actor != actorPrefix+Approver {
+		t.Fatalf("filed %+v", f.Events[0])
 	}
 }
 

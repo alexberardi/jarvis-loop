@@ -29,7 +29,7 @@
     {"do": "expect", "stage": {"a": "build"},
      "events": [{"item": "a", "kind": "answered", "actor": "approver", "data": {"answer": "^grep the runner log, then retry the run$", "accepted": "^[0-9]+$"}, "count": 1}],
      "messages": [
-       {"thread": "a", "from": "orchestrator", "text": "Accepted by you\\."},
+       {"thread": "a", "from": "orchestrator", "text": "Re-queued by you\\. I could not check the step"},
        {"thread": "a", "from": "bot", "text": "^Answered by you, accepting the orchestrator's recommendation: grep the runner log, then retry the run → build\\.$"}
      ]}
   ],

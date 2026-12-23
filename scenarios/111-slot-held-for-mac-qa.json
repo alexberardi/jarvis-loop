@@ -1,0 +1,41 @@
+{
+  "name": "slot-held-for-mac-qa",
+  "about": "#42: a merged macos item waiting in qa gets the held slot like build work does. With active_agents 1, a waits in qa (macos) and the Mac runner (capabilities and only_resources [macos], stages build/review/qa) checks in: the dev box's runner claims nothing, though plain build work waits, and the Mac takes a's QA run. Before the fix the dev box took the slot and the Mac sat idle until the 6 h hand-over to the user. (The control's stop makes the Mac's first claim a check-in that takes nothing.)",
+  "stages": ["build", "review", "land", "qa"],
+  "steps": [
+    {"do": "add", "item": "a", "title": "Desktop agent secrets"},
+    {"do": "command", "as": "approver", "text": "qa 1"},
+    {"do": "triage", "item": "a"},
+    {"do": "ci", "main": {"ci": "pass"}},
+    {"do": "runner", "claims": "a"},
+    {"do": "runner_idle"},
+    {"do": "ci", "item": "a", "checks": {"check": "pass"}},
+    {"do": "runner", "claims": "a"},
+    {"do": "runner_idle"},
+    {"do": "resources", "item": "a", "resources": "macos"},
+    {"do": "runner", "claims": "a"},
+    {"do": "runner_idle"},
+    {"do": "expect", "stage": {"a": "qa"}},
+
+    {"do": "add", "item": "plain", "title": "Fix a typo in the README", "priority": "P1"},
+    {"do": "triage", "item": "plain"},
+    {"do": "control", "active_agents": 1},
+
+    {"do": "control", "stopped": true},
+    {"do": "hand_claim", "via": "runner_listener", "capabilities": "macos", "only": "macos", "runner_stages": "build,review,qa", "claims": "none"},
+    {"do": "control", "stopped": false},
+
+    {"do": "runner", "claims": "none"},
+    {"do": "hand_claim", "via": "runner_listener", "item": "a", "capabilities": "macos", "only": "macos", "runner_stages": "build,review,qa"}
+  ],
+  "expect": {
+    "stage": {"a": "qa", "plain": "build"},
+    "leased": {"a": true},
+    "events": [
+      {"item": "a", "kind": "claimed", "actor": "runner:hand", "count": 2}
+    ],
+    "no_events": [
+      {"item": "plain", "kind": "claimed", "actor": "runner:sandbox"}
+    ]
+  }
+}

@@ -47,6 +47,7 @@ func TestValidateOrchResult(t *testing.T) {
 		{"an unknown action", `{"actions": [{"action": "approve", "item_id": 3, "reason": "done"}]}`, `unknown action "approve"`, 0},
 		{"another action's field", `{"actions": [{"action": "retry", "item_id": 3, "text": "x", "reason": "r"}]}`, `unknown field "text"`, 0},
 		{"escalate with step", `{"actions": [{"action": "escalate", "item_id": 6, "text": "t", "recommendation": "do x", "step": "merge PR", "reason": "r"}]}`, "", 1},
+		{"escalate with step_action", `{"actions": [{"action": "escalate", "item_id": 6, "text": "t", "recommendation": "retry", "step_action": {"kind": "resources", "item_id": 6, "resources": "none"}, "reason": "r"}]}`, "", 1},
 		{"no reason", `{"actions": [{"action": "retry", "item_id": 3}]}`, "reason is required", 0},
 		{"a blank reason", `{"actions": [{"action": "note", "text": "x", "reason": "  "}]}`, "reason is required", 0},
 		{"a required field", `{"actions": [{"action": "answer", "item_id": 3, "text": "x", "reason": "r"}]}`, "kind is required", 0},
@@ -93,6 +94,16 @@ func TestOrchActionRoutes(t *testing.T) {
 	path, body = acts[0].route()
 	if path != "/orchestrator/escalations" || body["class"] != "scope_choice" || body["deferred"] != "the parser" || body["step"] != "merge PR" {
 		t.Fatalf("escalate: %s %v", path, body)
+	}
+	// A step_action reaches loopd, or Accept would re-queue without doing it (#40).
+	acts, err = ValidateOrchResult([]byte(`{"actions": [{"action": "escalate", "item_id": 38, "text": "no emulator needed", "recommendation": "retry",
+		"step_action": {"kind": "resources", "item_id": 38, "resources": "none"}, "reason": "r"}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	path, body = acts[0].route()
+	if sa, _ := body["step_action"].(map[string]any); path != "/orchestrator/escalations" || sa["kind"] != "resources" || sa["resources"] != "none" {
+		t.Fatalf("escalate with step_action: %s %v", path, body)
 	}
 	// The self-unstick fixes (#25): an empty resources list is "none", not a missing field.
 	acts, err = ValidateOrchResult([]byte(`{"actions": [{"action": "resources", "item_id": 14, "resources": ["emulator"], "reason": "r"},
