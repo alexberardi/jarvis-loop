@@ -66,6 +66,37 @@ func (r *Runner) pickBuilder(ctx context.Context, ru *run) {
 // qwenDialTimeout bounds pickBuilder's check that jarvisd is reachable.
 const qwenDialTimeout = 3 * time.Second
 
+// qwenPreflight sends a qwen build to claude, this run, when its brief and context files (what the
+// brief tells the agent to read first) will not fit qwen's window with headroom (#29): the run
+// would end on the model's context error. Each run checks again, so the item's builder stays.
+func (r *Runner) qwenPreflight(ctx context.Context, ru *run, brief string) error {
+	size := len(brief)
+	for _, d := range []string{"triage", "review", "context"} {
+		filepath.WalkDir(filepath.Join(ru.wt, ".loop", d), func(_ string, e fs.DirEntry, err error) error {
+			if err == nil && e.Type().IsRegular() {
+				if fi, err := e.Info(); err == nil {
+					size += int(fi.Size())
+				}
+			}
+			return nil
+		})
+	}
+	window := r.cfgOf(ru).Qwen.ContextTokens
+	tokens, ok := QwenFits(size, window)
+	if ok {
+		return nil
+	}
+	r.Log.Info("the build will not fit qwen's context: building with claude", "item", ru.item.ID, "tokens", tokens, "window", window)
+	ru.builder, ru.maxRun, ru.resume = pipeline.BuilderClaude, 0, ""
+	ru.startHead, _ = r.Git.Head(ctx, ru.wt)
+	if err := r.Client.Event(ctx, ru.item.ID, "builder_fallback", map[string]any{"from": pipeline.BuilderQwen, "to": pipeline.BuilderClaude,
+		"reason": pipeline.FallbackQwenContext, "tokens": tokens, "window": window, "this_run_only": true,
+		"note": "rerouted to claude: qwen context"}); err != nil {
+		r.Log.Warn("builder_fallback event", "item", ru.item.ID, "err", err)
+	}
+	return r.writeArgv(ru)
+}
+
 // qwenUsable checks, before a qwen run is chosen, what would make OpenCode die before its first
 // request (#96): the binary is missing, or is a mise shim (which fails in the fence), or jarvisd's
 // address does not take a connection.

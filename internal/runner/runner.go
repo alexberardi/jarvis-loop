@@ -512,6 +512,9 @@ func (r *Runner) work(ctx context.Context, cl *Claim, agent string) {
 		log.Warn("the lease ended while the run was preparing; the agent does not start")
 		return
 	}
+	if err == nil && ru.builder == pipeline.BuilderQwen && ru.resumedFrom == nil {
+		err = r.qwenPreflight(ctx, ru, brief)
+	}
 	if err == nil && ru.resumedFrom != nil {
 		// The session has the brief already: its prompt is a note on the interruption alone.
 		err = os.WriteFile(filepath.Join(ru.dir, "brief.md"), []byte(ResumeNote(ru.resumedFrom)), 0o644)

@@ -106,3 +106,22 @@ runner, the fence, the proxy and the result contract of a qwen build are as in 2
   everywhere else its default P3 size-S items would now build with qwen.
 - How the rate of first-review approvals holds up on the larger set of items routed now is what
   the digest and `loop usage` will show; nothing acts on it on its own.
+
+## 2026-12-23: a qwen failure is qwen's, not the item's (#29)
+
+Three items (#2, #26, #28) went to the user when a qwen build overflowed the model's 32768-token
+window (llama.cpp's `exceed_context_size_error`). The window is fixed on prod's engine, so:
+
+- **Before the run:** the runner estimates the brief plus the context files it names
+  (`.loop/triage`, `.loop/review`, `.loop/context`) at 3 bytes a token plus 8000 for OpenCode's own
+  prompt and tools (`runner.QwenFits`); over 60% of `qwen.context_tokens` (default 32768, a mirror
+  of prod's setting, not a knob on it), that run builds with claude (`builder_fallback`,
+  `reason: qwen_context`, `this_run_only`).
+- **After it:** a failed qwen run whose error is a context overflow (`pipeline.QwenContextError`)
+  turns the item's builder to claude and puts it straight back in build (event `builder_fallback`,
+  `reason: qwen_context`, note "rerouted to claude: qwen context"): no needs_you, so no
+  orchestrator turn.
+- **No bounce:** a review bounce, a failed verify or red CI of a qwen-built head sends the item back
+  to build without counting in `BounceCount`. `QwenFailLimit` (2) still turns the builder to claude
+  after the second failed qwen build (or the first review bounce), so qwen cannot loop; claude's
+  bounces then count as before.

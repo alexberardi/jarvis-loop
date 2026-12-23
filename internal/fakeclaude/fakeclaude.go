@@ -87,6 +87,9 @@ const (
 	// NoChange is good on a fresh branch; on a resumed one (a rerun after a bounce) it commits
 	// nothing and reports the same head, as an agent that found nothing to fix would.
 	NoChange = "no_change"
+	// ContextOverflow, played as OpenCode, fails on the model's context window as llama.cpp
+	// reports it (exit 1, no result); played as claude it is good (#29).
+	ContextOverflow = "context_overflow"
 	// TrustedChange changes the script's file the way a build script or go generate would — a
 	// write the guard cannot see (since #537 it refuses the agent's own writes there on every
 	// channel it checks: Write/Edit, a redirection, a write-shaped command) — and commits it.
@@ -556,6 +559,11 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return f.orchestrate(scenario, orchTurn, brief, progress)
 	}
 
+	if scenario == ContextOverflow && f.oc {
+		f.emit(map[string]any{"type": "error", "sessionID": f.session, "error": map[string]any{"name": "APIError",
+			"data": map[string]any{"message": "request (33012 tokens) exceeds the available context size (32768 tokens), try increasing it"}}})
+		return 1
+	}
 	// The common path: a change, committed on the item's branch (a resumed run finds it there).
 	// After a bounce, the review's notes are in .loop/review/: address them in a new commit.
 	if scenario == SandboxStubs {

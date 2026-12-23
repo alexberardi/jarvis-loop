@@ -1242,6 +1242,8 @@ func TestBuilderFallbackLine(t *testing.T) {
 		{map[string]any{"from": "qwen", "to": "claude", "reason": "failed_twice"}, "Builder: qwen → claude for the rest of this item (qwen's build failed twice)."},
 		{map[string]any{"from": "qwen", "to": "claude", "bounce_count": 2}, "Builder: qwen → claude for the rest of this item."},
 		{map[string]any{"from": "qwen", "to": "claude", "this_run_only": true, "reason": "runner devbox has no qwen config"}, "No qwen builder on this runner: this build runs with claude."},
+		{map[string]any{"from": "qwen", "to": "claude", "reason": "qwen_context"}, "Rerouted to claude: qwen context (the build did not fit qwen's context window). Claude builds it next; no answer needed."},
+		{map[string]any{"from": "qwen", "to": "claude", "this_run_only": true, "reason": "qwen_context"}, "Rerouted to claude: qwen context (this build would not fit qwen's context window)."},
 	} {
 		ev := store.Event{ItemID: it.ID, Actor: "runner:devbox", Kind: "builder_fallback", From: "needs_you", To: "needs_you", Data: c.data}
 		m, ok := e.b.describe(e.ctx, ev, store.Detail{Item: it})
