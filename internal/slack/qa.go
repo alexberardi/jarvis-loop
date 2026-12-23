@@ -21,7 +21,7 @@ const VerifiedWords = "Verified button"
 // qaMessage asks the approver to check a merged item, or, for a repo whose change runs only once
 // deployed (the loop itself), says the ask comes then, with no buttons
 // (docs/decisions/2026-10-16-qa-after-deploy.md).
-func (b *Bot) qaMessage(e store.Event, d store.Detail) Message {
+func (b *Bot) qaMessage(auto bool, e store.Event, d store.Detail) Message {
 	it := d.Item
 	merged := fmt.Sprintf("%s merged as `%s`", b.prLink(it), short(str(e.Data, "merge_sha")))
 	if str(e.Data, "merged_outside") == "true" {
@@ -35,27 +35,31 @@ func (b *Bot) qaMessage(e store.Event, d store.Detail) Message {
 		text := fmt.Sprintf("%s. %s.\nNothing to check until a loop build that contains it is running.", head, merged)
 		return Message{Text: head, Blocks: []map[string]any{section(text)}}
 	}
-	return b.qaAsk(it, "Merged", merged)
+	return b.qaAsk(auto, it, "Merged", merged)
 }
 
 // deployedMessage is the ask once a runner reports a build that contains the merge.
-func (b *Bot) deployedMessage(e store.Event, d store.Detail) Message {
+func (b *Bot) deployedMessage(auto bool, e store.Event, d store.Detail) Message {
 	it := d.Item
 	deployed := fmt.Sprintf("%s (merged as `%s`) is running in the build `%s`", b.prLink(it), short(str(e.Data, "merge_sha")), short(str(e.Data, "revision")))
-	return b.qaAsk(it, "Deployed", deployed)
+	return b.qaAsk(auto, it, "Deployed", deployed)
 }
 
 // qaAsk is the ask with the Verified and Reopen buttons. With a proof (docs/decisions/2026-10-18-qa-proofs.md)
 // that still has automatic checks to pass, it says the loop checks it itself and does not mention
 // the approver; with only manual checks left, it says what to look at.
-func (b *Bot) qaAsk(it pipeline.Item, what, detail string) Message {
+func (b *Bot) qaAsk(auto bool, it pipeline.Item, what, detail string) Message {
 	head := fmt.Sprintf("<@%s> %s: %s — waiting for your check", Approver, ref(it.ID, it.Title), what)
 	text := fmt.Sprintf("%s. %s.\nPress Verified when it works; Reopen, then reply here with what is wrong, files a new item.", head, detail)
-	switch st := it.Proof.Status(); st {
-	case pipeline.CheckManual:
+	switch st := it.Proof.Status(); {
+	case auto:
+		// Automated QA (docs/decisions/2026-12-23-automated-qa.md): no ping; it says what it found.
+		head = fmt.Sprintf("%s: %s — the QA agent checks it", ref(it.ID, it.Title), what)
+		text = fmt.Sprintf("%s. %s.\nIt records the check on video and marks it verified, reopens it, or asks you; Verified and Reopen still work by hand.", head, detail)
+	case st == pipeline.CheckManual:
 		head = fmt.Sprintf("<@%s> %s: %s — waiting for your check: %s", Approver, ref(it.ID, it.Title), what, b.looks(it))
 		text = fmt.Sprintf("%s. %s.\nPress Verified when it works; Reopen, then reply here with what is wrong, files a new item.", head, detail)
-	case pipeline.CheckPending, pipeline.CheckWaiting, pipeline.CheckFailed:
+	case st == pipeline.CheckPending || st == pipeline.CheckWaiting || st == pipeline.CheckFailed:
 		head = fmt.Sprintf("%s: %s — the loop checks it itself", ref(it.ID, it.Title), what)
 		checks := append(it.Proof.Open(pipeline.CheckPending), it.Proof.Open(pipeline.CheckWaiting)...)
 		text = fmt.Sprintf("%s: %s. %s.", head, b.field(strings.Join(checks, "; "), 600, it.ID), detail)
@@ -94,7 +98,7 @@ func (b *Bot) proofCheckedMessage(e store.Event, d store.Detail) (Message, bool)
 	}
 	switch str(e.Data, "status") {
 	case pipeline.CheckManual:
-		return b.qaAsk(it, "Proof passed", "Every automatic check passed"), true
+		return b.qaAsk(false, it, "Proof passed", "Every automatic check passed"), true
 	case pipeline.CheckFailed:
 		_, why := pipeline.QAGroup(it.Proof, false)
 		text := fmt.Sprintf("Proof check %s. I check again in %d minutes; a second failure in a row reopens it.",
@@ -194,4 +198,66 @@ func (b *Bot) qaCommand(ctx context.Context, actor, verb string, args []string, 
 	}
 	b.clearReopen(id)
 	return fmt.Sprintf("%s done; filed #%d (%s): %s.", ref(old.ID, old.Title), filed.ID, filed.Priority, Escape(filed.Title))
+}
+
+// autoQA reports whether a QA agent will check the qa item: it can be claimed, and a runner seen
+// lately names the qa stage.
+func (b *Bot) autoQA(ctx context.Context, it pipeline.Item) bool {
+	if !pipeline.QAClaimable(it) && !(it.Stage == pipeline.QA && it.AwaitingDeploy && it.QAUser == "") {
+		return false
+	}
+	p, err := b.c.Store.Runners(ctx)
+	if err != nil {
+		return false
+	}
+	return slices.ContainsFunc(p.Runners, func(r pipeline.RunnerSeen) bool { return slices.Contains(r.Stages, pipeline.QA) })
+}
+
+// videoLink is a link to a QA run's video on the board ("" without LinkBase or a video).
+func (b *Bot) videoLink(e store.Event) string {
+	n, _ := e.Data["video"].(float64)
+	if n <= 0 || b.c.LinkBase == "" {
+		return ""
+	}
+	return fmt.Sprintf(" — video: <%s/board/items/%d/evidence/%d|QA video>", b.c.LinkBase, e.ItemID, int(n))
+}
+
+// autoQAMessage is a QA run's verdict, or a run that ended without one.
+func (b *Bot) autoQAMessage(e store.Event, d store.Detail) (Message, bool) {
+	it := d.Item
+	if e.Kind == pipeline.KindQAFailed {
+		if e.Data["gave_up"] == true {
+			text := fmt.Sprintf("<@%s> %s: the QA agent gave up after %d attempts (%s). It waits for your check: Verified or Reopen.",
+				Approver, ref(it.ID, it.Title), pipeline.MaxQAAttempts, b.field(str(e.Data, "error"), 400, it.ID))
+			return b.withQAButtons(text, it.ID), true
+		}
+		return Message{Text: "QA run failed (" + b.field(str(e.Data, "error"), 400, it.ID) + "); the QA agent tries once more."}, true
+	}
+	if e.Kind != "advanced" {
+		return Message{}, false
+	}
+	switch pipeline.Outcome(e.Outcome) {
+	case pipeline.QAPassed:
+		return Message{Text: "QA verified by agent: " + b.field(str(e.Data, "summary"), 400, it.ID) + b.videoLink(e) + ". Done."}, true
+	case pipeline.QAReopen:
+		reopen, _ := e.Data["reopen_item"].(float64)
+		return Message{Text: fmt.Sprintf("QA by agent failed at %s: %s%s. Filed #%d (%s) to fix it; this one is done.",
+			b.field(str(e.Data, "failing_step"), 300, it.ID), b.field(str(e.Data, "summary"), 300, it.ID), b.videoLink(e), int64(reopen), pipeline.ReopenPriority)}, true
+	case pipeline.QANeedsUser:
+		text := fmt.Sprintf("<@%s> %s: QA needs you (%s): %s. The agent checked: %s%s. Verified or Reopen when you have looked.",
+			Approver, ref(it.ID, it.Title), strings.ReplaceAll(str(e.Data, "category"), "_", " "), b.field(str(e.Data, "reason"), 500, it.ID),
+			b.field(str(e.Data, "summary"), 300, it.ID), b.videoLink(e))
+		return b.withQAButtons(text, it.ID), true
+	}
+	return Message{}, false
+}
+
+func (b *Bot) withQAButtons(text string, id int64) Message {
+	value := strconv.FormatInt(id, 10)
+	return Message{Text: text, Blocks: []map[string]any{section(text),
+		{"type": "actions", "block_id": "qa", "elements": []any{
+			button("Verified", "qa_verified", value, "primary"),
+			button("Reopen", "qa_reopen", value, "danger"),
+		}},
+	}}
 }

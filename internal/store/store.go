@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -378,7 +379,7 @@ func (s *Store) refuse(ctx context.Context, actor string, id int64, action strin
 const itemCols = `id, title, ask, repo, source, priority, stage, return_stage, question, area, size, risk,
 	resources, bounce_count, pr, branch, head_sha, builder_agent, merge_sha, summary, approval, created_at, updated_at, hold_reason, needs_qa, reopen_of, ci_red_sha, ci_main_fixed,
 	depends_on, plan_id, plan_piece, awaiting_deploy, builder, build_session, trust, proof, not_before, ci_pending_since, ci_pending_sha, verify, verify_reason, feature,
-	built_by, qwen_failures, change_kind, wait_prs, waiting_since, review_pending_sha, review_pending_since, avoid_runner`
+	built_by, qwen_failures, change_kind, wait_prs, waiting_since, review_pending_sha, review_pending_since, avoid_runner, qa_attempts, qa_user`
 
 type scanner interface{ Scan(...any) error }
 
@@ -399,7 +400,7 @@ func scanItem(row scanner) (pipeline.Item, error) {
 		&it.Area, &it.Size, &it.Risk, &resources, &it.BounceCount, &it.PR, &it.Branch, &it.HeadSHA,
 		&it.BuilderAgent, &it.MergeSHA, &it.Summary, &approval, &created, &updated, &it.HoldReason, &it.NeedsQA, &it.ReopenOf, &it.CIRedSHA, &it.CIMainFixed,
 		&dependsOn, &it.PlanID, &it.PlanPiece, &it.AwaitingDeploy, &it.Builder, &it.BuildSession, &trust, &proof, &notBefore, &ciSince, &it.CIPendingSHA, &it.Verify, &it.VerifyReason, &it.Feature,
-		&it.BuiltBy, &it.QwenFailures, &it.ChangeKind, &waitPRs, &waitingSince, &it.ReviewPendingSHA, &reviewSince, &it.AvoidRunner)
+		&it.BuiltBy, &it.QwenFailures, &it.ChangeKind, &waitPRs, &waitingSince, &it.ReviewPendingSHA, &reviewSince, &it.AvoidRunner, &it.QAAttempts, &it.QAUser)
 	if err != nil {
 		return it, err
 	}
@@ -529,12 +530,12 @@ func saveItem(tx *sql.Tx, it pipeline.Item) error {
 		area=?, size=?, risk=?, resources=?, bounce_count=?, pr=?, branch=?, head_sha=?, builder_agent=?, merge_sha=?,
 		summary=?, approval=?, updated_at=?, hold_reason=?, needs_qa=?, ci_red_sha=?, ci_main_fixed=?, depends_on=?, awaiting_deploy=?, builder=?, build_session=?, trust=?, proof=?,
 		not_before=?, ci_pending_since=?, ci_pending_sha=?, verify=?, verify_reason=?, feature=?,
-		built_by=?, qwen_failures=?, change_kind=?, wait_prs=?, waiting_since=?, review_pending_sha=?, review_pending_since=?, avoid_runner=? WHERE id=?`,
+		built_by=?, qwen_failures=?, change_kind=?, wait_prs=?, waiting_since=?, review_pending_sha=?, review_pending_since=?, avoid_runner=?, qa_attempts=?, qa_user=? WHERE id=?`,
 		it.Title, it.Ask, it.Repo, it.Source, it.Priority, string(it.Stage), string(it.ReturnStage), it.Question,
 		it.Area, it.Size, it.Risk, strings.Join(it.Resources, ","), it.BounceCount, it.PR, it.Branch, it.HeadSHA,
 		it.BuilderAgent, it.MergeSHA, it.Summary, approval, it.UpdatedAt.UnixNano(), it.HoldReason, it.NeedsQA, it.CIRedSHA, it.CIMainFixed, joinIDs(it.DependsOn), it.AwaitingDeploy, it.Builder, it.BuildSession, trust, proof,
 		toOptNanos(it.NotBefore), toOptNanos(it.CIPendingSince), it.CIPendingSHA, it.Verify, it.VerifyReason, it.Feature,
-		it.BuiltBy, it.QwenFailures, it.ChangeKind, waitPRs, toOptNanos(it.WaitingSince), it.ReviewPendingSHA, toOptNanos(it.ReviewPendingSince), it.AvoidRunner, it.ID)
+		it.BuiltBy, it.QwenFailures, it.ChangeKind, waitPRs, toOptNanos(it.WaitingSince), it.ReviewPendingSHA, toOptNanos(it.ReviewPendingSince), it.AvoidRunner, it.QAAttempts, it.QAUser, it.ID)
 	return err
 }
 
@@ -1000,6 +1001,23 @@ func (s *Store) Claim(ctx context.Context, runnerName string, req pipeline.Claim
 		if reg == nil && slices.Contains(req.Kinds, pipeline.WorkRegression) {
 			reg = sched
 		}
+		if slices.Contains(req.Stages, pipeline.QA) {
+			// QA runs only for a runner that names the qa stage (docs/decisions/2026-12-23-automated-qa.md).
+			qa, err := qaCandidates(tx)
+			if err != nil {
+				return err
+			}
+			qdeps, err := dependencyStages(tx, qa)
+			if err != nil {
+				return err
+			}
+			deps = maps.Clone(deps)
+			if deps == nil {
+				deps = map[int64]pipeline.Stage{}
+			}
+			maps.Copy(deps, qdeps)
+			waiting = append(slices.Clone(waiting), qa...)
+		}
 		// A land item put back by ci_pending waits for its not-before time (pipeline.Ready).
 		w, ok := pipeline.ChooseWorkPaced(ctl, pace, pipeline.Ready(waiting, now), deps, snap, turns, orch, reg, cs.holds, req, cs.frozen)
 		if !ok {
@@ -1026,6 +1044,14 @@ func (s *Store) Claim(ctx context.Context, runnerName string, req pipeline.Claim
 		if w.RouteQwen {
 			// This run only: the item's builder stays unset, so the next claim decides again.
 			it.Builder, builder = pipeline.BuilderQwen, pipeline.BuilderQwen
+		}
+		if it.Stage == pipeline.QA {
+			// Each QA run is an attempt, counted when it starts: an expired or overtime run counts too.
+			it.QAAttempts++
+			it.UpdatedAt = now
+			if err := saveItem(tx, it); err != nil {
+				return err
+			}
 		}
 		l := Lease{ID: id, ItemID: it.ID, Stage: it.Stage, Runner: runnerName, Agent: req.Agent,
 			Resources: it.Needs(), ClaimedAt: now, ExpiresAt: now.Add(LeaseTTL), Builder: builder}
@@ -1184,6 +1210,13 @@ func liveLeases(tx *sql.Tx) ([]Lease, error) {
 	return out, rows.Err()
 }
 
+// qaCandidates are the qa items a QA run could take: not leased, not left to the user, with
+// attempts left (pipeline.QAClaimable decides the rest).
+func qaCandidates(tx *sql.Tx) ([]pipeline.Item, error) {
+	return queryItems(tx, `SELECT `+itemCols+` FROM items WHERE stage = 'qa' AND qa_user = '' AND qa_attempts < ? AND merge_sha != ''
+		AND awaiting_deploy = 0 AND id NOT IN (SELECT item_id FROM leases WHERE ended_at IS NULL) ORDER BY id`, pipeline.MaxQAAttempts)
+}
+
 func waitingItems(tx *sql.Tx) ([]pipeline.Item, error) {
 	rows, err := tx.Query(`SELECT ` + itemCols + ` FROM items WHERE stage IN ('triage','build','review','land')
 		AND id NOT IN (SELECT item_id FROM leases WHERE ended_at IS NULL)
@@ -1233,6 +1266,9 @@ func (s *Store) Sweep(ctx context.Context) error {
 		if err := s.OrchTick(ctx); err != nil {
 			return err
 		}
+		if _, err := s.ExpireVideos(ctx); err != nil {
+			return err
+		}
 	}
 	// A cheap read first, so most requests do not take the write lock.
 	ctl, err := s.loadControl(s.r)
@@ -1277,9 +1313,21 @@ func (s *Store) sweep(tx *sql.Tx) error {
 				Data: data}); err != nil {
 				return err
 			}
+			if l.Stage == pipeline.QA {
+				if err := s.qaLeaseEnded(tx, l, "the QA run's lease expired (its runner went quiet)", now); err != nil {
+					return err
+				}
+			}
 		case pipeline.LeaseOvertime:
 			if err := endLease(tx, l.ID, now, "overtime"); err != nil {
 				return err
+			}
+			if l.Stage == pipeline.QA {
+				// A QA run that runs long is a failed attempt, not a question for the user.
+				if err := s.qaLeaseEnded(tx, l, fmt.Sprintf("the QA run exceeded %d minutes", int(ctl.MaxRun().Minutes())), now); err != nil {
+					return err
+				}
+				continue
 			}
 			it, err := loadItem(tx, l.ItemID)
 			if err != nil {
@@ -1367,6 +1415,12 @@ func (s *Store) HeartbeatActivity(ctx context.Context, runnerName, leaseID, note
 			stop = true
 			if err := endLease(tx, l.ID, now, "stopped"); err != nil {
 				return err
+			}
+			if l.Stage == pipeline.QA {
+				// The user's stop, not the check's failure: the attempt is given back.
+				if _, err := tx.Exec(`UPDATE items SET qa_attempts = MAX(qa_attempts - 1, 0) WHERE id = ?`, l.ItemID); err != nil {
+					return err
+				}
 			}
 			return s.event(tx, Event{ItemID: l.ItemID, Actor: "loopd", Kind: "stopped", From: string(l.Stage), To: string(l.Stage),
 				Data: map[string]any{"lease": l.ID, "runner": l.Runner, "agent": l.Agent, "note": note}})
@@ -1467,6 +1521,14 @@ func (s *Store) Advance(ctx context.Context, runnerName string, id int64, outcom
 		}
 		ctl, err := s.loadControl(tx)
 		if err != nil {
+			return err
+		}
+		if l.Stage == pipeline.QA {
+			tr, err := pipeline.ApplyQA(it, pipeline.Advance{Outcome: outcome, Fields: fields, Evidence: n, Agent: l.Agent})
+			if err != nil {
+				return err
+			}
+			out, err = s.applyQA(tx, actor, it, l, tr, fields, now)
 			return err
 		}
 		if outcome == pipeline.Wait {

@@ -180,6 +180,9 @@ func (r *Runner) startHarness(ctx context.Context, ru *run) (*harnessSession, er
 			"LOOP_EVIDENCE_DIR="+filepath.Join(ru.wt, ".loop", "evidence"), "LOOP_SANDBOX="+ru.sandbox,
 			"LOOP_REPO="+ru.repo.Slug, "LOOP_BASE="+ru.repo.Base, "LOOP_MIRROR="+ru.mirror,
 			"LOOP_HARNESS_DIR="+dir)}
+	if ru.stage == StageQA {
+		s.env = append(s.env, qaEnv(ru.cfg.QATargetFor(ru.repoKey))...)
+	}
 	// Anything that fails from here on takes the checkout with it.
 	fail := func(err error) (*harnessSession, error) {
 		rmCheckout()

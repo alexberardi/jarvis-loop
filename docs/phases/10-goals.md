@@ -234,9 +234,14 @@ Each piece is usable on its own.
    brief, the snapshot, the board, item pages, build/review briefs and #loop
    ([decision](../decisions/2026-12-23-goals-and-scenarios.md)).*
 4. **The verify stage, its videos, and the fourth land gate.** Its brief, a skill per surface (web,
-   mobile, node), the MP4 per scenario, and the scenario-to-test requirement.
+   mobile, node), the MP4 per scenario, and the scenario-to-test requirement. *2026-12-23: the
+   post-merge half is built first: a QA run (stage `qa`) of every merged qa item by its own agent,
+   with an MP4 of the check on the item, verified / reopen / needs_user (five categories), on the
+   dev-box sandbox or staging ([decision](../decisions/2026-12-23-automated-qa.md)). Pre-merge
+   verify reuses its skill, recording and evidence path.*
 5. **Proof cleanup.** Remove builder-chosen `manual`, `pi` and nightly `e2e`; the QA lane serves
-   only `manual` scenarios.
+   only `manual` scenarios. *2026-12-23: with automated QA the user's QA lane already narrows to the
+   QA agent's `needs_user` items and runs that gave up; the proofs still run beside it.*
 6. **The site:** Cloudflare Access sign-in, the goal-report pages, and the collaborator's Requests
    and Progress pages. *2026-12-22: the code is built: loopd verifies the Access sign-in
    (`--access-team/--access-aud/--access-people`, then `--access-required`), and the Requests and

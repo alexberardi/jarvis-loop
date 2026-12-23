@@ -40,8 +40,8 @@ type Config struct {
 	// CI, so one lane would land one item per CI run (#213).
 	LandSlots int `json:"land_slots,omitempty"`
 	// Stages are the stages this runner claims: triage, build and review (the default, all
-	// three), or a subset; land, plan (plan turns, docs/phases/07-planning.md), orchestrate and
-	// regression (regression.go) only when named.
+	// three), or a subset; land, plan (plan turns, docs/phases/07-planning.md), orchestrate,
+	// regression (regression.go) and qa (QA runs of merged items, qa.go) only when named.
 	Stages   []string `json:"stages,omitempty"`
 	WorkRoot string   `json:"work_root"`
 	// Claude and Guard are the binaries; Guard defaults to loop-guard next to the runner.
@@ -112,6 +112,9 @@ type Config struct {
 	// Regression is the end-to-end regression a runner with stage regression runs (regression.go,
 	// docs/decisions/2026-10-18-regression-trigger.md).
 	Regression *RegressionConfig `json:"regression,omitempty"`
+	// QATargets are where QA runs (stage qa, qa.go) check a repo's merged changes, keyed by repo
+	// (key, slug or alias): staging, or the dev-box sandbox (the default for a repo not named).
+	QATargets map[string]QATarget `json:"qa_target,omitempty"`
 
 	path                       string
 	ciWait, mainWait, ciGiveUp time.Duration
@@ -437,6 +440,15 @@ func (c *Config) normalize() error {
 		*w.to = d
 	}
 	c.Stages = uniq(c.Stages)
+	for name, t := range c.QATargets {
+		if _, _, ok := c.Repo(name); !ok {
+			return fmt.Errorf("config: qa_target %q is not a configured repo", name)
+		}
+		if err := t.check(name); err != nil {
+			return err
+		}
+		c.QATargets[name] = t
+	}
 	for _, o := range c.OnlyResources {
 		if !slices.Contains(c.Capabilities, o) {
 			return fmt.Errorf("config: only_resources %q is not one of the capabilities", o)
@@ -728,6 +740,11 @@ func (c *Config) Secrets() []string {
 	out := []string{filepath.Join(h, ".config", "jarvis-harness"), filepath.Join(h, ".config", "jarvis-loop"),
 		filepath.Join(h, ".ssh"), filepath.Join(h, ".claude", ".credentials.json")}
 	out = append(out, c.SecretPaths...)
+	for _, t := range c.QATargets {
+		if t.EnvFile != "" {
+			out = append(out, t.EnvFile) // the harness's commands read it, never the agent
+		}
+	}
 	return uniq(append(out, c.ownSecrets()...))
 }
 

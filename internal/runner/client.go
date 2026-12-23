@@ -168,7 +168,7 @@ func (c *Client) claim(ctx context.Context, agent string, caps, only, stages []s
 	}
 	var runnerStages []string
 	for _, st := range cfgStages {
-		if pipeline.Stage(st).IsWork() {
+		if pipeline.Stage(st).IsWork() || st == StageQA {
 			runnerStages = append(runnerStages, st)
 		}
 	}

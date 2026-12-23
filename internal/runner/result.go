@@ -66,6 +66,10 @@ type Result struct {
 	// the item filed for it, if any) or out of scope. An approval with a step not done and not
 	// filed after the item is a bounce (UnfiledSteps; docs/decisions/2026-10-20-partial-prs.md).
 	AskSteps []AskStep `json:"ask_steps,omitempty"`
+
+	// QA's (qa.go): a reopen's failing step, a needs_user's category (Reason says why).
+	FailingStep string `json:"failing_step,omitempty"`
+	Category    string `json:"category,omitempty"`
 }
 
 // AskStep is one step of the item's ask as review judged it.
@@ -188,6 +192,7 @@ var StageOutcomes = map[string][]string{
 	StageTriage: {"reproduced", OutcomeRouted, "not_reproducible", "question"},
 	StageBuild:  {OutcomeReadyForPR, "question", OutcomeWait},
 	StageReview: {"approved", "bounce", OutcomeWait},
+	StageQA:     {"verified", "reopen", "needs_user"},
 }
 
 // outcomeFields are the fields each outcome may carry (besides "outcome"): a field of another
@@ -201,6 +206,9 @@ var outcomeFields = map[string][]string{
 	"not_reproducible": {"summary", "notes", "evidence", "not_verified"},
 	"approved":         {"summary", "review", "head_sha", "evidence", "not_verified", "needs_review", "needs_qa", "ask_steps"},
 	"bounce":           {"notes", "review", "head_sha", "evidence", "ask_steps"},
+	"verified":         {"summary", "evidence", "not_verified"},
+	"reopen":           {"summary", "failing_step", "evidence", "not_verified"},
+	"needs_user":       {"summary", "category", "reason", "evidence", "not_verified"},
 }
 
 // Limits on what the agent's triage and review text may be.
@@ -242,8 +250,10 @@ var shaRe = regexp.MustCompile(`^[0-9a-f]{40}$`)
 const (
 	MaxEvidenceFiles = 20
 	MaxEvidenceBytes = 20 << 20
-	MaxPRTitle       = 256
-	MaxPRBody        = 60000
+	// MaxVideoBytes is loopd's cap for an MP4 (a QA run's recording).
+	MaxVideoBytes = 60 << 20
+	MaxPRTitle    = 256
+	MaxPRBody     = 60000
 )
 
 // validWait checks a wait: at least one item or PR, at most MaxWaits, and a one-line reason.
@@ -408,8 +418,8 @@ func EvidenceFiles(loopDir string) (files []EvidenceFile, skipped []string, err 
 			skipped = append(skipped, e.Name())
 			continue
 		}
-		if fi.Size() > MaxEvidenceBytes {
-			return nil, nil, fmt.Errorf("evidence %s is %d bytes; at most 20 MB", e.Name(), fi.Size())
+		if limit := int64(MaxEvidenceBytes); fi.Size() > limit && !(strings.HasSuffix(strings.ToLower(e.Name()), ".mp4") && fi.Size() <= MaxVideoBytes) {
+			return nil, nil, fmt.Errorf("evidence %s is %d bytes; at most 20 MB (60 MB for an .mp4)", e.Name(), fi.Size())
 		}
 		files = append(files, EvidenceFile{Name: e.Name(), Path: p, Size: fi.Size()})
 	}

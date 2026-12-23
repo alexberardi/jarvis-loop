@@ -587,10 +587,13 @@ func (b *Bot) describe(ctx context.Context, e store.Event, d store.Detail) (Mess
 		return b.heldMessage(e, d), true
 	}
 	if e.Kind == "advanced" && pipeline.Outcome(e.Outcome) == pipeline.Merged && to == pipeline.QA {
-		return b.qaMessage(e, d), true
+		return b.qaMessage(b.autoQA(ctx, d.Item), e, d), true
 	}
 	if e.Kind == "deployed" {
-		return b.deployedMessage(e, d), true
+		return b.deployedMessage(b.autoQA(ctx, d.Item), e, d), true
+	}
+	if m, ok := b.autoQAMessage(e, d); ok {
+		return m, true
 	}
 	if e.Kind == store.KindOrchApprovalAsked {
 		// Asked to approve (or to OK trusted files), the orchestrator has the approval (or trust)

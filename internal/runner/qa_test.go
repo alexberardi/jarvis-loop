@@ -1,0 +1,95 @@
+package runner
+
+import (
+	"slices"
+	"strings"
+	"testing"
+)
+
+func TestValidateQA(t *testing.T) {
+	ev := `"evidence": [{"file": "evidence/qa.mp4", "label": "the check"}]`
+	for _, c := range []struct {
+		raw, err string
+	}{
+		{`{"outcome": "verified", "summary": "the alarm rang", ` + ev + `}`, ""},
+		{`{"outcome": "verified", "summary": "the alarm rang"}`, "evidence is required"},
+		{`{"outcome": "verified", ` + ev + `}`, "summary is required"},
+		{`{"outcome": "approved", "summary": "x", ` + ev + `}`, "not an outcome of qa"},
+		{`{"outcome": "reopen", "summary": "no sound", ` + ev + `}`, "failing_step"},
+		{`{"outcome": "reopen", "summary": "no sound", "failing_step": "3. it rang silently", ` + ev + `}`, ""},
+		{`{"outcome": "needs_user", "summary": "s", "category": "too_hard", "reason": "r", ` + ev + `}`, "category must be one of"},
+		{`{"outcome": "needs_user", "summary": "s", "category": "by_ear", ` + ev + `}`, "reason"},
+		{`{"outcome": "needs_user", "summary": "s", "category": "by_ear", "reason": "the chime", ` + ev + `}`, ""},
+		{`{"outcome": "verified", "summary": "s", "category": "by_ear", ` + ev + `}`, "not part of outcome"},
+	} {
+		_, err := ValidateQA([]byte(c.raw))
+		if c.err == "" && err != nil || c.err != "" && (err == nil || !strings.Contains(err.Error(), c.err)) {
+			t.Errorf("%s: got %v, want %q", c.raw, err, c.err)
+		}
+	}
+}
+
+// The QA brief has the ask and the merge, never the builder's summary; the staging target names
+// the URL's variable and the env file's, never values.
+func TestQABrief(t *testing.T) {
+	it := Item{ID: 9, Title: "repeat alarms", Ask: "alarms can repeat weekly", PR: 12, MergeSHA: "0123456789abcdef0123456789abcdef01234567",
+		Summary: "BUILDER: I made it perfect", Feature: "alarms"}
+	r := RunInfo{Slug: "o/jarvis-server", Base: "main", PR: 12, HeadSHA: it.MergeSHA, Harness: &HarnessConfig{Up: "up", Down: "down"}}
+	b := Brief(StageQA, it, r)
+	for _, want := range []string{"# QA stage", "alarms can repeat weekly", "Merged: PR #12", "dev-box sandbox", `"outcome": "needs_user"`, "judgement"} {
+		if !strings.Contains(b, want) {
+			t.Errorf("brief lacks %q", want)
+		}
+	}
+	if strings.Contains(b, "BUILDER") {
+		t.Fatal("the builder's summary leaked into the QA brief")
+	}
+	r.QATarget = &QATarget{Kind: QATargetStaging, URLEnv: "JARVIS_STAGING_URL", EnvFile: "/secret/staging.env", VersionPath: "/health"}
+	s := Brief(StageQA, it, r)
+	if !strings.Contains(s, "QA target: staging") || !strings.Contains(s, "$JARVIS_STAGING_URL/health") || !strings.Contains(s, "qa-9-") ||
+		strings.Contains(s, "/secret/staging.env") {
+		t.Fatalf("staging brief:\n%s", s)
+	}
+	if StaticBrief(StageQA) != StaticBrief(StageQA) || !strings.HasPrefix(b, StaticBrief(StageQA)) {
+		t.Fatal("the QA brief does not start with its static part")
+	}
+}
+
+func TestQATargetConfig(t *testing.T) {
+	body := strings.Replace(cfgBody, `"name"`, `"stages":["build","qa"],"qa_target":{"jarvis-server":{"kind":"staging","url_env":"JARVIS_STAGING_URL","env_file":"~/staging.env"}},"name"`, 1)
+	c, err := LoadConfig(writeCfg(t, body, 0o600))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tg := c.QATargetFor("jarvis-server")
+	if tg.Kind != QATargetStaging || tg.VersionPath != "/health" || !strings.HasPrefix(tg.EnvFile, Home()) || !slices.Contains(c.Secrets(), tg.EnvFile) {
+		t.Fatalf("target %+v secrets %v", tg, c.Secrets())
+	}
+	if env := qaEnv(tg); !slices.Contains(env, "LOOP_QA_URL_VAR=JARVIS_STAGING_URL") || !slices.Contains(env, "LOOP_QA_ENV_FILE="+tg.EnvFile) {
+		t.Fatalf("env %v", env)
+	}
+	if got := c.QATargetFor("nope").Kind; got != QATargetSandbox {
+		t.Fatalf("default target %q", got)
+	}
+	if slices.Contains(mustConfig(t, cfgBody).Stages, StageQA) {
+		t.Fatal("qa is on by default")
+	}
+	for _, bad := range []string{
+		`"qa_target":{"jarvis-server":{"kind":"prod"}}`,
+		`"qa_target":{"jarvis-server":{"kind":"staging"}}`,
+		`"qa_target":{"nope":{"kind":"sandbox"}}`,
+	} {
+		if _, err := LoadConfig(writeCfg(t, strings.Replace(cfgBody, `"name"`, bad+`,"name"`, 1), 0o600)); err == nil {
+			t.Errorf("%s accepted", bad)
+		}
+	}
+}
+
+func mustConfig(t *testing.T, body string) *Config {
+	t.Helper()
+	c, err := LoadConfig(writeCfg(t, body, 0o600))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c
+}

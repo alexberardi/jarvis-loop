@@ -443,7 +443,7 @@ func (r *Runner) newRun(cl *Claim, agent string) (*run, error) {
 		stage = it.Stage
 	}
 	ru := &run{item: it, stage: stage, lease: cl.Lease.ID, agent: agent, started: r.Clock.Now(), cfg: r.Config()}
-	if !slices.Contains(AgentStages, stage) {
+	if !slices.Contains(AgentStages, stage) && stage != StageQA {
 		return ru, fmt.Errorf("runner %s does not run %q agents", ru.cfg.Name, stage)
 	}
 	key, repo, ok := ru.cfg.Repo(it.Repo)
@@ -740,6 +740,8 @@ func (r *Runner) prepare(ctx context.Context, ru *run) (string, error) {
 		err = r.prepareTriage(ctx, ru, &info)
 	case StageReview:
 		err = r.prepareReview(ctx, ru, &info)
+	case StageQA:
+		err = r.prepareQA(ctx, ru, &info)
 	default:
 		err = r.prepareBuild(ctx, ru, &info)
 	}
@@ -1232,7 +1234,7 @@ func (r *Runner) maxRun(ctx context.Context, ru *run) time.Duration {
 
 // hasHarness: the run's agent gets a harness session (harness.go).
 func (ru *run) hasHarness() bool {
-	return ru.repo.Harness != nil && (ru.stage == StageBuild || ru.stage == StageReview)
+	return ru.repo.Harness != nil && (ru.stage == StageBuild || ru.stage == StageReview || ru.stage == StageQA)
 }
 
 // emulatorRoute refuses a build of an item that needs the emulator when this run has no way to
@@ -1243,6 +1245,11 @@ func (ru *run) hasHarness() bool {
 // goes to the user with what to add (#546). Review and triage only get the brief's note: their
 // work does not need the emulator, and triage has no route by design.
 func (r *Runner) emulatorRoute(ru *run) error {
+	if ru.stage == StageQA && slices.Contains(ru.item.Resources, pipeline.ResourceEmulator) && ru.repo.Harness == nil {
+		// No verify step runs after a QA run: the harness is its only way to the emulator.
+		return fmt.Errorf("item #%d needs the emulator, and %s has no harness for its agents (repos.%s.harness in the runner's config), "+
+			"so a QA run cannot reach one", ru.item.ID, ru.repo.Slug, ru.repoKey)
+	}
 	if ru.stage != StageBuild || !slices.Contains(ru.item.Resources, pipeline.ResourceEmulator) ||
 		ru.repo.Harness != nil || len(ru.repo.Verify) > 0 {
 		return nil
@@ -1726,6 +1733,8 @@ func (r *Runner) report(ctx context.Context, ru *run, out outcome, log *slog.Log
 		r.reportTriage(ctx, ru, out, raw)
 	case StageReview:
 		r.reportReview(ctx, ru, out, raw)
+	case StageQA:
+		r.reportQA(ctx, ru, out, raw)
 	default:
 		r.reportBuild(ctx, ru, out, raw)
 	}
