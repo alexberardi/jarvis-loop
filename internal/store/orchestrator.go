@@ -164,6 +164,9 @@ func (s *Store) OrchRetryWith(ctx context.Context, actor string, id int64, reaso
 	var escalate map[string]any
 	var due time.Time
 	it, err := s.orch(ctx, actor, id, "retry", reason, func(tx *sql.Tx, it pipeline.Item, evs []Event) (pipeline.Transition, error) {
+		if it.Stage == pipeline.QA {
+			return s.orchQARetry(tx, it, reason, opt)
+		}
 		if it.Stage != pipeline.NeedsYou {
 			return pipeline.Transition{}, errf(pipeline.CodeWrongStage, "item is %s, not needs_you", it.Stage)
 		}
@@ -231,6 +234,28 @@ func (s *Store) OrchRetryWith(ctx context.Context, actor string, id int64, reaso
 		}
 	}
 	return it, err
+}
+
+// orchQARetry is the orchestrator's one QA retry of a qa item that waits for it (#41), with not_on.
+func (s *Store) orchQARetry(tx *sql.Tx, it pipeline.Item, reason string, opt RetryOptions) (pipeline.Transition, error) {
+	if opt.Park != 0 {
+		return pipeline.Transition{}, errf(pipeline.CodeInvalidField, "park is for work stages: a QA retry is claimed at once (escalate if the resource stays down)")
+	}
+	runners, err := runnersSeen(tx)
+	if err != nil {
+		return pipeline.Transition{}, err
+	}
+	if err := pipeline.CheckRetryOptions(it, opt.NotOn, 0, runners, s.clock.Now()); err != nil {
+		return pipeline.Transition{}, err
+	}
+	tr, err := pipeline.OrchQARetry(it, reason)
+	if err != nil {
+		return tr, err
+	}
+	if opt.NotOn != "" {
+		tr.Item.AvoidRunner, tr.Data["not_on"] = opt.NotOn, opt.NotOn
+	}
+	return tr, nil
 }
 
 func later(a, b time.Time) time.Time {

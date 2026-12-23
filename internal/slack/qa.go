@@ -31,7 +31,7 @@ func (b *Bot) qaMessage(auto bool, e store.Event, d store.Detail) Message {
 		merged += "; watching main's CI"
 	}
 	if e.Data["awaiting_deploy"] == true {
-		head := fmt.Sprintf("<@%s> %s: Merged; I'll ask for your check once it's deployed", Approver, ref(it.ID, it.Title))
+		head := fmt.Sprintf("%s: Merged; the QA agent checks it once it's deployed", ref(it.ID, it.Title))
 		text := fmt.Sprintf("%s. %s.\nNothing to check until a loop build that contains it is running.", head, merged)
 		return Message{Text: head, Blocks: []map[string]any{section(text)}}
 	}
@@ -45,27 +45,29 @@ func (b *Bot) deployedMessage(auto bool, e store.Event, d store.Detail) Message 
 	return b.qaAsk(auto, it, "Deployed", deployed)
 }
 
-// qaAsk is the ask with the Verified and Reopen buttons. With a proof (docs/decisions/2026-10-18-qa-proofs.md)
-// that still has automatic checks to pass, it says the loop checks it itself and does not mention
-// the approver; with only manual checks left, it says what to look at.
+// qaAsk is the merged item's line with the Verified and Reopen buttons. It never mentions the
+// approver (#41, docs/decisions/2026-12-23-qa-agent-first.md): the QA agent checks every qa item
+// first, the proof's manual looks included, and the user is asked only from a QA outcome that
+// says why the agent could not. With a proof (docs/decisions/2026-10-18-qa-proofs.md) that still
+// has automatic checks to pass, it says the loop checks those too.
 func (b *Bot) qaAsk(auto bool, it pipeline.Item, what, detail string) Message {
-	head := fmt.Sprintf("<@%s> %s: %s — waiting for your check", Approver, ref(it.ID, it.Title), what)
-	text := fmt.Sprintf("%s. %s.\nPress Verified when it works; Reopen, then reply here with what is wrong, files a new item.", head, detail)
+	head := fmt.Sprintf("%s: %s — the QA agent checks it", ref(it.ID, it.Title), what)
+	agent := "It records the check on video and marks it verified, reopens it, or asks you only for what it cannot check, saying why"
+	if !auto {
+		head = fmt.Sprintf("%s: %s — waiting for the QA agent", ref(it.ID, it.Title), what)
+		agent = fmt.Sprintf("No QA runner offers it right now; if no QA run takes it in %d h, the orchestrator looks at it before you are asked", int(pipeline.QAUnclaimedAfter.Hours()))
+	}
+	looks := ""
+	if l := it.Proof.Looks(); len(l) > 0 {
+		looks = "\nThe QA agent also checks: " + b.field(strings.Join(l, "; "), 600, it.ID) + "."
+	}
+	text := fmt.Sprintf("%s. %s.%s\n%s; Verified and Reopen still work by hand.", head, detail, looks, agent)
 	switch st := it.Proof.Status(); {
 	case auto:
-		// Automated QA (docs/decisions/2026-12-23-automated-qa.md): no ping; it says what it found.
-		head = fmt.Sprintf("%s: %s — the QA agent checks it", ref(it.ID, it.Title), what)
-		text = fmt.Sprintf("%s. %s.\nIt records the check on video and marks it verified, reopens it, or asks you; Verified and Reopen still work by hand.", head, detail)
-	case st == pipeline.CheckManual:
-		head = fmt.Sprintf("<@%s> %s: %s — waiting for your check: %s", Approver, ref(it.ID, it.Title), what, b.looks(it))
-		text = fmt.Sprintf("%s. %s.\nPress Verified when it works; Reopen, then reply here with what is wrong, files a new item.", head, detail)
 	case st == pipeline.CheckPending || st == pipeline.CheckWaiting || st == pipeline.CheckFailed:
 		head = fmt.Sprintf("%s: %s — the loop checks it itself", ref(it.ID, it.Title), what)
 		checks := append(it.Proof.Open(pipeline.CheckPending), it.Proof.Open(pipeline.CheckWaiting)...)
-		text = fmt.Sprintf("%s: %s. %s.", head, b.field(strings.Join(checks, "; "), 600, it.ID), detail)
-		if looks := it.Proof.Looks(); len(looks) > 0 {
-			text += "\nThen your check: " + b.looks(it) + "."
-		}
+		text = fmt.Sprintf("%s: %s. %s.%s", head, b.field(strings.Join(checks, "; "), 600, it.ID), detail, looks)
 		reopen := "reopened if one fails twice in a row"
 		if slices.ContainsFunc(it.Proof.Checks, func(c pipeline.ProofCheck) bool { return c.Kind == pipeline.ProofE2E }) {
 			reopen = "reopened if a command fails twice in a row or a regression run fails one of its E2E tests"
@@ -82,23 +84,18 @@ func (b *Bot) qaAsk(auto bool, it pipeline.Item, what, detail string) Message {
 	}}
 }
 
-// looks is a proof's manual checks: what the user should look at.
-func (b *Bot) looks(it pipeline.Item) string {
-	return "look at " + b.field(strings.Join(it.Proof.Looks(), "; "), 600, it.ID)
-}
-
 // proofCheckedMessage is a check of the proof that changed where it stands: its automatic checks
-// passed and only the user's are left (the ask, with the buttons), a command check failed once
+// passed and only its manual looks are left (the QA agent's first, with the buttons), a command check failed once
 // (checked again before it reopens), or what it still waits for. A check that changed nothing
 // posts nothing (they run every 30 minutes).
-func (b *Bot) proofCheckedMessage(e store.Event, d store.Detail) (Message, bool) {
+func (b *Bot) proofCheckedMessage(auto bool, e store.Event, d store.Detail) (Message, bool) {
 	it := d.Item
 	if e.Data["changed"] != true || it.Proof == nil {
 		return Message{}, false
 	}
 	switch str(e.Data, "status") {
 	case pipeline.CheckManual:
-		return b.qaAsk(false, it, "Proof passed", "Every automatic check passed"), true
+		return b.qaAsk(auto, it, "Proof passed", "Every automatic check passed"), true
 	case pipeline.CheckFailed:
 		_, why := pipeline.QAGroup(it.Proof, false)
 		text := fmt.Sprintf("Proof check %s. I check again in %d minutes; a second failure in a row reopens it.",
@@ -151,7 +148,7 @@ func (b *Bot) qaReply(ctx context.Context, m slackEvent, id int64, text string) 
 	b.mu.Unlock()
 	if !asked {
 		if d, err := b.c.Store.GetItem(ctx, id); err == nil && d.Item.AwaitingDeploy {
-			b.threadReply(ctx, m.ThreadTS, fmt.Sprintf("Not taken: I'll ask for your check once it's deployed (or `/loop verified %d`, `/loop reopen %d <what is wrong>`).", id, id))
+			b.threadReply(ctx, m.ThreadTS, fmt.Sprintf("Not taken: the QA agent checks it once it's deployed (or `/loop verified %d`, `/loop reopen %d <what is wrong>`).", id, id))
 			return
 		}
 		b.threadReply(ctx, m.ThreadTS, "Not taken: press Verified if it works, or Reopen and then reply with what is wrong.")
@@ -231,17 +228,27 @@ func (b *Bot) videoLink(e store.Event) string {
 // autoQAMessage is a QA run's verdict, or a run that ended without one.
 func (b *Bot) autoQAMessage(e store.Event, d store.Detail) (Message, bool) {
 	it := d.Item
+	// #41: the user is pinged only once the orchestrator had its look (and its one retry).
+	toOrch := str(e.Data, "qa_user") == pipeline.QAOrchestrator
 	if e.Kind == pipeline.KindQAFailed {
-		if e.Data["gave_up"] == true {
-			text := fmt.Sprintf("<@%s> %s: the QA agent gave up after %d attempts (%s). It waits for your check: Verified or Reopen.",
-				Approver, ref(it.ID, it.Title), pipeline.MaxQAAttempts, b.field(str(e.Data, "error"), 400, it.ID))
-			return b.withQAButtons(text, it.ID), true
+		why := b.field(str(e.Data, "error"), 400, it.ID)
+		switch {
+		case e.Data["gave_up"] != true:
+			return Message{Text: "QA run failed (" + why + "); the QA agent tries once more."}, true
+		case toOrch:
+			return Message{Text: fmt.Sprintf("The QA agent gave up after %d attempts (%s). The orchestrator looks at it before you: one more QA run, or it asks you, saying why.", pipeline.MaxQAAttempts, why)}, true
 		}
-		return Message{Text: "QA run failed (" + b.field(str(e.Data, "error"), 400, it.ID) + "); the QA agent tries once more."}, true
+		text := fmt.Sprintf("<@%s> %s: the QA agent gave up again after the orchestrator's retry (%s), so it needs your check: Verified or Reopen.",
+			Approver, ref(it.ID, it.Title), why)
+		return b.withQAButtons(text, it.ID), true
 	}
 	if e.Kind == pipeline.KindQAUnclaimed {
-		text := fmt.Sprintf("<@%s> %s: %s, so it waits for your check: Verified or Reopen.",
-			Approver, ref(it.ID, it.Title), b.field(str(e.Data, "error"), 200, it.ID))
+		why := b.field(str(e.Data, "error"), 200, it.ID)
+		if toOrch {
+			return Message{Text: fmt.Sprintf("QA process issue: %s. The orchestrator looks at it before you.", why)}, true
+		}
+		text := fmt.Sprintf("<@%s> %s: %s, again after the orchestrator's retry, so it needs your check: Verified or Reopen.",
+			Approver, ref(it.ID, it.Title), why)
 		return b.withQAButtons(text, it.ID), true
 	}
 	if e.Kind != "advanced" {

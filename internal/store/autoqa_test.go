@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"io"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -151,15 +152,39 @@ func TestAutoQAAttempts(t *testing.T) {
 	if err := s.Sweep(ctx); err != nil {
 		t.Fatal(err)
 	}
+	// #41: two runs without a verdict go to the orchestrator, not the user.
 	d, _ := s.GetItem(ctx, it.ID)
-	if d.Item.Stage != pipeline.QA || d.Item.QAUser != pipeline.QAGaveUp || !strings.Contains(d.Item.Question, "QA run") {
+	if d.Item.Stage != pipeline.QA || d.Item.QAUser != pipeline.QAOrchestrator || !strings.Contains(d.Item.Question, "QA run") {
 		t.Fatalf("after the second attempt: %+v", d.Item)
 	}
-	if !strings.HasPrefix(pipeline.QAUserReason(d.Item), "QA agent gave up after 2 attempts") {
-		t.Fatalf("reason: %q", pipeline.QAUserReason(d.Item))
+	if q := queued(t, s); q == nil || !slices.Contains(reasons(q.Triggers), pipeline.TriggerQAGaveUp) {
+		t.Fatalf("no qa_gave_up turn: %+v", q)
 	}
 	if c := qaClaim(t, s); c != nil {
-		t.Fatalf("a third attempt: %+v", c)
+		t.Fatalf("a third attempt before the orchestrator: %+v", c)
+	}
+	// Its one retry gives one more run; that one failing is the user's.
+	if _, err := s.OrchRetry(ctx, "orchestrator:t", it.ID, "the harness is back"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.OrchRetry(ctx, "orchestrator:t", it.ID, "again"); err == nil {
+		t.Fatal("a retry of an item that does not wait for the orchestrator")
+	}
+	if c := qaClaim(t, s); c == nil || c.Item.QAAttempts != 3 {
+		t.Fatalf("the orchestrator's run: %+v", c)
+	}
+	if _, err := s.Advance(ctx, runner, it.ID, pipeline.Failed, map[string]string{"error": "harness down again"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	d, _ = s.GetItem(ctx, it.ID)
+	if d.Item.QAUser != pipeline.QAGaveUp || !strings.HasPrefix(pipeline.QAUserReason(d.Item), "QA agent gave up after 3 attempts") {
+		t.Fatalf("after the orchestrator's run: %+v %q", d.Item, pipeline.QAUserReason(d.Item))
+	}
+	if _, err := s.OrchRetry(ctx, "orchestrator:t", it.ID, "once more"); err == nil {
+		t.Fatal("a second orchestrator retry")
+	}
+	if c := qaClaim(t, s); c != nil {
+		t.Fatalf("a fifth attempt: %+v", c)
 	}
 }
 
@@ -217,46 +242,34 @@ func TestVideoEvidenceLimitAndRetention(t *testing.T) {
 	}
 }
 
-// A claimable qa item that no QA run takes for 6 h (its QA runner went away) goes to the user once;
-// with no QA runner ever seen it stays as it is (its merge line already asked the user).
+// A claimable qa item that no QA run takes for 6 h is a process issue (#41): it goes to the
+// orchestrator once, with why (no QA runner at all here), and to the user only when the
+// orchestrator's retry goes unclaimed too.
 func TestAutoQAUnclaimed(t *testing.T) {
 	s, clk := open(t)
 	ctx := context.Background()
 	it := toMerged(t, s, runner, nil, map[string]string{"needs_qa": "true"})
-	clk.Advance(pipeline.QAUnclaimedAfter + time.Minute)
+	clk.Advance(pipeline.QAUnclaimedAfter - time.Minute)
 	if err := s.Sweep(ctx); err != nil {
 		t.Fatal(err)
 	}
 	if e := lastEvent(t, s, it.ID, pipeline.KindQAUnclaimed); e != nil {
-		t.Fatalf("no QA runner ever seen, handed over: %+v", e)
-	}
-	// A QA runner shows up with nothing it may claim (another repo's slot), then goes away.
-	if _, err := s.Claim(ctx, "mac", pipeline.ClaimRequest{Runner: "mac", Agent: "a", RunnerStages: []pipeline.Stage{pipeline.QA},
-		Stages: []pipeline.Stage{pipeline.QA}, Repos: []string{"alexberardi/other"}}); err != nil {
-		t.Fatal(err)
-	}
-	clk.Advance(2 * time.Minute)
-	if err := s.Sweep(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if e := lastEvent(t, s, it.ID, pipeline.KindQAUnclaimed); e != nil {
-		t.Fatalf("a QA runner that cannot serve it, handed over: %+v", e)
-	}
-	if _, err := s.Claim(ctx, "devbox", pipeline.ClaimRequest{Runner: "devbox", Agent: "a", RunnerStages: []pipeline.Stage{pipeline.QA, pipeline.Build},
-		Stages: []pipeline.Stage{pipeline.Build}}); err != nil {
-		t.Fatal(err)
+		t.Fatalf("handed over early: %+v", e)
 	}
 	clk.Advance(2 * time.Minute)
 	if err := s.Sweep(ctx); err != nil {
 		t.Fatal(err)
 	}
 	e := lastEvent(t, s, it.ID, pipeline.KindQAUnclaimed)
-	if e == nil {
-		t.Fatal("not handed over")
+	if e == nil || e.Data["qa_user"] != pipeline.QAOrchestrator {
+		t.Fatalf("not handed to the orchestrator: %+v", e)
 	}
 	d, err := s.GetItem(ctx, it.ID)
-	if err != nil || d.Item.QAUser != pipeline.QAUnclaimed || pipeline.QAClaimable(d.Item) || pipeline.QAUserReason(d.Item) != "no QA run took it in 6 h" {
+	if err != nil || d.Item.QAUser != pipeline.QAOrchestrator || pipeline.QAClaimable(d.Item) || d.Item.Question != "no QA run took it in 6 h; no runner offers the qa stage" {
 		t.Fatalf("item: %+v %v", d.Item, err)
+	}
+	if q := queued(t, s); q == nil || !slices.Contains(reasons(q.Triggers), pipeline.TriggerQAUnclaimed) {
+		t.Fatalf("no qa_unclaimed turn: %+v", q)
 	}
 	clk.Advance(pipeline.QAUnclaimedAfter + time.Minute)
 	if err := s.Sweep(ctx); err != nil {
@@ -264,5 +277,19 @@ func TestAutoQAUnclaimed(t *testing.T) {
 	}
 	if n := countEvents(t, s, pipeline.KindQAUnclaimed); n != 1 {
 		t.Fatalf("%d hand-overs, want 1", n)
+	}
+	// The orchestrator's retry, unclaimed again: the user's.
+	if _, err := s.OrchRetry(ctx, "orchestrator:t", it.ID, "a QA runner is coming back"); err != nil {
+		t.Fatal(err)
+	}
+	clk.Advance(pipeline.QAUnclaimedAfter + time.Minute)
+	if err := s.Sweep(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if e := lastEvent(t, s, it.ID, pipeline.KindQAUnclaimed); e == nil || e.Data["qa_user"] != pipeline.QAUnclaimed {
+		t.Fatalf("not the user's after the retry: %+v", e)
+	}
+	if d, _ := s.GetItem(ctx, it.ID); d.Item.QAUser != pipeline.QAUnclaimed {
+		t.Fatalf("item: %+v", d.Item)
 	}
 }

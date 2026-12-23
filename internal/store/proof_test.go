@@ -119,7 +119,7 @@ func TestProofFailedTwiceReopens(t *testing.T) {
 func TestProofManualAndWaitingStay(t *testing.T) {
 	s, _ := open(t)
 	ctx := context.Background()
-	it := proofQA(t, s, `[{"kind":"manual","look":"the QA column on a phone"},{"kind":"e2e","tests":["TestQA"]}]`)
+	it := proofQA(t, s, `[{"kind":"manual","look":"judgement: the QA column on a phone"},{"kind":"e2e","tests":["TestQA"]}]`)
 	if got := dueIDs(t, s); len(got) != 0 {
 		t.Fatalf("due = %v", got)
 	}
@@ -180,7 +180,7 @@ func TestProofSweep(t *testing.T) {
 	s, clk := open(t)
 	ctx := context.Background()
 	bare := toMerged(t, s, runner, nil, map[string]string{"needs_qa": "true"})
-	proved := proofQA(t, s, `[{"kind":"manual","look":"x"}]`)
+	proved := proofQA(t, s, `[{"kind":"manual","look":"judgement: x"}]`)
 	if err := s.OrchTick(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -215,7 +215,7 @@ func TestProofSweep(t *testing.T) {
 	if ev := lastEvent(t, s, bare.ID, "proof_set"); ev == nil || ev.Actor != "orchestrator:loop" || ev.Data["reason"] != "from the PR's test plan" {
 		t.Fatalf("proof_set event: %+v", ev)
 	}
-	if _, err := s.OrchProof(ctx, "orchestrator:loop", proved.ID, json.RawMessage(`[{"kind":"manual","look":"y"}]`), "again"); code(err) != pipeline.CodeWrongStage {
+	if _, err := s.OrchProof(ctx, "orchestrator:loop", proved.ID, json.RawMessage(`[{"kind":"manual","look":"judgement: y"}]`), "again"); code(err) != pipeline.CodeWrongStage {
 		t.Fatalf("a second proof: %v", err)
 	}
 	if _, err := s.OrchProof(ctx, "orchestrator:loop", bare.ID, json.RawMessage(`[{"kind":"what"}]`), "bad"); code(err) == "" {
@@ -229,11 +229,11 @@ func TestProofSweepAsksAgainForE2E(t *testing.T) {
 	s, clk := open(t)
 	ctx := context.Background()
 	bare := toMerged(t, s, runner, nil, map[string]string{"needs_qa": "true"})
-	built := proofQA(t, s, `[{"kind":"manual","look":"x"}]`)
+	built := proofQA(t, s, `[{"kind":"manual","look":"judgement: x"}]`)
 	if err := s.OrchTick(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.OrchProof(ctx, "orchestrator:loop", bare.ID, json.RawMessage(`[{"kind":"manual","look":"the schedules screen"}]`), "no test"); err != nil {
+	if _, err := s.OrchProof(ctx, "orchestrator:loop", bare.ID, json.RawMessage(`[{"kind":"manual","look":"judgement: the schedules screen"}]`), "no test"); err != nil {
 		t.Fatal(err)
 	}
 	cl := claimKinds(t, s, "o", pipeline.WorkOrchestrate)

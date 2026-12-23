@@ -25,7 +25,7 @@
     {"do": "deploy", "build": "main", "component": "loopd"},
     {"do": "expect", "stage": {"a": "qa"},
      "events": [{"item": "a", "kind": "deployed", "actor": "runner", "data": {"revision": "^[0-9a-f]{40}$", "merge_sha": "^[0-9a-f]{40}$"}, "count": 1}],
-     "messages": [{"thread": "a", "from": "bot", "text": "#[0-9]+ make the digest shorter: Deployed — waiting for your check\\. <https://github.com/sandbox/jarvis-loop/pull/101\\|sandbox/jarvis-loop#101> \\(merged as `[0-9a-f]{7}`\\) is running in the build `[0-9a-f]{7}`\\.\\nPress Verified when it works", "buttons": ["Verified", "Reopen"]}]},
+     "messages": [{"thread": "a", "from": "bot", "text": "#[0-9]+ make the digest shorter: Deployed — waiting for the QA agent\\. <https://github.com/sandbox/jarvis-loop/pull/101\\|sandbox/jarvis-loop#101> \\(merged as `[0-9a-f]{7}`\\) is running in the build `[0-9a-f]{7}`\\.\\nNo QA runner offers it right now", "buttons": ["Verified", "Reopen"]}]},
     {"do": "press", "item": "a", "button": "qa_verified", "as": "approver"}
   ],
   "expect": {

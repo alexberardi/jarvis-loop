@@ -29,20 +29,20 @@ func doneItem(t *testing.T, raw string) Item {
 func TestApplySetProofOnDone(t *testing.T) {
 	for _, c := range []struct{ raw, verify string }{
 		{`[{"kind":"command","run":"go test ./x"}]`, DoneProving},
-		{`[{"kind":"usage","event":"claimed"},{"kind":"manual","look":"x"}]`, DoneProving},
+		{`[{"kind":"usage","event":"claimed"},{"kind":"manual","look":"judgement: x"}]`, DoneProving},
 		{`[{"kind":"pi","run":"uptime"}]`, DoneWaiting},
-		{`[{"kind":"e2e","tests":["TestA"]},{"kind":"manual","look":"x"}]`, DoneWaiting},
-		{`[{"kind":"manual","look":"the board on a phone"}]`, DoneNeedsYou},
+		{`[{"kind":"e2e","tests":["TestA"]},{"kind":"manual","look":"judgement: x"}]`, DoneWaiting},
+		{`[{"kind":"manual","look":"judgement: the board on a phone"}]`, DoneNeedsYou},
 	} {
 		it := doneItem(t, c.raw)
 		if it.Stage != Done || it.Verify != c.verify {
 			t.Errorf("%s: stage %s verify %s, want done %s", c.raw, it.Stage, it.Verify, c.verify)
 		}
 	}
-	p, _ := ParseProof(`[{"kind":"manual","look":"x"}]`, ProofBySweep)
+	p, _ := ParseProof(`[{"kind":"manual","look":"judgement: x"}]`, ProofBySweep)
 	for name, it := range map[string]Item{
 		"already verified": {Stage: Done, Verify: DoneVerified},
-		"has a proof":      doneItem(t, `[{"kind":"manual","look":"x"}]`),
+		"has a proof":      doneItem(t, `[{"kind":"manual","look":"judgement: x"}]`),
 		"not done":         {Stage: Build},
 	} {
 		if _, err := ApplySetProof(it, p); err == nil {
@@ -87,7 +87,7 @@ func TestApplyProofCheckedOnDone(t *testing.T) {
 			KindDoneProofChecked, DoneProving, false},
 		{"two failures: failed, stays done", raw, 1, []CheckResult{{Check: 1, State: CheckFailed, Evidence: "exit 1: FAIL"}}, nil,
 			KindDoneFailed, DoneFailed, true},
-		{"automatic passed, manual left: needs you", `[{"kind":"command","run":"true"},{"kind":"manual","look":"x"}]`, 0,
+		{"automatic passed, manual left: needs you", `[{"kind":"command","run":"true"},{"kind":"manual","look":"judgement: x"}]`, 0,
 			[]CheckResult{{Check: 0, State: CheckPassed}}, nil, KindDoneProofChecked, DoneNeedsYou, true},
 		{"pi left: waiting", `[{"kind":"command","run":"true"},{"kind":"pi","run":"uptime"}]`, 0,
 			[]CheckResult{{Check: 0, State: CheckPassed}}, nil, KindDoneProofChecked, DoneWaiting, true},
@@ -138,7 +138,7 @@ func TestDoneVerifyAtTheTransitions(t *testing.T) {
 		t.Fatalf("reopened: %s %v", tr.Item.Verify, err)
 	}
 	// The user's check of a done item the sweep could not prove: verified, still done.
-	tr, err = ApplyVerified(doneItem(t, `[{"kind":"manual","look":"x"}]`), "looks right")
+	tr, err = ApplyVerified(doneItem(t, `[{"kind":"manual","look":"judgement: x"}]`), "looks right")
 	if err != nil || tr.Kind != "verified" || tr.From != Done || tr.To != Done || tr.Item.Verify != DoneVerified {
 		t.Fatalf("done verified by the user: %+v %v", tr, err)
 	}

@@ -66,15 +66,22 @@ unsure, stop and ask (outcome `question`) instead of guessing.
    failure sends the item back to you with their output. Dependencies the repo's setup installs
    (`node_modules`, `.venv`) are already in the worktree.
    State a **proof** in it (`proof`, contract below): how the loop can tell, once merged, that the
-   change works in real use (a loopd event, a command on main, the test Pi, E2E tests), and what
-   only the user can judge. An item that waits in qa is verified or reopened by it. For an app
-   change (jarvis-server's `web/admin/`, jarvis-node-mobile), read jarvis-server's
+   change works in real use (a loopd event, a command on main, the test Pi, E2E tests). An item
+   that waits in qa is verified or reopened by it, and an independent QA agent checks every merged
+   item on screen too (screenshots, video, the E2E suite, Maestro flows, the harness, logs). For an
+   app change (jarvis-server's `web/admin/`, jarvis-node-mobile), read jarvis-server's
    `e2e/coverage.json`: the specs and flows of the routes and screens you changed go in one `e2e`
    check, with the paths as coverage.json writes them (the next regression run decides it); a change
-   that touches no covered page or screen gets a `manual` check whose `look` says why.
+   that touches no covered page or screen is the QA agent's to check on screen: say in the PR body
+   what it should look at. **`manual` is only for what an agent cannot replicate**, and its `look`
+   starts with why: `physical_device:` (real hardware in a room), `by_ear:` (how it sounds),
+   `real_account:` (the user's own third-party account), `payment:` (real money) or `judgement:` (a
+   product taste call), e.g. `"by_ear: the reply's voice on the kitchen node sounds natural"`.
+   loopd refuses any other look: a page, a screen or a log is never `manual`.
    **When the ask describes something the user does** (install an MLX model from the Models page,
-   ask the node a question), the proof names that path: an `e2e` check of that flow, or a `manual`
-   check whose `look` is that path. Unit tests alone do not prove a user-visible ask.
+   ask the node a question), the proof names that path: an `e2e` check of that flow, or, when only
+   a person can do it, a `manual` check whose `look` is that path with its why. Unit tests alone do
+   not prove a user-visible ask.
 8. **Do the whole ask, or say what is left.** Go through the ask's numbered steps (or its
    sentences, if it has no numbers) before you finish: each is done in this PR or out of scope
    with a reason in the PR body. A PR that says "part N of M" (N<M) does not merge: land sends it

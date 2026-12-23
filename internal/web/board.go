@@ -833,7 +833,8 @@ func boardViewVerify(items []store.BoardItem, plans []store.PlanRow, now time.Ti
 				c.Label = it.Display
 			}
 			if it.Display == "qa" {
-				c.Label, c.Reason = pipeline.QAGroup(it.Proof, it.AwaitingDeploy)
+				c.Label, c.Reason = pipeline.QAStanding(pipeline.Item{Stage: pipeline.QA, Proof: it.Proof, AwaitingDeploy: it.AwaitingDeploy,
+					QAUser: it.QAUser, QAAttempts: it.QAAttempts, MergeSHA: it.MergeSHA, Question: it.Question})
 			}
 			if it.Display == "done" && it.Verify != "" {
 				c.Label, c.Reason = "done · "+it.Verify, it.VerifyReason
@@ -841,7 +842,7 @@ func boardViewVerify(items []store.BoardItem, plans []store.PlanRow, now time.Ti
 			col.Cards = append(col.Cards, c)
 		}
 		if l.name == "QA" && len(col.Cards) > 0 {
-			// In the column's groups: waiting for a proof, needs you, failed.
+			// In the column's groups (pipeline.QAGroups).
 			slices.SortStableFunc(col.Cards, func(a, b card) int {
 				return slices.Index(pipeline.QAGroups, a.Label) - slices.Index(pipeline.QAGroups, b.Label)
 			})
@@ -949,11 +950,8 @@ func itemView(d store.Detail, channel, ts string, now time.Time, slackBase strin
 		v.Reason = it.HoldReason
 	}
 	if it.Stage == pipeline.QA {
-		g, why := pipeline.QAGroup(it.Proof, it.AwaitingDeploy)
+		g, why := pipeline.QAStanding(it)
 		v.Reason = g + ": " + why
-		if r := pipeline.QAUserReason(it); r != "" {
-			v.Reason = r
-		}
 	}
 	if d.Lease != nil {
 		v.ClaimedBy = d.Lease.Runner + "/" + d.Lease.Agent

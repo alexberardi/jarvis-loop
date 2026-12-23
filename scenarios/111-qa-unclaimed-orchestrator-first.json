@@ -1,0 +1,50 @@
+{
+  "name": "qa-unclaimed-orchestrator-first",
+  "about": "#41: an unclaimed qa item is a process issue, not the user's. No runner offers the qa stage. a merges into qa: its merge line does not ping the approver and says the orchestrator looks before the user is asked. At 5h59m nothing happens; past 6 h loopd hands it to the orchestrator (qa_unclaimed, with why: no runner offers the qa stage), and the thread says so without a ping. The orchestrator retries it once; 6 h later it is still unclaimed, and only then is the user pinged, with the reason and the Verified / Reopen buttons.",
+  "stages": ["build", "review", "land", "orchestrate"],
+  "steps": [
+    {"do": "add", "item": "a", "title": "Show the pairing code larger"},
+    {"do": "command", "as": "approver", "text": "qa 1"},
+    {"do": "triage", "item": "a"},
+    {"do": "script", "item": "a", "proof": [{"kind": "manual", "look": "physical_device: the code on the kitchen node's screen"}]},
+    {"do": "script", "for": "orchestrate", "play": "react"},
+    {"do": "ci", "main": {"ci": "pass"}},
+    {"do": "runner", "claims": "a"},
+    {"do": "runner_idle"},
+    {"do": "ci", "item": "a", "checks": {"check": "pass"}},
+    {"do": "runner", "claims": "a"},
+    {"do": "runner_idle"},
+    {"do": "runner", "claims": "a"},
+    {"do": "runner_idle"},
+    {"do": "expect", "stage": {"a": "qa"},
+     "messages": [{"thread": "a", "from": "bot", "text": "^#1 Show the pairing code larger: Merged — waiting for the QA agent\\. [\\s\\S]*\\nThe QA agent also checks: physical_device: the code on the kitchen node's screen\\.\\nNo QA runner offers it right now; if no QA run takes it in 6 h, the orchestrator looks at it before you are asked; Verified and Reopen still work by hand\\.", "buttons": ["Verified", "Reopen"]}]},
+
+    {"do": "clock", "advance": "5h59m"},
+    {"do": "runner", "claims": "orchestrator"},
+    {"do": "runner_idle"},
+    {"do": "expect", "no_events": [{"item": "a", "kind": "qa_unclaimed"}, {"item": "a", "kind": "qa_retried"}]},
+    {"do": "clock", "advance": "2m"},
+    {"do": "runner", "claims": "orchestrator"},
+    {"do": "runner_idle"},
+    {"do": "expect", "stage": {"a": "qa"},
+     "events": [{"item": "a", "kind": "qa_unclaimed", "actor": "loopd", "data": {"qa_user": "^orchestrator$", "error": "^no QA run took it in 6 h; no runner offers the qa stage$"}, "count": 1}],
+     "messages": [{"thread": "a", "from": "bot", "text": "^QA process issue: no QA run took it in 6 h; no runner offers the qa stage\\. The orchestrator looks at it before you\\.$"}]},
+    {"do": "expect", "stage": {"a": "qa"},
+     "events": [{"item": "a", "kind": "qa_retried", "actor": "orchestrator", "count": 1}]},
+
+    {"do": "clock", "advance": "6h1m"},
+    {"do": "runner", "claims": "orchestrator"},
+    {"do": "runner_idle"},
+    {"do": "expect", "stage": {"a": "qa"},
+     "events": [{"item": "a", "kind": "qa_unclaimed", "data": {"qa_user": "^unclaimed$"}, "count": 1}],
+     "messages": [{"thread": "a", "from": "bot", "text": "^<@[A-Z0-9]+> #1 Show the pairing code larger: no QA run took it in 6 h; no runner offers the qa stage, again after the orchestrator's retry, so it needs your check: Verified or Reopen\\.$", "buttons": ["Verified", "Reopen"]}]}
+  ],
+  "expect": {
+    "stage": {"a": "qa"},
+    "events": [
+      {"item": "a", "kind": "qa_unclaimed", "count": 2},
+      {"item": "a", "kind": "qa_retried", "count": 1}
+    ],
+    "no_messages": [{"thread": "a", "text": "<@[A-Z0-9]+>.*(Merged|QA process issue)"}]
+  }
+}

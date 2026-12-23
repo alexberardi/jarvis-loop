@@ -810,3 +810,39 @@ func TestBoardGoals(t *testing.T) {
 		t.Errorf("item with no goal: %d", resp.StatusCode)
 	}
 }
+
+// A qa item the QA agent can still take, or that waits for the orchestrator, is not the user's
+// yet (#41): the board says who checks it next; "needs you" only once an agent tried.
+func TestBoardQAAgentFirst(t *testing.T) {
+	manual := func() *pipeline.Proof {
+		return &pipeline.Proof{By: "build", Checks: []pipeline.ProofCheck{{Kind: "manual", Look: "by_ear: the alarm tone", State: "manual"}}}
+	}
+	qa := func(id int64, b store.BoardItem) store.BoardItem {
+		b.BoardRow = store.BoardRow{ID: id, Title: "QA item", Priority: "P2", Stage: "qa", Display: "qa", CreatedAt: now}
+		b.UpdatedAt, b.MergeSHA = now, "abc1234"
+		return b
+	}
+	items := []store.BoardItem{
+		qa(1, store.BoardItem{Proof: manual()}),
+		qa(2, store.BoardItem{}),
+		qa(3, store.BoardItem{Proof: manual(), QAUser: pipeline.QAOrchestrator, QAAttempts: 2, Question: "emulator unreachable"}),
+		qa(4, store.BoardItem{Proof: manual(), QAUser: "by_ear", Question: "the tone needs a listen"}),
+		qa(5, store.BoardItem{QAUser: pipeline.QAUnclaimed, Question: "no QA run took it in 6 h"}),
+	}
+	var lines []string
+	for _, c := range boardView(items, nil, now, false, "").Columns {
+		if c.Name == "QA" {
+			for _, cd := range c.Cards {
+				lines = append(lines, fmt.Sprintf("#%d %s: %s", cd.ID, cd.Label, cd.Reason))
+			}
+		}
+	}
+	want := "#1 waiting for the QA agent: the QA agent checks it first: look at by_ear: the alarm tone|" +
+		"#2 waiting for the QA agent: the QA agent checks it first (no proof)|" +
+		"#3 waiting for the orchestrator: QA could not reach a verdict; the orchestrator retries it or asks you: emulator unreachable|" +
+		"#4 needs you: QA agent: needs you (by ear): the tone needs a listen|" +
+		"#5 needs you: no QA run took it in 6 h"
+	if got := strings.Join(lines, "|"); got != want {
+		t.Errorf("QA cards:\n%s\nwant\n%s", got, want)
+	}
+}

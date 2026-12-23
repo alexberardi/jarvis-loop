@@ -195,6 +195,17 @@ func qaBrief(it Item, r RunInfo) string {
 	default:
 		b.WriteString("- **QA target: none through the runner** (this repo has no harness). Check what you can in your own sandbox (its tests, its CLI); an MP4 is then optional, the test output is the evidence.\n")
 	}
+	// #41: the proof's manual looks are the QA agent's to check first, not the user's.
+	if looks := it.Proof.Looks(); len(looks) > 0 {
+		b.WriteString("- **The proof's manual looks, yours to check first** (each starts with why the builder thought only a person could): ")
+		for i, l := range looks {
+			if i > 0 {
+				b.WriteString("; ")
+			}
+			fmt.Fprintf(&b, "`%s`", strings.ReplaceAll(l, "`", "'"))
+		}
+		b.WriteString(". Check each on screen, on video or in the logs; leave one to the user (`needs_user`) only when you could not check it and it really is in its category.\n")
+	}
 	return b.String()
 }
 

@@ -223,6 +223,9 @@ func ParseProof(raw, by string) (*Proof, error) {
 			if look == "" || strings.ContainsAny(look, "\r\n") || utf8.RuneCountInString(look) > maxProofLook {
 				return bad("check %d (manual): look must be one line of 1 to %d characters", n, maxProofLook)
 			}
+			if cat, _, ok := strings.Cut(look, ":"); !ok || !slices.Contains(QAUserCategories, strings.TrimSpace(cat)) {
+				return bad("check %d (manual): look must start with why only a person can check it: one of %s and a colon (\"by_ear: the reply sounds natural\"); a screen, a log or a test is the QA agent's to check", n, strings.Join(QAUserCategories, ", "))
+			}
 			c.Look, c.State = look, CheckManual
 		}
 		p.Checks = append(p.Checks, c)
@@ -616,12 +619,14 @@ func firstLine(s string) string {
 // The QA column's groups (the board), in its order.
 const (
 	QAWaiting  = "waiting for a proof"
+	QAAgent    = "waiting for the QA agent"
+	QAOrch     = "waiting for the orchestrator"
 	QANeedsYou = "needs you"
 	QAFailed   = "failed"
 )
 
 // QAGroups are the QA column's groups in order.
-var QAGroups = []string{QAWaiting, QANeedsYou, QAFailed}
+var QAGroups = []string{QAWaiting, QAAgent, QAOrch, QANeedsYou, QAFailed}
 
 // QAGroup is where a qa item stands for the board, and the line that says why: waiting for a proof
 // (its deploy, or which automatic, pi or e2e checks), needs you (what to look at; an item without
@@ -645,7 +650,27 @@ func QAGroup(p *Proof, awaitingDeploy bool) (group, detail string) {
 	case st == CheckManual:
 		return QANeedsYou, "look at " + strings.Join(p.Looks(), "; ")
 	case awaitingDeploy:
-		return QAWaiting, "waits for the deploy, then your check (no proof)"
+		return QAWaiting, "waits for the deploy, then a check (no proof)"
 	}
 	return QANeedsYou, "no proof: your check"
+}
+
+// QAStanding is QAGroup for a qa item with automated QA (#41): what would be the user's waits for
+// the QA agent while it can take the item, or for the orchestrator after it gave up or went
+// unclaimed; it is the user's ("needs you") only once an agent tried, saying why.
+func QAStanding(it Item) (group, detail string) {
+	g, why := QAGroup(it.Proof, it.AwaitingDeploy)
+	switch {
+	case g != QANeedsYou:
+		return g, why
+	case it.QAUser == QAOrchestrator:
+		return QAOrch, QAUserReason(it)
+	case QAClaimable(it) && it.Proof.Status() == CheckManual:
+		return QAAgent, "the QA agent checks it first: " + why
+	case QAClaimable(it):
+		return QAAgent, "the QA agent checks it first (no proof)"
+	case it.QAUser != "":
+		return g, QAUserReason(it)
+	}
+	return g, why
 }

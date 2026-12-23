@@ -1,0 +1,56 @@
+{
+  "name": "qa-gave-up-orchestrator-first",
+  "about": "#41: the user is QA's last resort. a's proof has one manual look (by_ear:); the merge line does not ping the approver, and the QA brief lists the look as the agent's to check first. Both QA runs fail without a verdict: the item goes to the orchestrator (qa_gave_up), not the user, and its thread says so without a ping. The orchestrator's turn retries it (one more QA run, qa_retried); that run fails too, and only then is the user pinged, with the reason and the Verified / Reopen buttons. Nothing claims it again; the approver's Verified makes it done.",
+  "stages": ["build", "review", "land", "qa", "orchestrate"],
+  "steps": [
+    {"do": "add", "item": "a", "title": "Make the chime louder"},
+    {"do": "command", "as": "approver", "text": "qa 1"},
+    {"do": "triage", "item": "a"},
+    {"do": "script", "item": "a", "proof": [{"kind": "manual", "look": "by_ear: the chime is loud enough across the kitchen"}]},
+    {"do": "script", "item": "a", "for": "qa", "play": "qa_bad_category"},
+    {"do": "script", "for": "orchestrate", "play": "react"},
+    {"do": "ci", "main": {"ci": "pass"}},
+    {"do": "runner", "claims": "a"},
+    {"do": "runner_idle"},
+    {"do": "ci", "item": "a", "checks": {"check": "pass"}},
+    {"do": "runner", "claims": "a"},
+    {"do": "runner_idle"},
+    {"do": "runner", "claims": "a"},
+    {"do": "runner_idle"},
+    {"do": "expect", "stage": {"a": "qa"},
+     "messages": [{"thread": "a", "from": "bot", "text": "^#1 Make the chime louder: Merged — the QA agent checks it\\. .*\\nThe QA agent also checks: by_ear: the chime is loud enough across the kitchen\\.\\nIt records the check on video and marks it verified, reopens it, or asks you only for what it cannot check, saying why; Verified and Reopen still work by hand\\.", "buttons": ["Verified", "Reopen"]}]},
+
+    {"do": "runner", "claims": "a"},
+    {"do": "runner_idle"},
+    {"do": "runner", "claims": "a"},
+    {"do": "runner_idle"},
+    {"do": "expect", "stage": {"a": "qa"},
+     "events": [{"item": "a", "kind": "qa_failed", "data": {"gave_up": "^true$", "qa_user": "^orchestrator$"}, "count": 1}],
+     "messages": [{"thread": "a", "from": "bot", "text": "^The QA agent gave up after 2 attempts \\(.*category must be one of.*\\)\\. The orchestrator looks at it before you: one more QA run, or it asks you, saying why\\.$"}],
+     "run_files": [{"item": "a", "stage": "qa", "file": "brief.md", "text": "yours to check first[^\\n]*`by_ear: the chime is loud enough across the kitchen`"}]},
+
+    {"do": "runner", "claims": "orchestrator"},
+    {"do": "runner_idle"},
+    {"do": "expect", "stage": {"a": "qa"},
+     "events": [{"item": "a", "kind": "qa_retried", "actor": "orchestrator", "count": 1}],
+     "messages": [{"thread": "a", "from": "bot", "text": "^Orchestrator: gave it one more QA run \\(its last before you\\) — a runner error: retry with the backoff\\.$"}]},
+
+    {"do": "runner", "claims": "a"},
+    {"do": "runner_idle"},
+    {"do": "expect", "stage": {"a": "qa"},
+     "events": [{"item": "a", "kind": "qa_failed", "data": {"gave_up": "^true$", "qa_user": "^attempts$"}, "count": 1}],
+     "messages": [{"thread": "a", "from": "bot", "text": "^<@[A-Z0-9]+> #1 Make the chime louder: the QA agent gave up again after the orchestrator's retry \\(.*category must be one of.*\\), so it needs your check: Verified or Reopen\\.$", "buttons": ["Verified", "Reopen"]}]},
+    {"do": "runner", "claims": "none"},
+    {"do": "press", "item": "a", "button": "qa_verified", "as": "approver"}
+  ],
+  "expect": {
+    "stage": {"a": "done"},
+    "agent_runs": {"qa": 3},
+    "events": [
+      {"item": "a", "kind": "qa_failed", "count": 3},
+      {"item": "a", "kind": "qa_retried", "count": 1},
+      {"item": "a", "kind": "verified", "actor": "approver", "count": 1}
+    ],
+    "no_messages": [{"thread": "a", "text": "<@[A-Z0-9]+>.*(Merged|gave up after 2 attempts)"}]
+  }
+}

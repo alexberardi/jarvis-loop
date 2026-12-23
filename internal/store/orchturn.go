@@ -236,12 +236,19 @@ func clipText(s string, n int) string {
 }
 
 // orchHook queues a trigger for an item event that is one: an entry into needs_you, an expired
-// lease, a merge to the loop's own repo. s.event calls it for every event it writes.
+// lease, a merge to the loop's own repo, a qa item left to the orchestrator. s.event calls it for every event it writes.
 func (s *Store) orchHook(tx *sql.Tx, e Event) error {
 	if e.ItemID == 0 {
 		return nil
 	}
 	reason := pipeline.OrchTriggerFor(e.Kind, pipeline.Stage(e.From), pipeline.Stage(e.To), pipeline.Outcome(e.Outcome))
+	if e.Data["qa_user"] == pipeline.QAOrchestrator {
+		// #41: QA gave up, or no QA run took it: the orchestrator looks before the user.
+		reason = pipeline.TriggerQAGaveUp
+		if e.Kind == pipeline.KindQAUnclaimed {
+			reason = pipeline.TriggerQAUnclaimed
+		}
+	}
 	if reason == "" && e.Outcome == string(pipeline.Merged) {
 		var repo string
 		if err := tx.QueryRow(`SELECT repo FROM items WHERE id = ?`, e.ItemID).Scan(&repo); err != nil {

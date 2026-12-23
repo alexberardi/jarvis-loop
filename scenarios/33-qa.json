@@ -1,6 +1,6 @@
 {
   "name": "qa",
-  "about": "The QA lane, after merge and opt-in (docs/decisions/2026-10-15-qa.md). a: the user marks it with /loop qa before it lands; land merges it and it waits in qa (nothing claims it), with 'Merged — waiting for your check' and Verified / Reopen buttons. Someone else's Reopen is refused; a reply before Reopen is not taken; the approver's Reopen asks for the words, and the next reply files a P2 item linked to a, and a is done. b: the mobile repo has qa: true, so land sends needs_qa and b waits in qa without anyone marking it; Verified moves it to done.",
+  "about": "The QA lane, after merge and opt-in (docs/decisions/2026-10-15-qa.md). a: the user marks it with /loop qa before it lands; land merges it and it waits in qa (nothing claims it), with 'Merged — waiting for the QA agent' and Verified / Reopen buttons. Someone else's Reopen is refused; a reply before Reopen is not taken; the approver's Reopen asks for the words, and the next reply files a P2 item linked to a, and a is done. b: the mobile repo has qa: true, so land sends needs_qa and b waits in qa without anyone marking it; Verified moves it to done.",
   "stages": ["build", "review", "land"],
   "steps": [
     {"do": "add", "item": "a", "title": "Show the pairing code larger"},
@@ -16,7 +16,7 @@
     {"do": "runner", "claims": "a"},
     {"do": "runner_idle"},
     {"do": "expect", "stage": {"a": "qa"}, "leased": {"a": false}, "pr": {"a": {"state": "MERGED", "merge_calls": 1}},
-     "messages": [{"thread": "a", "from": "bot", "text": "Merged — waiting for your check\\. <https://github.com/sandbox/demo/pull/101\\|sandbox/demo#101> merged as `[0-9a-f]{7}`; watching main's CI\\.", "buttons": ["Verified", "Reopen"]}]},
+     "messages": [{"thread": "a", "from": "bot", "text": "Merged — waiting for the QA agent\\. <https://github.com/sandbox/demo/pull/101\\|sandbox/demo#101> merged as `[0-9a-f]{7}`; watching main's CI\\.", "buttons": ["Verified", "Reopen"]}]},
     {"do": "runner", "claims": "none"},
     {"do": "add", "item": "b", "via": "slack", "title": "mobile item", "text": "[mobile] make the chime louder"},
     {"do": "triage", "item": "b"},
@@ -29,7 +29,7 @@
     {"do": "runner_idle"},
     {"do": "expect", "stage": {"b": "qa"}, "pr": {"b": {"state": "MERGED"}},
      "events": [{"item": "b", "kind": "advanced", "outcome": "merged", "data": {"needs_qa": "^true$"}, "count": 1}],
-     "messages": [{"thread": "b", "from": "bot", "text": "Merged — waiting for your check", "buttons": ["Verified", "Reopen"]}]},
+     "messages": [{"thread": "b", "from": "bot", "text": "Merged — waiting for the QA agent", "buttons": ["Verified", "Reopen"]}]},
     {"do": "press", "item": "b", "button": "qa_verified", "as": "approver"},
     {"do": "press", "item": "a", "button": "qa_reopen", "as": "other"},
     {"do": "expect", "stage": {"a": "qa"}, "events": [{"item": "a", "kind": "refused", "actor": "other", "data": {"action": "^qa_reopen$"}, "count": 1}]},

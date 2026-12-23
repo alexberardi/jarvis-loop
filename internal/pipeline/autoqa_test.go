@@ -27,7 +27,9 @@ func TestQAClaimEligibility(t *testing.T) {
 		{"runner without the qa stage", qaItem(nil), ClaimRequest{Agent: "a"}, nil, false},
 		{"needs the emulator, offered", qaItem(func(it *Item) { it.Resources = []string{"emulator"} }), ClaimRequest{Agent: "a", Stages: []Stage{QA}, Capabilities: []string{"emulator"}}, nil, true},
 		{"needs the emulator, not offered", qaItem(func(it *Item) { it.Resources = []string{"emulator"} }), qa, nil, false},
-		{"attempts used", qaItem(func(it *Item) { it.QAAttempts = MaxQAAttempts }), qa, nil, false},
+		{"attempts used", qaItem(func(it *Item) { it.QAAttempts = MaxQAAttempts; it.QAUser = QAOrchestrator }), qa, nil, false},
+		{"the orchestrator's retry", qaItem(func(it *Item) { it.QAAttempts = MaxQAAttempts }), qa, nil, true},
+		{"the orchestrator's retry used", qaItem(func(it *Item) { it.QAAttempts = MaxQAAttempts + 1 }), qa, nil, false},
 		{"left to the user", qaItem(func(it *Item) { it.QAUser = "by_ear" }), qa, nil, false},
 		{"awaiting deploy", qaItem(func(it *Item) { it.AwaitingDeploy = true }), qa, nil, false},
 		{"not merged", qaItem(func(it *Item) { it.MergeSHA = "" }), qa, nil, false},
@@ -66,7 +68,8 @@ func TestApplyQA(t *testing.T) {
 		{"needs_user, bad category", qaItem(nil), adv(QANeedsUser, 1, "summary", "s", "category", "manual", "reason", "r"), CodeInvalidField, "", ""},
 		{"needs_user, no reason", qaItem(nil), adv(QANeedsUser, 1, "summary", "s", "category", "payment"), CodeMissingField, "", ""},
 		{"failed, attempts left", qaItem(func(it *Item) { it.QAAttempts = 1 }), adv(Failed, 0, "error", "boom"), "", QA, ""},
-		{"failed, last attempt", qaItem(func(it *Item) { it.QAAttempts = 2 }), adv(Failed, 0, "error", "boom"), "", QA, QAGaveUp},
+		{"failed, last attempt: the orchestrator's", qaItem(func(it *Item) { it.QAAttempts = 2 }), adv(Failed, 0, "error", "boom"), "", QA, QAOrchestrator},
+		{"failed after the orchestrator's retry: the user's", qaItem(func(it *Item) { it.QAAttempts = 3 }), adv(Failed, 0, "error", "boom"), "", QA, QAGaveUp},
 		{"not qa", qaItem(func(it *Item) { it.Stage = Done }), adv(QAPassed, 1, "summary", "ok"), CodeWrongStage, "", ""},
 		{"a build outcome", qaItem(nil), adv(PROpened, 1), CodeUnknownOutcome, "", ""},
 	} {
@@ -89,5 +92,43 @@ func TestApplyQA(t *testing.T) {
 	}
 	if tr, _ := ApplyQA(qaItem(func(it *Item) { it.QAAttempts = 1 }), adv(UsageLimit, 0, "error", "limit")); tr.Item.QAAttempts != 0 || !tr.UsagePause {
 		t.Fatalf("usage limit %+v", tr)
+	}
+}
+
+// #41: a QA that gave up or went unclaimed goes to the orchestrator first; its one retry gives one
+// more run, and only what fails after it is the user's.
+func TestQAOrchestratorFirst(t *testing.T) {
+	gave := QARunFailed(qaItem(func(it *Item) { it.QAAttempts = MaxQAAttempts }), "emulator down")
+	if gave.Item.QAUser != QAOrchestrator || gave.Data["qa_user"] != QAOrchestrator || gave.Data["gave_up"] != true {
+		t.Fatalf("gave up: %+v %v", gave.Item, gave.Data)
+	}
+	if QAClaimable(gave.Item) {
+		t.Fatal("an item waiting for the orchestrator is not claimable")
+	}
+	if _, err := OrchQARetry(qaItem(nil), "r"); err == nil {
+		t.Fatal("retry of a qa item that does not wait for the orchestrator")
+	}
+	re, err := OrchQARetry(gave.Item, "the emulator is back")
+	if err != nil || re.Kind != KindQARetried || !QAClaimable(re.Item) || re.Item.QAUser != "" || !QAOrchRetried(re.Item) {
+		t.Fatalf("retry: %+v %v", re, err)
+	}
+	re.Item.QAAttempts++ // the retried run's claim
+	if again := QARunFailed(re.Item, "boom"); again.Item.QAUser != QAGaveUp {
+		t.Fatalf("a failure after the retry is the user's: %+v", again.Item)
+	}
+	if _, err := OrchQARetry(QARunFailed(re.Item, "boom").Item, "r"); err == nil {
+		t.Fatal("a second retry")
+	}
+
+	un := QAUnclaimedTo(qaItem(nil), "no QA run took it in 6 h")
+	if un.Item.QAUser != QAOrchestrator || un.Kind != KindQAUnclaimed || un.Data["qa_user"] != QAOrchestrator {
+		t.Fatalf("unclaimed: %+v", un)
+	}
+	re, _ = OrchQARetry(un.Item, "r")
+	if again := QAUnclaimedTo(re.Item, "again"); again.Item.QAUser != QAUnclaimed {
+		t.Fatalf("unclaimed after the retry is the user's: %+v", again.Item)
+	}
+	if r := QAUserReason(gave.Item); !strings.Contains(r, "orchestrator") {
+		t.Fatalf("reason %q", r)
 	}
 }

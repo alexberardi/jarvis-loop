@@ -30,10 +30,14 @@ func TestAutoQALines(t *testing.T) {
 			"<@" + Approver + "> #7 Repeat alarms: QA needs you (by ear): loudness. The agent checked: it plays. Verified or Reopen when you have looked.", true},
 		{"failed", "", ev(pipeline.KindQAFailed, "", map[string]any{"error": "harness down", "gave_up": false}),
 			"QA run failed (harness down); the QA agent tries once more.", false},
-		{"unclaimed", "", ev(pipeline.KindQAUnclaimed, "", map[string]any{"error": "no QA run took it in 6 h"}),
-			"<@" + Approver + "> #7 Repeat alarms: no QA run took it in 6 h, so it waits for your check: Verified or Reopen.", true},
-		{"gave up", "", ev(pipeline.KindQAFailed, "", map[string]any{"error": "harness down", "gave_up": true}),
-			"<@" + Approver + "> #7 Repeat alarms: the QA agent gave up after 2 attempts (harness down). It waits for your check: Verified or Reopen.", true},
+		{"unclaimed: the orchestrator's", "", ev(pipeline.KindQAUnclaimed, "", map[string]any{"error": "no QA run took it in 6 h", "qa_user": pipeline.QAOrchestrator}),
+			"QA process issue: no QA run took it in 6 h. The orchestrator looks at it before you.", false},
+		{"unclaimed after the retry: the user's", "", ev(pipeline.KindQAUnclaimed, "", map[string]any{"error": "no QA run took it in 6 h", "qa_user": pipeline.QAUnclaimed}),
+			"<@" + Approver + "> #7 Repeat alarms: no QA run took it in 6 h, again after the orchestrator's retry, so it needs your check: Verified or Reopen.", true},
+		{"gave up: the orchestrator's", "", ev(pipeline.KindQAFailed, "", map[string]any{"error": "harness down", "gave_up": true, "qa_user": pipeline.QAOrchestrator}),
+			"The QA agent gave up after 2 attempts (harness down). The orchestrator looks at it before you: one more QA run, or it asks you, saying why.", false},
+		{"gave up after the retry: the user's", "", ev(pipeline.KindQAFailed, "", map[string]any{"error": "harness down", "gave_up": true, "qa_user": pipeline.QAGaveUp}),
+			"<@" + Approver + "> #7 Repeat alarms: the QA agent gave up again after the orchestrator's retry (harness down), so it needs your check: Verified or Reopen.", true},
 	} {
 		e.b.c.LinkBase = c.link
 		m, ok := e.b.autoQAMessage(c.e, d)

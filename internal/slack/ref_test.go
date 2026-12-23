@@ -63,7 +63,7 @@ func TestPingsNameTheItem(t *testing.T) {
 		id := e.add(pantry)
 		e.toQA(id)
 		cs := only(t, e.calls(), "chat.postMessage")
-		want(t, cs[len(cs)-1], fmt.Sprintf("<@%s> #%d Fix the pantry list &lt;script&gt;: Merged — waiting for your check", Approver, id))
+		want(t, cs[len(cs)-1], fmt.Sprintf("#%d Fix the pantry list &lt;script&gt;: Merged — waiting for the QA agent", id))
 	})
 	t.Run("usage limit", func(t *testing.T) {
 		e := newBotEnv(t)

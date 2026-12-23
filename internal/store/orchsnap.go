@@ -28,6 +28,9 @@ type OrchSnapItem struct {
 	// AgeInStage is how long since the item last changed (seconds).
 	AgeInStage int64  `json:"age_in_stage_seconds"`
 	Question   string `json:"question,omitempty"`
+	// QAUser and QAAttempts are a qa item's automated QA (#41): "orchestrator" waits for your look.
+	QAUser     string `json:"qa_user,omitempty"`
+	QAAttempts int    `json:"qa_attempts,omitempty"`
 	HoldReason string `json:"hold_reason,omitempty"`
 	PR         int    `json:"pr,omitempty"`
 	HeadSHA    string `json:"head_sha,omitempty"`
@@ -272,7 +275,7 @@ func (s *Store) OrchSnapshot(ctx context.Context) (OrchSnapshot, error) {
 		}
 		snap.Items = append(snap.Items, OrchSnapItem{Unmoved: still, ID: it.ID, Title: it.Title, Repo: it.Repo, Priority: it.Priority, Stage: string(it.Stage),
 			Leased: leased[it.ID], DependsOn: it.DependsOn, WaitingOn: waitingOn(it, deps), BounceCount: it.BounceCount,
-			AgeInStage: int64(now.Sub(it.UpdatedAt) / time.Second), Question: it.Question, HoldReason: it.HoldReason, PR: it.PR, HeadSHA: it.HeadSHA, Resources: it.Resources,
+			AgeInStage: int64(now.Sub(it.UpdatedAt) / time.Second), Question: it.Question, QAUser: it.QAUser, QAAttempts: it.QAAttempts, HoldReason: it.HoldReason, PR: it.PR, HeadSHA: it.HeadSHA, Resources: it.Resources,
 			Unservable: flagged[it.ID], ReopenedDeps: reopened[it.ID]})
 		if len(waitingOn(it, deps)) == 0 && flagged[it.ID] == nil {
 			st, err := stuckInfo(s.r, it, now)

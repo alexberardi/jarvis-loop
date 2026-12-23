@@ -688,7 +688,7 @@ func (b *Bot) describe(ctx context.Context, e store.Event, d store.Detail) (Mess
 		return Message{Text: b.orchestratorLine(ctx, e)}, true
 	}
 	if e.Kind == store.KindProofChecked {
-		return b.proofCheckedMessage(e, d)
+		return b.proofCheckedMessage(b.autoQA(ctx, d.Item), e, d)
 	}
 	switch e.Kind {
 	case pipeline.KindDoneProofChecked, pipeline.KindDoneVerified:
@@ -968,6 +968,11 @@ func (b *Bot) orchestratorLine(ctx context.Context, e store.Event) string {
 		what = fmt.Sprintf("answered (%s) '%s' → %s", f("answer_kind", 20), f("answer", 600), e.To)
 	case "retried":
 		what = fmt.Sprintf("retried the run (failure %v) → %s", e.Data["failure"], e.To)
+	case pipeline.KindQARetried:
+		what = "gave it one more QA run (its last before you)"
+		if n := str(e.Data, "not_on"); n != "" {
+			what += ", not on " + Escape(n)
+		}
 	case "patched":
 		what = "changed the item"
 		if p, ok := e.Data["priority"].(map[string]any); ok {

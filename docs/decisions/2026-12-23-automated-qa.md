@@ -17,8 +17,9 @@ and recording, run on the merged commit. Pre-merge verify (piece 4) reuses it.
   pace like any agent run, one run per item at a time. Runners without `qa` in their stages never
   get it, so turning it on or off is a runner config change.
 - **Attempts.** Each claim is an attempt (counted at the claim, so an expired or overtime run
-  counts). After `MaxQAAttempts` (2) runs without a verdict the item is the user's, with the last
-  error (`qa_user = attempts`). A usage limit or the user's stop gives the attempt back. An overtime
+  counts). After `MaxQAAttempts` (2) runs without a verdict the item is the orchestrator's first
+  (one more run, or an escalation), and the user's only after that
+  ([qa-agent-first](2026-12-23-qa-agent-first.md)). A usage limit or the user's stop gives the attempt back. An overtime
   QA run is a failed attempt, never needs_you.
 - **The QA agent** (`skills/qa`, Opus like build) starts fresh in a detached checkout of the merge
   commit. It gets the ask, the merged diff and the goal's scenarios (`GET /goals/{feature}`, when
@@ -52,16 +53,15 @@ and recording, run on the merged commit. Pre-merge verify (piece 4) reuses it.
   verified by agent: <summary> — video: <board link>", with the link only when loopd's link base
   (`--slack-link`, e.g. https://loop.jarvisautomation.io) is set. Reopen, needs_user and a run that
   gave up get their own lines; needs_user and gave-up mention the user with the Verified and Reopen
-  buttons. The merge line drops its ping only while a runner seen lately offers QA for the item's
-  repo and resources; a claimable item no QA run takes for 6 hours goes to the user once, with the
-  buttons.
+  buttons. Since [qa-agent-first](2026-12-23-qa-agent-first.md) the merge line never pings, gave-up
+  and unclaimed go to the orchestrator first, and the user is pinged only after its one retry.
 - **Retention (D12).** loopd's minute tick deletes MP4 files older than 20 days; their rows stay
   (marked expired on the board), so evidence numbers are never reused.
 
 ## Not done here
 
 - A mobile repo without a harness: its QA run fails fast in prepare and falls to the user after two
-  attempts. The flow-recorded video is untested end to end; a `--record` option on jarvis-server's
+  attempts (since #41, the orchestrator's before the user's). The flow-recorded video is untested end to end; a `--record` option on jarvis-server's
   `scripts/e2e mobile` (screenrecord around each flow, kept on a pass) would make it independent of
   the flow.
 - Scenario-to-test (the QA run adding its check to the repo's suite) is pre-merge verify's job

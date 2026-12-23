@@ -25,7 +25,7 @@ func TestCatchUpPostsWaitingItems(t *testing.T) {
 	if txt := allText(cs[0]); !strings.Contains(txt, "reached qa while Slack was off") {
 		t.Fatalf("parent: %s", txt)
 	}
-	if txt := allText(cs[1]); !strings.Contains(txt, "Merged — waiting for your check") || cs[1].Body["thread_ts"] == nil {
+	if txt := allText(cs[1]); !strings.Contains(txt, "Merged — waiting for the QA agent") || cs[1].Body["thread_ts"] == nil {
 		t.Fatalf("qa message: %s", txt)
 	}
 	if _, ts, _ := e.st.SlackThread(e.ctx, unseen); ts == "" {
@@ -56,7 +56,7 @@ func TestCatchUpDeployedQA(t *testing.T) {
 	if len(cs) != 2 {
 		t.Fatalf("posts %d, want the parent and the deployed ask", len(cs))
 	}
-	if txt := allText(cs[1]); !strings.Contains(txt, "Deployed — waiting for your check") {
+	if txt := allText(cs[1]); !strings.Contains(txt, "Deployed — waiting for the QA agent") {
 		t.Fatalf("ask: %s", txt)
 	}
 	if ids := actionIDs(cs[1]); len(ids) != 2 || ids[0] != "qa_verified" {

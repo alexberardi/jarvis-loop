@@ -109,7 +109,8 @@ func (s *Store) OrchRebuild(ctx context.Context, actor string, id int64, cause, 
 // unmovedSince is each open item the watchdog judges stalled at now, with when it last moved: its
 // newest event other than the orchestrator's bookkeeping, the watchdog's and stuck detector's notes
 // and refusals (else its creation), UnmovedAfter ago or more. Left out: the loop stopped, an item a
-// run holds or that is parked (not_before), a qa item awaiting a person, and an item waiting on an
+// run holds or that is parked (not_before), a qa item awaiting a person (not one awaiting the
+// orchestrator, #41), and an item waiting on an
 // open blocker (an item or a PR: the blocker is judged instead). A dependency that is closed never
 // releases its item, so that one is stalled.
 func (s *Store) unmovedSince(q querier, now time.Time) (map[int64]time.Time, error) {
@@ -163,7 +164,8 @@ func (s *Store) unmovedSince(q querier, now time.Time) (map[int64]time.Time, err
 			continue
 		}
 		if it.Stage == pipeline.QA {
-			if g, _ := pipeline.QAGroup(it.Proof, it.AwaitingDeploy); g == pipeline.QANeedsYou {
+			// The user's, or the QA agent's (its own 6 h unclaimed timer): not stalled.
+			if g, _ := pipeline.QAStanding(it); g == pipeline.QANeedsYou || g == pipeline.QAAgent {
 				continue
 			}
 		}

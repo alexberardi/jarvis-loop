@@ -182,7 +182,7 @@ const (
 	// Orchestrate turns (a prompt with "- Orchestrate: turn <n>"; the script is
 	// <dir>/orchestrator-orchestrate.json, the state <dir>/orchestrator.state). Every play writes
 	// out/result.json.
-	OrchReact = "react" // retry the needs_you items the turn's run_failed or due triggers point at, and a note
+	OrchReact = "react" // retry the needs_you items the turn's run_failed or due triggers point at (and the qa items of qa_gave_up and qa_unclaimed), and a note
 	OrchNote  = "note"  // a note only
 	// OrchAgentsUp asks to raise the active agents (loopd refuses it) and notes the last turn's
 	// refusals it was told about.
@@ -1258,7 +1258,7 @@ func (f *fake) orchestrate(play, turn string, brief []byte, progress func(string
 				if tr.Reason != "proof_needed" && tr.Reason != "proof_e2e" && tr.Reason != "done_proof_needed" {
 					continue
 				}
-				checks := json.RawMessage(`[{"kind":"manual","look":"the change in use"}]`)
+				checks := json.RawMessage(`[{"kind":"manual","look":"judgement: the change in use"}]`)
 				if p := loadScript(os.Getenv("FAKE_CLAUDE_SCRIPTS"), fmt.Sprint(tr.ItemID), "proof").Proof; len(p) > 0 {
 					checks = p
 				} else if tr.Reason == "proof_e2e" {
@@ -1277,16 +1277,19 @@ func (f *fake) orchestrate(play, turn string, brief []byte, progress func(string
 		if snap.Turn != nil {
 			for _, tr := range snap.Turn.Triggers {
 				var ids []int64
+				want := "needs_you"
 				switch tr.Reason {
 				case "run_failed":
 					ids = []int64{tr.ItemID}
+				case "qa_gave_up", "qa_unclaimed":
+					ids, want = []int64{tr.ItemID}, "qa"
 				case "due":
 					for _, it := range snap.Items {
 						ids = append(ids, it.ID)
 					}
 				}
 				for _, id := range ids {
-					if stage[id] == "needs_you" && !retry[id] {
+					if stage[id] == want && !retry[id] {
 						retry[id] = true
 						order = append(order, id)
 					}

@@ -4,6 +4,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/alexberardi/jarvis-loop/internal/pipeline"
 )
 
 func TestValidateQA(t *testing.T) {
@@ -59,6 +61,15 @@ func TestQABrief(t *testing.T) {
 		if !strings.Contains(m, want) {
 			t.Errorf("mobile brief lacks %q:\n%s", want, m)
 		}
+	}
+	if strings.Contains(b, "yours to check first") {
+		t.Fatal("manual looks without a proof")
+	}
+	// #41: the proof's manual looks are the QA agent's to check first.
+	withLooks := it
+	withLooks.Proof, _ = pipeline.ParseProof(`[{"kind":"manual","look":"judgement: the Repeat toggle reads well"}]`, pipeline.ProofByBuild)
+	if l := Brief(StageQA, withLooks, r); !strings.Contains(l, "yours to check first") || !strings.Contains(l, "`judgement: the Repeat toggle reads well`") {
+		t.Fatalf("looks brief:\n%s", l)
 	}
 	if StaticBrief(StageQA) != StaticBrief(StageQA) || !strings.HasPrefix(b, StaticBrief(StageQA)) {
 		t.Fatal("the QA brief does not start with its static part")

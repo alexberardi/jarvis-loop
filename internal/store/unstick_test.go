@@ -119,11 +119,12 @@ func TestUnmovedWatchdog(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	a := add(t, s, "a", "")       // triage, never claimed: stalls
-	b := add(t, s, "b", "")       // a blocker, itself stalled
-	c := add(t, s, "c", "")       // waits on b while b is open, then on a dropped b
-	qa := add(t, s, "qa", "")     // in qa, awaiting the user's look
-	auto := add(t, s, "auto", "") // in qa with an automatic check pending: watched
+	a := add(t, s, "a", "")         // triage, never claimed: stalls
+	b := add(t, s, "b", "")         // a blocker, itself stalled
+	c := add(t, s, "c", "")         // waits on b while b is open, then on a dropped b
+	qa := add(t, s, "qa", "")       // in qa, awaiting the user's look
+	auto := add(t, s, "auto", "")   // in qa with an automatic check pending: watched
+	agent := add(t, s, "agent", "") // in qa, the QA agent's to take (its own unclaimed timer)
 	if _, err := s.Link(ctx, user, c.ID, []int64{b.ID}); err != nil {
 		t.Fatal(err)
 	}
@@ -134,12 +135,15 @@ func TestUnmovedWatchdog(t *testing.T) {
 		`{"checks":[{"kind":"command","run":"true","state":"pending"}]}`, auto.ID); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := s.w.Exec(`UPDATE items SET stage = 'qa', proof = '', merge_sha = 'abc1234' WHERE id = ?`, agent.ID); err != nil {
+		t.Fatal(err)
+	}
 	tick(pipeline.UnmovedAfter - time.Minute)
 	if got := kindsOf(t, s, a.ID, KindUnmoved); got != nil {
 		t.Fatalf("unmoved before 2h: %v", got)
 	}
 	tick(time.Minute)
-	for id, want := range map[int64]int{a.ID: 1, b.ID: 1, c.ID: 0, qa.ID: 0, auto.ID: 1} {
+	for id, want := range map[int64]int{a.ID: 1, b.ID: 1, c.ID: 0, qa.ID: 0, auto.ID: 1, agent.ID: 0} {
 		if got := len(kindsOf(t, s, id, KindUnmoved)); got != want {
 			t.Errorf("#%d: %d unmoved events, want %d", id, got, want)
 		}
