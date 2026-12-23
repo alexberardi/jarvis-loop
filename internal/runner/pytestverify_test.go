@@ -142,7 +142,8 @@ func TestJudgePytest(t *testing.T) {
 // time, ::reg on the change only; feature.txt::new is a new failing test.
 func (g *rig) pytestStep(baseExit int) {
 	g.t.Helper()
-	fake := filepath.Join(g.t.TempDir(), "fake-pytest.sh")
+	// Under WorkRoot, not t.TempDir(): the bwrap fence puts a tmpfs over /tmp (CI on 5e21724).
+	fake := filepath.Join(g.r.Cfg.WorkRoot, "fake-pytest.sh")
 	script := `ids=(); collect=; for a in "$@"; do case "$a" in --collect-only) collect=1;; -*|no:*) ;; *) ids+=("$a");; esac; done
 echo "$LOOP_PYTEST_SIDE ${collect:+collect }${ids[*]}" >> "$LOOP_EVIDENCE_DIR/rounds.txt"
 if [ "$LOOP_PYTEST_SIDE" = base ] && [ ` + fmt.Sprint(baseExit) + ` != 0 ]; then echo "no tests ran"; exit ` + fmt.Sprint(baseExit) + `; fi
@@ -161,6 +162,9 @@ for id in "${ids[@]}"; do
 done
 exit $rc
 `
+	if err := os.MkdirAll(g.r.Cfg.WorkRoot, 0o755); err != nil {
+		g.t.Fatal(err)
+	}
 	if err := os.WriteFile(fake, []byte(script), 0o755); err != nil {
 		g.t.Fatal(err)
 	}
