@@ -224,6 +224,12 @@ type VerifyStep struct {
 	// on both sides, and fails only on the ones that still split. Run is then optional: one run's
 	// command (default PipelineCommand), with LOOP_PIPELINE_* set.
 	Pipeline *PipelineVerify `json:"pipeline,omitempty"`
+	// Pytest makes this a pytest-regressions step (pytestverify.go), for a suite with tests failing
+	// on main too: the runner runs it on the change, re-runs the failures, runs the rest on the
+	// base, and re-runs each suspect alone on both sides; only the ones that still split fail it.
+	// Run is then the pytest command (default DefaultPytestCommand, e.g. ".venv/bin/pytest"); the
+	// runner appends its flags and test ids. Set it as "pytest": {}.
+	Pytest *PytestVerify `json:"pytest,omitempty"`
 
 	timeout time.Duration
 }
@@ -238,6 +244,9 @@ type PipelineVerify struct {
 	// regression only if it again passes every run on the base and none on the change.
 	Confirm int `json:"confirm,omitempty"`
 }
+
+// PytestVerify marks a pytest-regressions step (docs/decisions/2026-12-23-pytest-regressions-verify.md).
+type PytestVerify struct{}
 
 // Defaults and caps of a pipeline-regressions step.
 const (
@@ -573,7 +582,11 @@ func (c *Config) normalize() error {
 			switch {
 			case strings.TrimSpace(v.Name) == "":
 				return fmt.Errorf("config: repo %s: verify step %d needs a name", name, i+1)
-			case strings.TrimSpace(v.Run) == "" && v.Pipeline == nil:
+			case v.Pipeline != nil && v.Pytest != nil:
+				return fmt.Errorf("config: repo %s: verify step %q is a pipeline or a pytest step, not both", name, v.Name)
+			case v.Pytest != nil && v.Repo != "":
+				return fmt.Errorf("config: repo %s: verify step %q: a pytest step runs on the change and its base, not in repo %q", name, v.Name, v.Repo)
+			case strings.TrimSpace(v.Run) == "" && v.Pipeline == nil && v.Pytest == nil:
 				return fmt.Errorf("config: repo %s: verify step %q needs run", name, v.Name)
 			}
 			if p := v.Pipeline; p != nil {

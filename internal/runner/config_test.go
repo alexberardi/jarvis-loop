@@ -130,6 +130,8 @@ func TestConfigAllRepos(t *testing.T) {
 		"alias names two repos":  strings.Replace(cfgAllRepos, `"group":"server",`, `"group":"server","aliases":["mobile"],`, 1),
 		"alias is another's key": strings.Replace(cfgAllRepos, `"node app"]`, `"node app","jarvis-server"]`, 1),
 		"empty setup command":    strings.Replace(cfgAllRepos, `"mise exec node@22 -- npm ci --ignore-scripts"`, `" "`, 1),
+		"pytest step in a repo":  strings.Replace(cfgAllRepos, `"repo":"jarvis-server","run"`, `"repo":"jarvis-server","pytest":{},"run"`, 1),
+		"pytest and pipeline":    strings.Replace(cfgAllRepos, `"repo":"jarvis-server","run"`, `"pytest":{},"pipeline":{},"run"`, 1),
 	} {
 		if _, err := LoadConfig(writeCfg(t, body, 0o600)); err == nil {
 			t.Errorf("%s accepted", name)

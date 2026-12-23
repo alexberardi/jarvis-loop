@@ -191,6 +191,9 @@ After the build agent returns `ready_for_pr` and the runner has checked the comm
     `docs/decisions/2026-10-20-verify-sandbox.md`). Since #392 the pipeline scenarios are a
     `pipeline` step the runner judges itself (change vs base, suspects re-run on both sides) and
     skips when no Go, prompt or scenario path changed: `docs/decisions/2026-10-21-pipeline-verify-flakes.md`.
+  - jarvis-node-setup: since #35 its regressions-only pytest step is a `pytest` step the runner
+    judges itself (change vs base in Go sets, suspects re-run alone on both sides, a pytest exit
+    past 1 is a harness error): `docs/decisions/2026-12-23-pytest-regressions-verify.md`.
   - jarvis-node-mobile: from the runner's jarvis-server checkout, `scripts/sandbox up --name
     loop-$LOOP_ITEM`, `scripts/mobile-shot --sandbox loop-$LOOP_ITEM --ref $LOOP_HEAD` against the
     runner's node-mobile mirror (`JARVIS_MOBILE_REPO`), copy the PNGs and `index.json` to evidence,

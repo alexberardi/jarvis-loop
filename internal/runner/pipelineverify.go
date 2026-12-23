@@ -160,30 +160,10 @@ func (r *Runner) pipelineVerify(ctx context.Context, ru *run, st VerifyStep, hea
 	repeat, confirm := st.Pipeline.Runs()
 	deadline := r.Clock.Now().Add(limit)
 	baseDir := ""
-	defer func() {
-		if baseDir != "" {
-			unlock := r.lockMirror(ru.mirror)
-			r.Git.RemoveWorktree(context.WithoutCancel(ctx), ru.mirror, baseDir)
-			unlock()
-		}
-	}()
-	checkoutBase := func() error {
-		cwd := filepath.Join(r.cfgOf(ru).WorkRoot, fmt.Sprintf("%d-verify-base", ru.item.ID))
-		unlock := r.lockMirror(ru.mirror)
-		err := r.Git.AddDetached(ctx, ru.mirror, cwd, "refs/remotes/origin/"+ru.repo.Base)
-		unlock()
-		if err != nil {
-			return fmt.Errorf("checking out the base %s: %w", ru.repo.Base, err)
-		}
-		baseDir = cwd
-		for _, c := range ru.repo.Prepare {
-			if out, err := r.shell(ctx, cwd, c, SetupTimeout); err != nil {
-				return fmt.Errorf("prepare %q in the base checkout: %v: %s", c, err, clip(tail(out, 5), 500))
-			}
-		}
-		base, _ := r.Git.Head(ctx, cwd)
-		fmt.Fprintf(log, "\n[pipeline verify] the base: %s at %s\n", ru.repo.Base, base)
-		return nil
+	defer func() { r.removeBase(ctx, ru, baseDir) }()
+	checkoutBase := func() (err error) {
+		baseDir, err = r.checkoutBase(ctx, ru, log, "pipeline verify")
+		return err
 	}
 	n := 0
 	round := func(side string, names []string, times int) (map[string]pipelineScore, error) {
@@ -255,6 +235,36 @@ func (r *Runner) pipelineVerify(ctx context.Context, ru *run, st VerifyStep, hea
 	fmt.Fprintf(log, "\n[pipeline verify] regressions: %s; flaky, not counted: %s; failing on the base too: %s\n",
 		listOrNone(v.Regressed), listOrNone(v.Flaky), listOrNone(v.Known))
 	return nil
+}
+
+// checkoutBase checks out the mirror's base branch fresh (prepared as a build's worktree is) for
+// a step that compares the change with its base itself; removeBase removes it.
+func (r *Runner) checkoutBase(ctx context.Context, ru *run, log io.Writer, tag string) (string, error) {
+	cwd := filepath.Join(r.cfgOf(ru).WorkRoot, fmt.Sprintf("%d-verify-base", ru.item.ID))
+	unlock := r.lockMirror(ru.mirror)
+	err := r.Git.AddDetached(ctx, ru.mirror, cwd, "refs/remotes/origin/"+ru.repo.Base)
+	unlock()
+	if err != nil {
+		return "", fmt.Errorf("checking out the base %s: %w", ru.repo.Base, err)
+	}
+	for _, c := range ru.repo.Prepare {
+		if out, err := r.shell(ctx, cwd, c, SetupTimeout); err != nil {
+			r.removeBase(ctx, ru, cwd)
+			return "", fmt.Errorf("prepare %q in the base checkout: %v: %s", c, err, clip(tail(out, 5), 500))
+		}
+	}
+	base, _ := r.Git.Head(ctx, cwd)
+	fmt.Fprintf(log, "\n[%s] the base: %s at %s\n", tag, ru.repo.Base, base)
+	return cwd, nil
+}
+
+func (r *Runner) removeBase(ctx context.Context, ru *run, dir string) {
+	if dir == "" {
+		return
+	}
+	unlock := r.lockMirror(ru.mirror)
+	r.Git.RemoveWorktree(context.WithoutCancel(ctx), ru.mirror, dir)
+	unlock()
 }
 
 func sideName(side string) string {
