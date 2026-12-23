@@ -613,8 +613,9 @@ var never = map[string]string{
 
 // noEmulator is why the agent never boots the Android emulator itself: its sandbox has no /dev/kvm,
 // and on macOS Claude Code's seatbelt denies the sysctl hw.cachelinesize, so qemu reads ctr_el0
-// and dies with SIGILL before main (#36). The runner's routes (loop-harness, verify steps) boot it.
-const noEmulator = "the emulator boots only through the runner (loop-harness or a verify step); in the agent sandbox qemu dies (no /dev/kvm; on macOS, SIGILL on ctr_el0 because hw.cachelinesize is denied)"
+// and dies with SIGILL before main (#36). It is refused under loop-harness run too (the broker
+// applies this guard), as adb is: the repo's harness scripts, in the runner's fence, boot it.
+const noEmulator = "a direct launch is refused here and under loop-harness run; the emulator boots only from the repo's harness scripts (loop-harness up, or loop-harness run '<harness script>') or the runner's verify steps. In the agent sandbox qemu dies (no /dev/kvm; on macOS, SIGILL on ctr_el0 because hw.cachelinesize is denied)"
 
 var pidRe = regexp.MustCompile(`^[0-9]+$`)
 

@@ -32,8 +32,11 @@ sandbox the same AVD boots (#20's own evidence).
   boot the emulator in its own Bash, and why (#20 was a `macos` item, so the emulator note, which
   only `emulator` items get, never reached it).
 - **`loop-guard` refuses `emulator` and `qemu-system-*`**, as it refuses `adb`, with the reason:
-  a direct launch fails on every runner (no `/dev/kvm` on Linux, this SIGILL on a Mac), and the
-  refusal says where to go instead of leaving the agent with a crash dump.
+  a direct launch fails in the agent's Bash on every runner (no `/dev/kvm` on Linux, this SIGILL
+  on a Mac). The broker applies the same guard to `loop-harness run`, so a direct launch is refused
+  there too; the emulator boots from the repo's harness scripts (`loop-harness up`, or
+  `loop-harness run '<harness script>'`), which start it inside the fence, or from a verify step.
+  The refusal says so instead of leaving the agent with a crash dump.
 
 ## Not done here
 

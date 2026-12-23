@@ -251,7 +251,8 @@ func TestBriefMacEmulatorSIGILL(t *testing.T) {
 			t.Errorf("%s: told about the SIGILL = %v, want %v", c.what, got, c.told)
 		}
 		if c.told {
-			for _, w := range []string{"`hw.cachelinesize`", "SIGILL", "`loop-guard` refuses `emulator` and `qemu-system-*`", "`loop-harness`", "verify steps"} {
+			for _, w := range []string{"`hw.cachelinesize`", "SIGILL", "`loop-guard` refuses `emulator` and `qemu-system-*`, in your Bash and under `loop-harness run` alike",
+				"the repo's harness scripts", "`loop-harness up`", "verify steps"} {
 				if !strings.Contains(b, w) {
 					t.Errorf("%s: the brief lacks %q", c.what, w)
 				}
