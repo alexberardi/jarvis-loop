@@ -163,6 +163,8 @@ type RunInfo struct {
 	Independent bool
 	// QATarget is where a QA run checks the merged change (qa.go).
 	QATarget *QATarget
+	// Mac: the runner runs on macOS, where Claude Code's sandbox kills the Android emulator (#36).
+	Mac bool
 }
 
 // TriageFile is one file the runner gives the agent, and what it is.
@@ -490,6 +492,9 @@ func Brief(stage string, it Item, r RunInfo) string {
 	if slices.Contains(it.Resources, pipeline.ResourceEmulator) {
 		b.WriteString(emulatorNote(stage, r))
 	}
+	if r.Mac && (slices.Contains(it.Resources, pipeline.ResourceEmulator) || slices.Contains(it.Resources, pipeline.ResourceMacOS)) {
+		b.WriteString(macEmulatorNote)
+	}
 	if r.Harness != nil {
 		b.WriteString(harnessNote(stage, r))
 	}
@@ -532,6 +537,13 @@ func emulatorNote(stage string, r RunInfo) string {
 	}
 	return b.String()
 }
+
+// macEmulatorNote warns an agent on a Mac off booting the emulator in its own Bash: Claude Code's
+// seatbelt denies the sysctl hw.cachelinesize, so qemu reads the cache line size from ctr_el0,
+// which XNU traps at EL0, and dies with SIGILL before main (#36). The runner's fence has no
+// sysctl rule, so the routes through the runner boot it
+// (docs/decisions/2026-12-23-qemu-sigill-agent-sandbox.md).
+const macEmulatorNote = "- **On this Mac, never boot the Android emulator in your own Bash**: Claude Code's sandbox denies the sysctl `hw.cachelinesize`, so qemu falls back to reading `ctr_el0` and dies with SIGILL before `main`, whatever `-gpu` or `-accel` is set to (#36), and `loop-guard` refuses `emulator` and `qemu-system-*`, in your Bash and under `loop-harness run` alike. The emulator boots only from the repo's harness scripts, which run in the runner's fence (`loop-harness up`, or `loop-harness run '<harness script>'`, when this run has the harness), or from the runner's verify steps after a build. Without either, name the emulator run in `not_verified` rather than trying.\n"
 
 // harnessNote tells a build or review agent how to use the repo's harness through the runner.
 func harnessNote(stage string, r RunInfo) string {

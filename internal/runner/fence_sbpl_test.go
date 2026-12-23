@@ -36,3 +36,13 @@ func TestSBPLProfile(t *testing.T) {
 		t.Fatalf("empty spec:\n%s", got)
 	}
 }
+
+// The fence leaves sysctl alone: qemu reads hw.cachelinesize, and where that is denied (Claude
+// Code's own seatbelt) it falls back to ctr_el0 and dies with SIGILL before main, so the emulator
+// boots only in a fence with no sysctl rule (#36).
+func TestSBPLProfileAllowsSysctl(t *testing.T) {
+	p := sbplProfile(sbplSpec{ReadOnly: []string{"/Users/a"}, Writable: []string{"/Users/a/w"}, Masked: []string{"/Users/a/.ssh"}})
+	if strings.Contains(p, "sysctl") {
+		t.Fatalf("the fence has a sysctl rule, which would kill qemu:\n%s", p)
+	}
+}

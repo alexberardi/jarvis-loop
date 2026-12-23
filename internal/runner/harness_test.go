@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -201,6 +202,27 @@ func TestHarnessGuard(t *testing.T) {
 	}
 	if rep := g.read(s.guard.Report); strings.Count(rep, `"tool":"loop-harness run"`) != 3 {
 		t.Fatalf("refusals:\n%s", rep)
+	}
+}
+
+// A direct emulator launch is refused under loop-harness run as in the agent's Bash (#36), and the
+// refusal names the routes that work (the harness scripts, verify steps), not loop-harness run itself.
+func TestHarnessRefusesEmulator(t *testing.T) {
+	g := newRig(t, fakeclaude.Good)
+	g.harnessRepo("")
+	g.harnessSession()
+	for _, cmd := range []string{"emulator -avd X -no-window", "$ANDROID_HOME/emulator/emulator -avd X",
+		"/opt/sdk/emulator/qemu/darwin-aarch64/qemu-system-aarch64-headless -accel off"} {
+		code, out, err := call(t, harness.OpRun, cmd)
+		if code != harness.ExitBroker || err == nil || out != "" {
+			t.Fatalf("%q: %d %q %v", cmd, code, out, err)
+		}
+		for _, want := range []string{"loop-guard refused", "refused here and under loop-harness run",
+			"harness scripts (loop-harness up, or loop-harness run '<harness script>')", "verify steps"} {
+			if !strings.Contains(err.Error(), want) {
+				t.Errorf("%q: the refusal lacks %q: %v", cmd, want, err)
+			}
+		}
 	}
 }
 
@@ -637,6 +659,9 @@ func TestEmulatorItemWithoutARoute(t *testing.T) {
 		t.Fatalf("stage %s (question %q); log:\n%s", d.Item.Stage, d.Item.Question, g.logs.String())
 	}
 	brief := g.read(filepath.Join(g.lastRun(id2, StageBuild), "brief.md"))
+	if strings.Contains(brief, "**On this Mac, never boot the Android emulator") != (runtime.GOOS == "darwin") {
+		t.Errorf("prepare's RunInfo.Mac does not follow runtime.GOOS (%s)", runtime.GOOS)
+	}
 	if !strings.Contains(brief, "**The emulator**: this item needs it") || !strings.Contains(brief, "the runner's verify steps (above) run in that fence after you") {
 		t.Error("the build's brief does not say how to reach the emulator")
 	}

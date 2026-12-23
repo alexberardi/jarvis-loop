@@ -57,6 +57,21 @@ func newFixture(t *testing.T) fixture {
 	return f
 }
 
+// The emulator refusal names the routes that work (#36): the broker applies this guard to
+// loop-harness run too, so pointing at loop-harness run itself would loop the agent.
+func TestEmulatorRefusalNamesTheRoute(t *testing.T) {
+	f := newFixture(t)
+	for _, cmd := range []string{"emulator -avd X", "qemu-system-aarch64-headless -accel off"} {
+		d := f.cfg.Check(bash(f, cmd))
+		for _, want := range []string{"refused here and under loop-harness run",
+			"harness scripts (loop-harness up, or loop-harness run '<harness script>')", "verify steps", "SIGILL on ctr_el0"} {
+			if !d.Deny || !strings.Contains(d.Reason, want) {
+				t.Errorf("%q: deny %v, reason %q lacks %q", cmd, d.Deny, d.Reason, want)
+			}
+		}
+	}
+}
+
 func bash(f fixture, cmd string) Input {
 	return Input{Event: "PreToolUse", ToolName: "Bash", Cwd: f.wt, ToolInput: map[string]any{"command": cmd}}
 }
@@ -228,6 +243,11 @@ func TestBashCommands(t *testing.T) {
 		{"killall node", RuleNever},
 		{"adb devices", RuleNever},
 		{"adb -s emulator-5556 shell ls", RuleNever},
+		{"emulator -avd Pixel -no-window", RuleNever},
+		{"$ANDROID_HOME/emulator/emulator -avd Pixel", RuleNever},
+		{"/opt/sdk/emulator/qemu/darwin-aarch64/qemu-system-aarch64-headless -accel off", RuleNever},
+		{"qemu-system-x86_64 -version", RuleNever},
+		{"scripts/harness/android-up.sh --avd Pixel", ""}, // the repo's harness script is the route
 		{"ssh prod uptime", RuleNever},
 		{"scp a prod:/tmp", RuleNever},
 		{"go test ./... | xargs kill", RuleNever},

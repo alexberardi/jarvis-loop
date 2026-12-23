@@ -606,9 +606,16 @@ var never = map[string]string{
 	"systemctl": "services are not the agent's", "service": "services are not the agent's", "systemd-run": "services are not the agent's",
 	"kill": "stopping processes is the runner's job", "pkill": "stopping processes is the runner's job",
 	"killall": "stopping processes is the runner's job", "skill": "stopping processes is the runner's job",
-	"adb": "emulator work goes through the harness scripts, which pass -s",
-	"ssh": "no remote shells", "scp": "no remote copies", "sftp": "no remote copies",
+	"adb":      "emulator work goes through the harness scripts, which pass -s",
+	"emulator": noEmulator,
+	"ssh":      "no remote shells", "scp": "no remote copies", "sftp": "no remote copies",
 }
+
+// noEmulator is why the agent never boots the Android emulator itself: its sandbox has no /dev/kvm,
+// and on macOS Claude Code's seatbelt denies the sysctl hw.cachelinesize, so qemu reads ctr_el0
+// and dies with SIGILL before main (#36). It is refused under loop-harness run too (the broker
+// applies this guard), as adb is: the repo's harness scripts, in the runner's fence, boot it.
+const noEmulator = "a direct launch is refused here and under loop-harness run; the emulator boots only from the repo's harness scripts (loop-harness up, or loop-harness run '<harness script>') or the runner's verify steps. In the agent sandbox qemu dies (no /dev/kvm; on macOS, SIGILL on ctr_el0 because hw.cachelinesize is denied)"
 
 var pidRe = regexp.MustCompile(`^[0-9]+$`)
 
@@ -663,6 +670,9 @@ func readSmall(p string, n int64) ([]byte, error) {
 func (c *Config) checkArgv(name string, argv []string, cwd, target string, movedDir bool) Decision {
 	if why, ok := never[name]; ok {
 		return deny(RuleNever, target, name+": "+why)
+	}
+	if strings.HasPrefix(name, "qemu-system-") {
+		return deny(RuleNever, target, name+": "+noEmulator)
 	}
 	switch name {
 	case "git":
