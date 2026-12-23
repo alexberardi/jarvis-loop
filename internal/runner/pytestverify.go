@@ -2,6 +2,7 @@ package runner
 
 import (
 	"context"
+	_ "embed"
 	"errors"
 	"fmt"
 	"io"
@@ -17,14 +18,16 @@ import (
 // A Python suite with many tests failing on main too cannot gate on "pytest passed", and a shell
 // script that diffs the failure lists with comm is wrong on unsorted input and cannot tell an
 // order-dependent test from a regression. So the runner runs it itself, in rounds, each through
-// the step's pytest command (Run, default DefaultPytestCommand) with its flags and test ids
-// appended:
+// the step's pytest command (Run, default DefaultPytestCommand) with its flags appended. A round
+// over some ids still collects the whole suite and deselects the rest (loop_pytest_select.py):
+// ids as arguments change the collection and import order, and one pytest cannot collect is a
+// usage error for the whole run (#55).
 //
 //  1. the change, the whole suite: the candidates failed or errored;
 //  2. the change again, the candidates only: one that passes now is flaky;
-//  3. the base (a fresh checkout of the mirror's base branch), the rest that it has (a collect
-//     run says which): one failing there too is known, not the change's; one passing there, or
-//     that the base does not have (a new test), is a suspect;
+//  3. the base (a fresh checkout of the mirror's base branch), the rest: one failing there too is
+//     known, not the change's; one passing there, or that the base does not have (a new test, in
+//     neither list), is a suspect;
 //  4. each suspect alone, on the change and then on the base (at most maxPytestAlone of them):
 //     one that passes alone on the change is order-dependent (flaky); one that fails alone on the
 //     base is known; the rest are regressions.
@@ -35,9 +38,14 @@ import (
 // DefaultPytestCommand runs pytest when a pytest step gives no run.
 const DefaultPytestCommand = "python3 -m pytest"
 
-// pytestFlags are appended to every round's command (then the ids): the short summary lists each
-// test's outcome, which is what the runner reads.
+// pytestFlags are appended to every round's command: the short summary lists each test's outcome,
+// which is what the runner reads.
 const pytestFlags = " -p no:cacheprovider -q -rfEp --continue-on-collection-errors"
+
+// pytestSelect is the plugin (module loop_pytest_select) that deselects a round down to its ids.
+//
+//go:embed loop_pytest_select.py
+var pytestSelect []byte
 
 // maxPytestAlone caps the suspects re-run alone (two runs each); past it they all count.
 const maxPytestAlone = 20
@@ -72,18 +80,6 @@ func parsePytest(out string) pytestOutcome {
 		}
 	}
 	return o
-}
-
-// parseCollected reads pytest --collect-only -q's test ids.
-func parseCollected(out string) map[string]bool {
-	ids := map[string]bool{}
-	for _, line := range strings.Split(out, "\n") {
-		line = strings.TrimRight(line, "\r")
-		if strings.Contains(line, "::") && !pytestLine.MatchString(line) && !strings.HasPrefix(line, " ") {
-			ids[line] = true
-		}
-	}
-	return ids
 }
 
 // pytestVerdict is what the rounds came to (each sorted).
@@ -181,14 +177,6 @@ func setKeys(m map[string]bool) []string {
 	return out
 }
 
-func pytestArgs(ids []string) string {
-	var b strings.Builder
-	for _, id := range ids {
-		b.WriteString(" " + shellQuote(id))
-	}
-	return b.String()
-}
-
 // pytestVerify runs a pytest-regressions step and fills res: ExitCode 1 with Regressed, or passed
 // (Flaky the ones that did not hold); Err when a round's pytest exited other than 0 or 1, or the
 // change's run failed and listed no test. An error is the runner's (a stop, a checkout, the fence).
@@ -208,10 +196,24 @@ func (r *Runner) pytestVerify(ctx context.Context, ru *run, st VerifyStep, head,
 		baseDir = d
 		return err
 	}
+	plugin, err := os.MkdirTemp(dir, "pytest-select-*")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(plugin)
+	if err := os.WriteFile(filepath.Join(plugin, "loop_pytest_select.py"), pytestSelect, 0o644); err != nil {
+		return err
+	}
+	pythonPath := plugin
+	for _, kv := range r.agentEnv() {
+		if v, ok := strings.CutPrefix(kv, "PYTHONPATH="); ok && v != "" {
+			pythonPath = plugin + string(os.PathListSeparator) + v
+		}
+	}
 	n := 0
-	// pytest runs a command of round n on side and returns its exit (0 or 1) and output, tee'd to
-	// log when shown.
-	pytest := func(side, cmdline string, shown bool) (int, string, error) {
+	// pytest runs a command of round n on side with extra env and returns its exit (0 or 1, or 5
+	// when allowEmpty) and output, tee'd to log.
+	pytest := func(side, cmdline string, extra []string, allowEmpty bool) (int, string, error) {
 		cwd := ru.wt
 		if side == "base" {
 			if err := ensureBase(); err != nil {
@@ -230,7 +232,7 @@ func (r *Runner) pytestVerify(ctx context.Context, ru *run, st VerifyStep, head,
 			return 0, "", err
 		}
 		defer os.Remove(f.Name())
-		env := append(r.verifyEnv(ru, head, evDir, ru.verifySandbox), "LOOP_PYTEST_SIDE="+side)
+		env := append(append(r.verifyEnv(ru, head, evDir, ru.verifySandbox), "LOOP_PYTEST_SIDE="+side), extra...)
 		exit, timedOut, err := r.verifyProcess(ctx, ru, cwd, cmdline, env, []string{dir}, f, st.Name, left)
 		f.Close()
 		if err != nil {
@@ -241,12 +243,13 @@ func (r *Runner) pytestVerify(ctx context.Context, ru *run, st VerifyStep, head,
 			return 0, "", err
 		}
 		out := string(b)
-		if shown {
-			log.Write(b)
-		}
+		log.Write(b)
 		if timedOut {
 			res.TimedOut = true
 			return 0, "", errPipelineRound
+		}
+		if exit == 5 && allowEmpty {
+			return exit, out, nil
 		}
 		if exit != 0 && exit != 1 {
 			res.ExitCode = exit
@@ -259,16 +262,6 @@ func (r *Runner) pytestVerify(ctx context.Context, ru *run, st VerifyStep, head,
 	round := func(side string, ids []string) (pytestOutcome, error) {
 		n++
 		none := pytestOutcome{Passed: map[string]bool{}, Failed: map[string]bool{}}
-		if side == "base" {
-			// pytest refuses a whole run over one id it cannot find, so run only the ones the base has.
-			if err := ensureBase(); err != nil {
-				return none, err
-			}
-			var err error
-			if ids, err = r.pytestOnBase(pytest, cmd, baseDir, ids); err != nil {
-				return none, err
-			}
-		}
 		what := "the whole suite"
 		if ids != nil {
 			what = fmt.Sprintf("%d tests", len(ids))
@@ -277,7 +270,25 @@ func (r *Runner) pytestVerify(ctx context.Context, ru *run, st VerifyStep, head,
 		if ids != nil && len(ids) == 0 {
 			return none, nil
 		}
-		exit, out, err := pytest(side, cmd+pytestFlags+pytestArgs(ids), true)
+		cmdline, extra := cmd+pytestFlags, []string(nil)
+		if ids != nil {
+			f, err := os.CreateTemp(plugin, "ids-*.txt")
+			if err != nil {
+				return none, err
+			}
+			_, err = f.WriteString(strings.Join(ids, "\n") + "\n")
+			if cerr := f.Close(); err == nil {
+				err = cerr
+			}
+			if err != nil {
+				return none, err
+			}
+			defer os.Remove(f.Name())
+			cmdline += " -p loop_pytest_select"
+			extra = []string{"LOOP_PYTEST_IDS=" + f.Name(), "PYTHONPATH=" + pythonPath}
+		}
+		// Exit 5 over ids: none of them is collected (the base lacks them all), an empty outcome.
+		exit, out, err := pytest(side, cmdline, extra, ids != nil)
 		if err != nil {
 			return none, err
 		}
@@ -303,37 +314,6 @@ func (r *Runner) pytestVerify(ctx context.Context, ru *run, st VerifyStep, head,
 	fmt.Fprintf(log, "\n[pytest verify] regressions: %s; flaky, not counted: %s; failing on the base too: %d\n",
 		listOrNone(v.Regressed), listOrNone(v.Flaky), len(v.Known))
 	return nil
-}
-
-// pytestOnBase is the ids the base checkout dir has: a collect run over their files says which (a
-// file id, a collection error on the change, counts when the file is there, and so does any id in
-// a file that fails to collect on the base).
-func (r *Runner) pytestOnBase(pytest func(side, cmdline string, shown bool) (int, string, error), cmd, dir string, ids []string) ([]string, error) {
-	var files []string
-	for _, id := range ids {
-		file, _, _ := strings.Cut(id, "::")
-		if _, err := os.Stat(filepath.Join(dir, file)); err == nil && !slices.Contains(files, file) {
-			files = append(files, file)
-		}
-	}
-	kept := []string{}
-	if len(files) == 0 {
-		return kept, nil
-	}
-	_, out, err := pytest("base", cmd+" -p no:cacheprovider -q --collect-only --continue-on-collection-errors"+pytestArgs(files), false)
-	if err != nil {
-		return nil, err
-	}
-	collected := parseCollected(out)
-	// A file that fails to collect on the base keeps its ids: the base round's file ERROR makes them known.
-	broken := parsePytest(out).Failed
-	for _, id := range ids {
-		file, _, _ := strings.Cut(id, "::")
-		if collected[id] || broken[file] || !strings.Contains(id, "::") && slices.Contains(files, id) {
-			kept = append(kept, id)
-		}
-	}
-	return kept, nil
 }
 
 // pytestExit names pytest's exit codes past 1.
