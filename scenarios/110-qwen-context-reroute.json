@@ -21,11 +21,10 @@
     {"do": "expect", "stage": {"a": "review"},
      "run_files": [{"item": "a", "stage": "build", "run": 2, "file": "argv.json", "no_text": "^\\[\"run\","}],
      "events": [{"item": "a", "kind": "advanced", "outcome": "pr_opened", "data": {"builder": "^claude$"}, "count": 1}]},
-    {"do": "ci", "item": "a", "checks": {"check": "pass"}},
     {"do": "runner", "claims": "a"},
     {"do": "runner_idle"},
-    {"do": "runner", "claims": "a"},
-    {"do": "runner_idle"}
+    {"do": "expect", "stage": {"a": "land"}},
+    {"do": "land", "item": "a", "outcome": "merged"}
   ],
   "expect": {
     "stage": {"a": "done"},
