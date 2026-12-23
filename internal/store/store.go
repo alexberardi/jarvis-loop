@@ -554,6 +554,17 @@ type NewItem struct {
 
 // AddItem adds an item at triage.
 func (s *Store) AddItem(ctx context.Context, actor string, n NewItem) (pipeline.Item, error) {
+	var it pipeline.Item
+	err := s.tx(ctx, func(tx *sql.Tx) error {
+		var err error
+		it, err = s.addItemIn(tx, actor, n)
+		return err
+	})
+	return it, err
+}
+
+// addItemIn is AddItem inside a transaction the caller holds.
+func (s *Store) addItemIn(tx *sql.Tx, actor string, n NewItem) (pipeline.Item, error) {
 	repo, err := s.ResolveRepo(n.Repo)
 	if err != nil {
 		return pipeline.Item{}, err
@@ -567,14 +578,11 @@ func (s *Store) AddItem(ctx context.Context, actor string, n NewItem) (pipeline.
 		return it, err
 	}
 	it.DependsOn = dedupeIDs(n.DependsOn)
-	err = s.tx(ctx, func(tx *sql.Tx) error {
-		if err := s.insertItem(tx, actor, &it); err != nil {
-			return err
-		}
-		// Checked once the item has its id, so naming the new item itself is refused.
-		return checkDependencies(tx, it)
-	})
-	return it, err
+	if err := s.insertItem(tx, actor, &it); err != nil {
+		return it, err
+	}
+	// Checked once the item has its id, so naming the new item itself is refused.
+	return it, checkDependencies(tx, it)
 }
 
 // insertItem adds a new item and its created event, setting it.ID.
@@ -872,37 +880,45 @@ func (s *Store) humanTx(ctx context.Context, actor string, id int64, action stri
 	rule func(*sql.Tx, pipeline.Item) (pipeline.Transition, error), then func(*sql.Tx) error) (pipeline.Item, error) {
 	var out pipeline.Item
 	err := s.tx(ctx, func(tx *sql.Tx) error {
-		it, err := loadItem(tx, id)
-		if err != nil {
-			return err
-		}
-		tr, err := rule(tx, it)
-		if err != nil {
-			return err
-		}
-		tr.Item.UpdatedAt = s.clock.Now()
-		if err := saveItem(tx, tr.Item); err != nil {
-			return err
-		}
-		out = tr.Item
-		if err := s.event(tx, transitionEvent(id, actor, tr)); err != nil {
-			return err
-		}
-		if then != nil {
-			if err := then(tx); err != nil {
-				return err
-			}
-		}
-		// An unlink, or a PR seen merged, may leave a waiting item nothing to wait on.
-		if err := s.releaseWaiting(tx, s.clock.Now()); err != nil {
-			return err
-		}
-		return s.planItemSettled(tx, tr.Item)
+		var err error
+		out, err = s.humanIn(tx, actor, id, rule, then)
+		return err
 	})
 	if err != nil {
 		return out, s.refuse(ctx, actor, id, action, err)
 	}
 	return out, nil
+}
+
+// humanIn is humanTx's work inside a transaction the caller holds (an accepted step action runs
+// with the answer in one).
+func (s *Store) humanIn(tx *sql.Tx, actor string, id int64,
+	rule func(*sql.Tx, pipeline.Item) (pipeline.Transition, error), then func(*sql.Tx) error) (pipeline.Item, error) {
+	it, err := loadItem(tx, id)
+	if err != nil {
+		return it, err
+	}
+	tr, err := rule(tx, it)
+	if err != nil {
+		return it, err
+	}
+	tr.Item.UpdatedAt = s.clock.Now()
+	if err := saveItem(tx, tr.Item); err != nil {
+		return it, err
+	}
+	if err := s.event(tx, transitionEvent(id, actor, tr)); err != nil {
+		return it, err
+	}
+	if then != nil {
+		if err := then(tx); err != nil {
+			return it, err
+		}
+	}
+	// An unlink, or a PR seen merged, may leave a waiting item nothing to wait on.
+	if err := s.releaseWaiting(tx, s.clock.Now()); err != nil {
+		return it, err
+	}
+	return tr.Item, s.planItemSettled(tx, tr.Item)
 }
 
 // ---- claims and leases ----

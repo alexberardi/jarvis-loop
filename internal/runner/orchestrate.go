@@ -70,7 +70,7 @@ var orchFields = map[string]struct{ allowed, required []string }{
 	ActAdd:         {[]string{"title", "ask", "repo", "priority", "depends_on", "signature"}, []string{"title", "signature"}},
 	ActLink:        {[]string{"item_id", "after"}, []string{"item_id", "after"}},
 	ActParkWait:    {[]string{"item_id", "on", "prs"}, []string{"item_id"}},
-	ActEscalate:    {[]string{"item_id", "text", "recommendation", "class", "deferred", "step"}, []string{"text"}},
+	ActEscalate:    {[]string{"item_id", "text", "recommendation", "class", "deferred", "step", "step_action"}, []string{"text"}},
 	ActAgents:      {[]string{"active_agents"}, []string{"active_agents"}},
 	ActNote:        {[]string{"text"}, []string{"text"}},
 	ActReply:       {[]string{"channel", "thread_ts", "text"}, []string{"channel", "text"}},
@@ -100,13 +100,17 @@ type OrchAction struct {
 	Repo           string  `json:"repo,omitempty"`
 	DependsOn      []int64 `json:"depends_on,omitempty"`
 	// On and PRs are a wait's items and PRs (owner/name#444).
-	On           []int64  `json:"on,omitempty"`
-	PRs          []string `json:"prs,omitempty"`
-	Signature    string   `json:"signature,omitempty"`
-	Step         string   `json:"step,omitempty"`
-	ActiveAgents *int     `json:"active_agents,omitempty"`
-	Channel      string   `json:"channel,omitempty"`
-	ThreadTS     string   `json:"thread_ts,omitempty"`
+	On        []int64  `json:"on,omitempty"`
+	PRs       []string `json:"prs,omitempty"`
+	Signature string   `json:"signature,omitempty"`
+	Step      string   `json:"step,omitempty"`
+	// StepAction is an escalation's step the loop does itself on Accept: {"kind": "resources",
+	// "item_id", "resources"}, {"kind": "link", "item_id", "after": [ids]} or {"kind": "add",
+	// "title", "ask", "repo", "priority"}.
+	StepAction   map[string]any `json:"step_action,omitempty"`
+	ActiveAgents *int           `json:"active_agents,omitempty"`
+	Channel      string         `json:"channel,omitempty"`
+	ThreadTS     string         `json:"thread_ts,omitempty"`
 	// Class is an escalation's night class, Deferred a scope choice's deferred part
 	// (docs/decisions/2026-10-20-night-shift.md).
 	Class    string `json:"class,omitempty"`
@@ -237,6 +241,9 @@ func (a OrchAction) route() (path string, body map[string]any) {
 		return "/orchestrator/items", body
 	case ActEscalate:
 		body["item_id"], body["text"], body["recommendation"], body["step"] = a.ItemID, a.Text, a.Recommendation, a.Step
+		if a.StepAction != nil {
+			body["step_action"] = a.StepAction
+		}
 		if a.Class != "" {
 			body["class"], body["deferred"] = a.Class, a.Deferred
 		}
@@ -311,6 +318,7 @@ Every turn, write ` + "`out/result.json`" + ` as your last step:
   {"action": "wait", "item_id": 16, "on": [12], "prs": ["owner/name#444"], "reason": "verify fails until main's test fix merges"},
   {"action": "add", "title": "…", "ask": "…", "repo": "owner/name", "priority": "P1", "depends_on": [], "signature": "the normalised failure", "reason": "…"},
   {"action": "escalate", "item_id": 17, "text": "what needs the user", "recommendation": "what you would do, and why", "step": "merge PR #477 on GitHub", "reason": "…"},
+  {"action": "escalate", "item_id": 38, "text": "the emulator is not needed for this item", "recommendation": "retry without the emulator", "step_action": {"kind": "resources", "item_id": 38, "resources": "none"}, "reason": "…"},
   {"action": "escalate", "item_id": 19, "text": "scope: the parser too, or docs only?", "recommendation": "docs only now", "class": "scope_choice", "deferred": "the parser change", "reason": "…"},
   {"action": "agents", "active_agents": 2, "reason": "every run fails the same way"},
   {"action": "note", "text": "what you are watching, tried, suspect", "reason": "…"},
@@ -326,7 +334,7 @@ Every turn, write ` + "`out/result.json`" + ` as your last step:
 
 Every action needs a reason (it is recorded with the action and shown to the user). Each takes only
 its own fields. ` + "`answer`" + `'s kind is one of history, harness, bounce, red_ci, loop. An empty list is
-a fine turn. An ` + "`escalate`" + `'s optional class (verify_flake, bounce_limit, scope_choice; ` + "`deferred`" + ` only with scope_choice) lets the night shift act on your recommendation (the skill's "Night shift"). A ` + "`wait`" + ` parks an item in build, review or land (or on a question from one) until those items and PRs are merged, instead of escalating it: loopd moves it back by itself, and sends it to the user if one is dropped. A ` + "`reply`" + ` takes the channel and thread_ts its message trigger names. ` + "`resources`" + `, ` + "`keep`" + ` and ` + "`rebuild`" + ` are the stall fixes you apply yourself (the skill's "Stalls"); a ` + "`rebuild`" + `'s cause is red_main or runner_setup. A ` + "`for_user`" + ` calls one of the user's loopd routes as the approver (the ` + "`message`" + ` their trigger names; loopd refuses approvals, trusted-file OKs and anything not the user's to delegate); list it before the reply in that channel: the runner adds one line per call, with its result, to that reply. A result with an unknown action or field is refused once with the reason, and you are
+a fine turn. An ` + "`escalate`" + `'s optional class (verify_flake, bounce_limit, scope_choice; ` + "`deferred`" + ` only with scope_choice) lets the night shift act on your recommendation (the skill's "Night shift"). An ` + "`escalate`" + `'s ` + "`step_action`" + ` (resources, link or add; the skill's "Escalating") is done by Accept with the answer, in place of a ` + "`step`" + `. A ` + "`wait`" + ` parks an item in build, review or land (or on a question from one) until those items and PRs are merged, instead of escalating it: loopd moves it back by itself, and sends it to the user if one is dropped. A ` + "`reply`" + ` takes the channel and thread_ts its message trigger names. ` + "`resources`" + `, ` + "`keep`" + ` and ` + "`rebuild`" + ` are the stall fixes you apply yourself (the skill's "Stalls"); a ` + "`rebuild`" + `'s cause is red_main or runner_setup. A ` + "`for_user`" + ` calls one of the user's loopd routes as the approver (the ` + "`message`" + ` their trigger names; loopd refuses approvals, trusted-file OKs and anything not the user's to delegate); list it before the reply in that channel: the runner adds one line per call, with its result, to that reply. A result with an unknown action or field is refused once with the reason, and you are
 asked again.
 `
 

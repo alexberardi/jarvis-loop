@@ -242,6 +242,9 @@ func (o *Orchestrator) recommendation(ctx context.Context, e store.Event, mentio
 		if step != "" {
 			text += "\n*First:* " + f("step", 400)
 		}
+		if does := strings.TrimSpace(str(e.Data, "step_does")); does != "" {
+			text += "\n*Accept also does it:* " + f("step_does", 400) + ", as you, with the answer."
+		}
 	}
 	approval := e.Data["approval"] == true
 	switch {
@@ -433,11 +436,13 @@ func (o *Orchestrator) onActions(ctx context.Context, p interaction) {
 			}
 			o.settle(ctx, channel, msgTS, a.BlockID, p.Message.Blocks, "Accepted by you.")
 		case actionDone:
+			// The step is free text: say what the loop can see of it, not just re-queue (#40).
+			seen, _ := o.c.Store.StepSeen(ctx, evID)
 			if _, err := o.c.Store.AcceptRecommendation(ctx, actorPrefix+user, evID); err != nil {
 				o.ephemeral(ctx, channel, user, "Not re-queued: "+Escape(errMessage(err)))
 				continue
 			}
-			o.settle(ctx, channel, msgTS, a.BlockID, p.Message.Blocks, "Accepted by you.")
+			o.settle(ctx, channel, msgTS, a.BlockID, p.Message.Blocks, doneText(seen))
 		case actionOther:
 			text := "Tell me what to do instead: mention me here or DM me."
 			if id, err := o.escalationItem(ctx, evID); err == nil && id != 0 {
@@ -448,6 +453,15 @@ func (o *Orchestrator) onActions(ctx context.Context, p interaction) {
 			o.ephemeral(ctx, channel, user, text)
 		}
 	}
+}
+
+// doneText settles a 'Done — re-queue' press: what changed since the escalation, or that the
+// step was taken on the user's word.
+func doneText(seen []string) string {
+	if len(seen) == 0 {
+		return "Re-queued by you. I could not check the step: no item filed, its resources and links unchanged since I asked."
+	}
+	return "Re-queued by you. Since I asked: " + Escape(strings.Join(seen, "; ")) + "."
 }
 
 // escalationItem is the item an escalation event is about.

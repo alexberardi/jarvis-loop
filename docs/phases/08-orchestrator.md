@@ -120,7 +120,10 @@ In the item's thread, mentioning the user, one message:
   the runner log, edit runner.json) shows "**First:** <step>" and takes two presses: Accept records
   a pending accept and the item stays in needs_you; **Done — re-queue** then records the answer, so
   the item never re-queues before the step is done. The night shift never acts on one.
-  [Decision](../decisions/2026-10-23-accept-step.md).
+  [Decision](../decisions/2026-10-23-accept-step.md). Done's message says what the loop saw since
+  (an item filed, resources or links changed) or that it could not check the step. A step that is
+  a loop command is a `step_action` (resources, link, add) instead: one Accept runs it as the user
+  with the answer, or neither. [Decision](../decisions/2026-12-23-accept-step-action.md).
 - Pings are batched: several items that need the user within a few minutes go in one message.
   No quiet hours (the user's choice).
 

@@ -235,7 +235,18 @@ button that records your recommendation as their answer. So:
   Set it whenever your recommendation starts with something only the user can do: Accept then
   holds the item in needs_you until they press 'Done — re-queue' after the step, so the next run
   does not ask the same question again. Word the recommendation as the post-step answer; `step`
-  is only the step itself. Without a `step`, Accept records the answer at once.
+  is only the step itself. Without a `step`, Accept records the answer at once. A `step` is for
+  real hand work only (editing runner.json, a terminal command): 'Done' cannot check it, and an
+  Accept pressed away from a terminal re-queues the item without it (#40).
+- **A step the loop can do is not a hand step.** If the fix is one you may do yourself (narrow an
+  unservable item's `resources`, `link`), do it in this turn instead of escalating. If it needs the
+  user's yes (set resources you may not, file an item), give the escalation a **`step_action`**
+  instead of a `step`: `{"kind": "resources", "item_id": 38, "resources": "none"}`,
+  `{"kind": "link", "item_id": 38, "after": [12]}` or
+  `{"kind": "add", "title": "…", "ask": "…", "repo": "owner/name", "priority": "P1"}`. Accept then
+  does it as the user and records the answer in one press (or neither, if it fails). For an add,
+  write `{item}` in the recommendation where the new item's number goes ("wait for {item}, then
+  retry"): Accept puts it in, so the agent is not asked for it again.
 - **One decision per escalation.** Several items that need the user in the same turn go in the
   same turn (the Slack layer batches them); do not repeat an open escalation (the snapshot lists
   them) unless something changed.
