@@ -94,8 +94,8 @@ type Config struct {
 	// SandboxExec is sandbox-exec (default /usr/bin/sandbox-exec), the fence on macOS.
 	VerifyMask []string `json:"verify_mask,omitempty"`
 	// VerifyWritable are the paths under HOME those commands may write besides their working dir,
-	// the runner's fence caches and a private /tmp (fence.go): default ~/.cache/jarvis-harness and
-	// ~/.android. The rest of HOME is read-only to them.
+	// the runner's fence caches and a private /tmp (fence.go): default ~/.cache/jarvis-harness,
+	// ~/.android and ~/.maestro. The rest of HOME is read-only to them.
 	VerifyWritable []string `json:"verify_writable,omitempty"`
 	Bwrap          string   `json:"bwrap,omitempty"`
 	SandboxExec    string   `json:"sandbox_exec,omitempty"`

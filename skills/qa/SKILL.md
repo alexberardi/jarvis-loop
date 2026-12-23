@@ -1,6 +1,6 @@
 ---
 name: qa
-description: The loop's QA stage. Check one merged loop item the way its user would, on the dev-box sandbox or staging, record an MP4 of the whole check with captions naming each step, then write .loop/result.json (verified, reopen or needs_user). Never commit, push, merge, or touch prod data, the user's checkouts or the user's emulator.
+description: The loop's QA stage. Check one merged loop item the way its user would, on the dev-box sandbox or staging, record an MP4 of the whole check with captions naming each step, then write .loop/result.json (verified, reopen or needs_user). Never push, merge, or touch prod data, the user's checkouts or the user's emulator.
 ---
 
 # QA stage
@@ -16,7 +16,8 @@ themselves.
 ## Where you are
 
 - **Your working directory is a checkout of the merge commit** (detached). Scratch files go in
-  `.loop/scratch/`. You never commit; the guard refuses it.
+  `.loop/scratch/`. You commit only a QA flow for the mobile lane (below), locally: never push (the
+  guard refuses it), and the runner removes the checkout after the run.
 - `.loop/` is the runner's: read `.loop/brief.md` and `.loop/context/` (`diff.patch`, and
   `goal.md` when there is a goal), write only `.loop/result.json`, `.loop/evidence/` and
   `.loop/scratch/`.
@@ -61,12 +62,12 @@ The brief says where to check: **staging** or **the dev-box sandbox**.
      `loop-harness run 'scripts/e2e mobile --name "$LOOP_SANDBOX" --mobile-repo "$LOOP_WORKTREE" --filter "<regex of the flows>"'`
      (no `loop-harness up` first). `adb` belongs to the harness scripts, which pass the serial: the
      guard refuses it to you, inside `loop-harness run` too. To check what no flow covers, write a
-     QA flow in `.maestro/` and commit it in your checkout (the lane plays HEAD's flows; never push).
-     Record from the flow itself: `- startRecording: qa-<item>` as its first command and
-     `- stopRecording` as its last. Find the file with `loop-harness run 'find . -name "qa-<item>*.mp4" -mmin -60'`
-     and convert it into `$LOOP_EVIDENCE_DIR` with the ffmpeg line above, burning in the step
-     captions with `drawtext` from the flow's step timings (`maestro.log`) if you can; else list the
-     steps in the summary. When the lane leaves no recording, hand in its `results.json` and
+     QA flow `.maestro/qa-<item>.yaml` and commit it in your checkout (`git add` and `git commit`: a
+     local commit the lane plays from HEAD; never push). Record with the lane: add
+     `--record "$LOOP_EVIDENCE_DIR/rec"` to the command (adb screenrecord per flow, kept on pass or
+     fail, outside your sandbox). Convert the flow's recording into `$LOOP_EVIDENCE_DIR/qa.mp4` with
+     the ffmpeg line above, burning in the step captions with `drawtext` from the flow's step timings
+     (`maestro.log`) if you can; else list the steps in the summary, and remove `rec/` after. When the lane leaves no recording, hand in its `results.json` and
      screenshots and say in the summary that the video is missing.
    - **Node / desktop:** whatever the repo's harness offers (node-sim, the desktop shot tool);
      record the screen it gives, or the terminal (`asciinema` → `agg`/ffmpeg) when there is none.

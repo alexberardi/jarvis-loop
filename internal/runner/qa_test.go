@@ -55,13 +55,23 @@ func TestQABrief(t *testing.T) {
 	mob.Resources = []string{"emulator"}
 	m := Brief(StageQA, mob, RunInfo{Slug: "o/jarvis-node-mobile", Base: "main", Harness: &HarnessConfig{Repo: "o/jarvis-server", Up: "up", Down: "down"}})
 	for _, want := range []string{"emulator of this run's own", "`o/jarvis-server`'s e2e lane", `scripts/e2e mobile --name "$LOOP_SANDBOX" --mobile-repo "$LOOP_WORKTREE"`,
-		"startRecording: qa-9", "`adb` is refused"} {
+		"add `.maestro/qa-9.yaml` and commit it", `--record "$LOOP_EVIDENCE_DIR/rec"`, "`adb` is refused"} {
 		if !strings.Contains(m, want) {
 			t.Errorf("mobile brief lacks %q:\n%s", want, m)
 		}
 	}
 	if StaticBrief(StageQA) != StaticBrief(StageQA) || !strings.HasPrefix(b, StaticBrief(StageQA)) {
 		t.Fatal("the QA brief does not start with its static part")
+	}
+}
+
+// QA commits its Maestro flow locally (the e2e lane plays HEAD's flows); triage, review and the
+// rest stay read-only, and build commits as before.
+func TestReadOnlyStages(t *testing.T) {
+	for stage, want := range map[string]bool{StageBuild: false, StageQA: false, StageTriage: true, StageReview: true, StageLand: true} {
+		if got := readOnlyStage(stage); got != want {
+			t.Errorf("readOnlyStage(%s) = %v, want %v", stage, got, want)
+		}
 	}
 }
 
