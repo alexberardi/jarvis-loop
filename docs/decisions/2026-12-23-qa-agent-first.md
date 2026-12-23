@@ -22,9 +22,12 @@ a verdict, (c) when no QA run took it in 6 hours (#12), and (d) on a `needs_user
   only what it could not check, with why.
 - **No ping before an agent tried.** The merge and deploy lines never mention the approver: "the QA
   agent checks it" when a QA runner is seen for the item, else "waiting for the QA agent … if no QA
-  run takes it in 6 h, the orchestrator looks at it before you are asked". The Verified and Reopen
-  buttons stay on every qa line (a hand check still works). The same for "Proof passed" when only
-  manual looks are left, and for the loop repo's "Merged; the QA agent checks it once it's deployed".
+  run takes it in 6 h, the orchestrator looks at it before you are asked". These lines carry no
+  Verified and Reopen buttons either (user, 2026-12-23: "if something is picked up by automated QA,
+  i shouldn't get a slack message to verify"); nor does "Proof passed" when only manual looks are
+  left, or the loop repo's "Merged; the QA agent checks it once it's deployed". The buttons come
+  only with a QA outcome that asks the user (`needs_user`, or a give-up after the orchestrator's
+  retry); `loop verified` and the board still work by hand.
 - **QA gave up → the orchestrator first.** After `MaxQAAttempts` (2) runs without a verdict the item
   waits for the orchestrator (`qa_user = orchestrator`, trigger `qa_gave_up`), not the user. Its
   thread says so, without a ping. The orchestrator may `retry` it **once** (`pipeline.OrchQARetry`:

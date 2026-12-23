@@ -18,7 +18,7 @@
     {"do": "runner", "claims": "a"},
     {"do": "runner_idle"},
     {"do": "expect", "stage": {"a": "qa"},
-     "messages": [{"thread": "a", "from": "bot", "text": "^#1 Make the chime louder: Merged — the QA agent checks it\\. .*\\nThe QA agent also checks: by_ear: the chime is loud enough across the kitchen\\.\\nIt records the check on video and marks it verified, reopens it, or asks you only for what it cannot check, saying why; Verified and Reopen still work by hand\\.", "buttons": ["Verified", "Reopen"]}]},
+     "messages": [{"thread": "a", "from": "bot", "text": "^#1 Make the chime louder: Merged — the QA agent checks it\\. .*\\nThe QA agent also checks: by_ear: the chime is loud enough across the kitchen\\.\\nIt records the check on video and marks it verified, reopens it, or asks you only for what it cannot check, saying why\\."}]},
 
     {"do": "runner", "claims": "a"},
     {"do": "runner_idle"},

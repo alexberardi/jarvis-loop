@@ -45,11 +45,13 @@ func (b *Bot) deployedMessage(auto bool, e store.Event, d store.Detail) Message 
 	return b.qaAsk(auto, it, "Deployed", deployed)
 }
 
-// qaAsk is the merged item's line with the Verified and Reopen buttons. It never mentions the
-// approver (#41, docs/decisions/2026-12-23-qa-agent-first.md): the QA agent checks every qa item
-// first, the proof's manual looks included, and the user is asked only from a QA outcome that
-// says why the agent could not. With a proof (docs/decisions/2026-10-18-qa-proofs.md) that still
-// has automatic checks to pass, it says the loop checks those too.
+// qaAsk is the merged item's line. It never mentions the approver
+// (docs/decisions/2026-12-23-qa-agent-first.md): the QA agent checks every qa item first, the
+// proof's manual looks included, and the user is asked only from a QA outcome that says why the
+// agent could not. When a QA agent will check it (auto) the line has no buttons, since there is
+// nothing for the user to do; otherwise it carries Verified and Reopen for a hand check. With a
+// proof (docs/decisions/2026-10-18-qa-proofs.md) that still has automatic checks to pass, it says
+// the loop checks those too.
 func (b *Bot) qaAsk(auto bool, it pipeline.Item, what, detail string) Message {
 	head := fmt.Sprintf("%s: %s — the QA agent checks it", ref(it.ID, it.Title), what)
 	agent := "It records the check on video and marks it verified, reopens it, or asks you only for what it cannot check, saying why"
@@ -61,7 +63,10 @@ func (b *Bot) qaAsk(auto bool, it pipeline.Item, what, detail string) Message {
 	if l := it.Proof.Looks(); len(l) > 0 {
 		looks = "\nThe QA agent also checks: " + b.field(strings.Join(l, "; "), 600, it.ID) + "."
 	}
-	text := fmt.Sprintf("%s. %s.%s\n%s; Verified and Reopen still work by hand.", head, detail, looks, agent)
+	text := fmt.Sprintf("%s. %s.%s\n%s.", head, detail, looks, agent)
+	if !auto {
+		text = strings.TrimSuffix(text, ".") + "; Verified and Reopen still work by hand."
+	}
 	switch st := it.Proof.Status(); {
 	case auto:
 	case st == pipeline.CheckPending || st == pipeline.CheckWaiting || st == pipeline.CheckFailed:
@@ -74,14 +79,12 @@ func (b *Bot) qaAsk(auto bool, it pipeline.Item, what, detail string) Message {
 		}
 		text += "\nIt is verified when every automatic check passes, and " + reopen + "; Verified and Reopen still work by hand."
 	}
-	value := strconv.FormatInt(it.ID, 10)
-	return Message{Text: head, Blocks: []map[string]any{
-		section(text),
-		{"type": "actions", "block_id": "qa", "elements": []any{
-			button("Verified", "qa_verified", value, "primary"),
-			button("Reopen", "qa_reopen", value, "danger"),
-		}},
-	}}
+	if auto {
+		return Message{Text: head, Blocks: []map[string]any{section(text)}}
+	}
+	m := b.withQAButtons(text, it.ID)
+	m.Text = head
+	return m
 }
 
 // proofCheckedMessage is a check of the proof that changed where it stands: its automatic checks
