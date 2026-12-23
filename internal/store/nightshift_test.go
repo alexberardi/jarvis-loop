@@ -232,7 +232,7 @@ func TestNightScopeChoice(t *testing.T) {
 	if len(ans) != 1 || ans[0].Actor != NightActor || !strings.HasPrefix(str(ans[0].Data, "answer"), "doc-only for now") {
 		t.Fatalf("answer %+v", ans)
 	}
-	// The night shift's item does not count against the orchestrator's 5 a day.
+	// The night shift's item is not an orchestrator add.
 	var n int
 	if err := s.r.QueryRow(`SELECT COUNT(*) FROM events WHERE kind = ?`, KindOrchAdded).Scan(&n); err != nil || n != 0 {
 		t.Fatalf("orchestrator.added %d %v", n, err)
@@ -364,7 +364,7 @@ func TestNightEscalationClassChecked(t *testing.T) {
 	s, _ := open(t)
 	ctx := context.Background()
 	it := add(t, s, "x", "")
-	if _, err := s.OrchEscalateNight(ctx, orch, it.ID, "t", "r", "why", pipeline.ClassTicketLimit, "", ""); code(err) != pipeline.CodeInvalidField {
+	if _, err := s.OrchEscalateNight(ctx, orch, it.ID, "t", "r", "why", "ticket_limit", "", ""); code(err) != pipeline.CodeInvalidField {
 		t.Fatalf("ticket_limit: %v", err)
 	}
 	if _, err := s.OrchEscalateNight(ctx, orch, 0, "t", "r", "why", pipeline.ClassVerifyFlake, "", ""); code(err) != pipeline.CodeMissingField {
@@ -372,51 +372,6 @@ func TestNightEscalationClassChecked(t *testing.T) {
 	}
 	if _, err := s.OrchEscalateNight(ctx, orch, it.ID, "t", "r", "why", pipeline.ClassScopeChoice, "", ""); code(err) != pipeline.CodeMissingField {
 		t.Fatalf("scope without deferred: %v", err)
-	}
-}
-
-// ticket_limit: the 6th process ticket at 02:00 passes and the 11th is refused; the 6th other
-// ticket at night is refused; the 6th at 10:00 is refused.
-func TestNightTicketLimit(t *testing.T) {
-	ny, _ := time.LoadLocation(OrchDayZone)
-	for _, c := range []struct {
-		name     string
-		at       time.Time
-		repo     string
-		allowed  int
-		nightAct bool
-	}{
-		{"process at night", time.Date(2026, 10, 20, 2, 0, 0, 0, ny), "alexberardi/jarvis-loop", pipeline.OrchAddsPerNight, true},
-		{"other at night", time.Date(2026, 10, 20, 2, 0, 0, 0, ny), "jarvis-server", pipeline.OrchAddsPerDay, false},
-		{"process at 10:00", time.Date(2026, 10, 20, 10, 0, 0, 0, ny), "alexberardi/jarvis-loop", pipeline.OrchAddsPerDay, false},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			clk := clock.NewFake(c.at)
-			s, err := Open(t.TempDir(), clk)
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer s.Close()
-			s.SetRepos([]string{"alexberardi/jarvis-loop", "alexberardi/jarvis-server"})
-			nightMode(t, s, pipeline.NightAuto)
-			ctx := context.Background()
-			for i := 1; i <= c.allowed+1; i++ {
-				it, _, err := s.OrchAdd(ctx, orch, NewItem{Title: "t", Repo: c.repo, Priority: "P1"}, "sig "+strings.Repeat("x", i), "process")
-				if i > c.allowed {
-					if code(err) != pipeline.CodeLimit {
-						t.Fatalf("ticket %d: %v", i, err)
-					}
-					continue
-				}
-				if err != nil {
-					t.Fatalf("ticket %d: %v", i, err)
-				}
-				acts := nightEvents(t, s, it.ID, KindOrchNightAction)
-				if want := c.nightAct && i > pipeline.OrchAddsPerDay; (len(acts) == 1) != want {
-					t.Fatalf("ticket %d: night actions %+v", i, acts)
-				}
-			}
-		})
 	}
 }
 
@@ -491,9 +446,16 @@ func TestNightNewQuestion(t *testing.T) {
 	}
 }
 
-// The night ticket cap is 10, the item's number.
-func TestNightTicketCapIsTen(t *testing.T) {
-	if pipeline.OrchAddsPerNight != 10 || pipeline.OrchAddsPerDay != 5 {
-		t.Fatalf("caps: %d a night, %d a day", pipeline.OrchAddsPerNight, pipeline.OrchAddsPerDay)
+// A stored ticket_limit (a class removed with the add cap, #33) is dropped on read, so the
+// control still saves.
+func TestNightRemovedClassDroppedOnRead(t *testing.T) {
+	s, _ := open(t)
+	if _, err := s.w.Exec(`UPDATE control SET night_classes_off = '["scope_choice","ticket_limit"]' WHERE id = 1`); err != nil {
+		t.Fatal(err)
+	}
+	nightMode(t, s, pipeline.NightAuto)
+	c, err := s.Control(context.Background())
+	if err != nil || len(c.NightClassesOff) != 1 || c.NightClassesOff[0] != pipeline.ClassScopeChoice {
+		t.Fatalf("%v %v", c.NightClassesOff, err)
 	}
 }

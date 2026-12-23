@@ -1,0 +1,21 @@
+{
+  "name": "orchestrator-files-without-a-cap",
+  "about": "Item #33 (docs/decisions/2026-12-23-no-add-cap.md): loopd no longer counts the orchestrator's adds. In one turn the orchestrator files seven tickets with distinct signatures (past the old cap of 5 a day) and all seven land; an eighth add with the first one's signature is folded into that open ticket (seen_again), not filed, and nothing is refused.",
+  "stages": ["build", "orchestrate"],
+  "steps": [
+    {"do": "add", "item": "a", "title": "Polish the status page", "priority": "P3"},
+    {"do": "script", "for": "orchestrate", "play": "file_many"},
+    {"do": "clock", "advance": "15m"},
+    {"do": "runner", "claims": "orchestrator"},
+    {"do": "runner_idle"}
+  ],
+  "expect": {
+    "stage": {"#2": "triage", "#8": "triage"},
+    "repo": {"#2": "sandbox/jarvis-loop", "#8": "sandbox/jarvis-loop"},
+    "events": [
+      {"kind": "orchestrator.added", "actor": "orchestrator", "count": 7},
+      {"item": "#2", "kind": "orchestrator.seen_again", "actor": "orchestrator", "data": {"signature": "^asked by the user a$"}, "count": 1},
+      {"kind": "refused", "count": 0}
+    ]
+  }
+}

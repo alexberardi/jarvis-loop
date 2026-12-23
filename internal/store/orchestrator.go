@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"fmt"
 	"math"
 	"strconv"
 	"strings"
@@ -296,7 +295,7 @@ func isOpen(st pipeline.Stage) bool { return st != pipeline.Done && st != pipeli
 
 // OrchAdd files an item (a process ticket or a follow-up) with a failure signature. An open item
 // filed with the same normalised signature is returned instead (dup), with the new reason recorded
-// on it; otherwise at most pipeline.OrchAddsPerDay a day.
+// on it. There is no count of adds (docs/decisions/2026-12-23-no-add-cap.md).
 func (s *Store) OrchAdd(ctx context.Context, actor string, n NewItem, signature, reason string) (it pipeline.Item, dup bool, err error) {
 	sig := pipeline.NormaliseSignature(signature)
 	err = s.tx(ctx, func(tx *sql.Tx) error {
@@ -323,29 +322,12 @@ func (s *Store) OrchAdd(ctx context.Context, actor string, n NewItem, signature,
 			return s.event(tx, Event{ItemID: existing, Actor: actor, Kind: KindOrchSeenAgain,
 				Data: map[string]any{"signature": sig, "raw_signature": signature, "reason": r, "title": n.Title}})
 		}
-		var added int
-		if err := tx.QueryRow(`SELECT COUNT(*) FROM events WHERE kind = ? AND actor LIKE ? AND at > ?`,
-			KindOrchAdded, orchPrefix+"%", s.clock.Now().Add(-24*time.Hour).UnixNano()).Scan(&added); err != nil {
-			return err
-		}
 		if n.Source == "" {
 			n.Source = "finding"
 		}
 		if n.Repo, err = s.ResolveRepo(n.Repo); err != nil {
 			return err
 		}
-		set, err := s.nightSetting(tx)
-		if err != nil {
-			return err
-		}
-		process := isProcessTicket(n.Repo)
-		if limit := pipeline.OrchAddCap(set, s.clock.Now(), s.orchLoc(), process); added >= limit {
-			if limit > pipeline.OrchAddsPerDay {
-				return errf(pipeline.CodeLimit, "already %d items filed in the last 24 hours (%d for process tickets at night); recommend the next one to the user", added, limit)
-			}
-			return errf(pipeline.CodeLimit, "already %d items filed in the last 24 hours; recommend the next one to the user", added)
-		}
-		nightCap := added >= pipeline.OrchAddsPerDay
 		if it, err = pipeline.NewItem(n.Title, n.Ask, n.Repo, n.Priority, n.Source, s.clock.Now()); err != nil {
 			return err
 		}
@@ -359,17 +341,8 @@ func (s *Store) OrchAdd(ctx context.Context, actor string, n NewItem, signature,
 		if err := checkDependencies(tx, it); err != nil {
 			return err
 		}
-		if err := s.event(tx, Event{ItemID: it.ID, Actor: actor, Kind: KindOrchAdded,
-			Data: map[string]any{"signature": sig, "raw_signature": signature, "reason": r}}); err != nil {
-			return err
-		}
-		if !nightCap {
-			return nil
-		}
-		// Past the day's cap on the night's: a night action, with its undo.
-		return s.event(tx, Event{ItemID: it.ID, Actor: NightActor, Kind: KindOrchNightAction, Data: map[string]any{
-			"class": pipeline.ClassTicketLimit, "reason": r, "undo": fmt.Sprintf("loop drop %d", it.ID),
-			"action": fmt.Sprintf("filed this process ticket past the day's cap (%d of %d at night)", added+1, pipeline.OrchAddsPerNight)}})
+		return s.event(tx, Event{ItemID: it.ID, Actor: actor, Kind: KindOrchAdded,
+			Data: map[string]any{"signature": sig, "raw_signature": signature, "reason": r}})
 	})
 	if err != nil {
 		return it, false, s.refuse(ctx, actor, 0, "add", err)
