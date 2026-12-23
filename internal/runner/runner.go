@@ -15,6 +15,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -714,7 +715,7 @@ func (r *Runner) prepare(ctx context.Context, ru *run) (string, error) {
 		return "", err
 	}
 	info := RunInfo{Slug: ru.repo.Slug, Base: ru.repo.Base, Branch: ru.branch, Worktree: ru.wt, Scratch: ru.scratch, Sandbox: ru.sandbox,
-		RepoGroup: ru.repo.Group}
+		RepoGroup: ru.repo.Group, Mac: runtime.GOOS == "darwin"}
 	if ru.hasHarness() {
 		info.Harness = ru.repo.Harness
 		info.HarnessBin = filepath.Join(r.cfgOf(ru).harnessBinDir(), "loop-harness")

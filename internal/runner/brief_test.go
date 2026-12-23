@@ -222,3 +222,40 @@ func TestReviewBriefIndependent(t *testing.T) {
 		t.Fatalf("independent review brief:\n%s", b)
 	}
 }
+
+// On a Mac, an item that needs the emulator or a Mac is told not to boot the emulator in its own
+// Bash: Claude Code's seatbelt denies the sysctl hw.cachelinesize, so qemu reads ctr_el0 and dies
+// with SIGILL before main (#36). Elsewhere, and for other items, nothing is said.
+func TestBriefMacEmulatorSIGILL(t *testing.T) {
+	base := RunInfo{Slug: "a/b", Base: "main", Branch: "loop/12-x", Worktree: "/w", Scratch: "/s", Sandbox: "loop-12"}
+	mac := base
+	mac.Mac = true
+	const want = "**On this Mac, never boot the Android emulator in your own Bash**"
+	for _, c := range []struct {
+		what      string
+		resources []string
+		info      RunInfo
+		stage     string
+		told      bool
+	}{
+		{"an emulator item on a Mac", []string{"emulator"}, mac, StageBuild, true},
+		{"a macos item on a Mac", []string{"macos"}, mac, StageBuild, true},
+		{"a macos item's review on a Mac", []string{"macos"}, mac, StageReview, true},
+		{"a macos item's triage on a Mac", []string{"macos"}, mac, StageTriage, true},
+		{"an emulator item on Linux", []string{"emulator"}, base, StageBuild, false},
+		{"a gpu item on a Mac", []string{"gpu"}, mac, StageBuild, false},
+		{"an item with no resources on a Mac", nil, mac, StageBuild, false},
+	} {
+		b := Brief(c.stage, Item{ID: 12, Title: "Flows", Resources: c.resources}, c.info)
+		if got := strings.Contains(b, want); got != c.told {
+			t.Errorf("%s: told about the SIGILL = %v, want %v", c.what, got, c.told)
+		}
+		if c.told {
+			for _, w := range []string{"`hw.cachelinesize`", "SIGILL", "`loop-guard` refuses `emulator` and `qemu-system-*`", "`loop-harness`", "verify steps"} {
+				if !strings.Contains(b, w) {
+					t.Errorf("%s: the brief lacks %q", c.what, w)
+				}
+			}
+		}
+	}
+}

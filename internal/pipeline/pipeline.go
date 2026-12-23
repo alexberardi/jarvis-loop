@@ -112,8 +112,11 @@ const (
 // through the runner (docs/decisions/2026-10-23-emulator-claims.md).
 const ResourceEmulator = "emulator"
 
+// ResourceMacOS is the resource of work that needs a Mac (Xcode, the iOS simulator).
+const ResourceMacOS = "macos"
+
 // Resources a runner may offer and an item may need.
-var Resources = []string{"gpu", "voice", ResourceEmulator, "macos"}
+var Resources = []string{"gpu", "voice", ResourceEmulator, ResourceMacOS}
 
 // Sources an item may come from.
 var Sources = []string{"user", "finding", "nightly", "scout"}

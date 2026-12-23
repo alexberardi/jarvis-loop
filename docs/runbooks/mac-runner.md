@@ -152,7 +152,10 @@ worked while loopd was on the dev box, kept for a rollback.
 `active_agents` (default 4) and the per-stage and per-resource limits are **global**: loopd counts
 every live lease, whichever runner holds it, so the Macs' agents come out of the same budget as the
 dev box's. The `gpu` and `emulator` limits are not per runner either; the Macs offer neither, so
-that does not matter here. To allow one Mac item at a time across both Macs, set a `macos` limit
+that does not matter here. (An agent on a Mac cannot boot the Android emulator in its own Bash:
+Claude Code's seatbelt denies the sysctl `hw.cachelinesize`, so qemu dies with SIGILL on `ctr_el0`.
+It boots only through `loop-harness` or a verify step, in the runner's fence; do not add it to
+`excluded_commands`: [decision](../decisions/2026-12-23-qemu-sigill-agent-sandbox.md).) To allow one Mac item at a time across both Macs, set a `macos` limit
 of 1 in loopd's control (`PUT /control` with `{"limits": {"macos": 1}}`, a user token).
 
 **The last slot is held for Mac work while a Mac item can run**
