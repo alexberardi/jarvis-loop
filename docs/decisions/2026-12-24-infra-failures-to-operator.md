@@ -65,6 +65,7 @@ went to needs_you, then the orchestrator, then a ping.
 
 - A sandbox limit killing a harness command has no stable runner text yet, so it is not
   classified; it still reaches the user as a run failure.
-- #201's stale-head detection in review is separate; this only routes the existing failure.
+- A stale head is #97's (#201) `back_to_review`; `stale_head` only routes what is left (the new
+  head's diff could not be read).
 - An infra item is not released on its own when a later run on the same runner succeeds: the
   operator closes it.
