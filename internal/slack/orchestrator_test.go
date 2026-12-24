@@ -3,6 +3,7 @@ package slack
 import (
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -691,5 +692,42 @@ func TestNightWordIsTheApprovers(t *testing.T) {
 	}
 	if n := len(e.messages()); n != 1 {
 		t.Fatalf("the approver's night went to a turn: %d messages", n)
+	}
+}
+
+// A qa item escalated to the user (QA gave up, the orchestrator could not settle it) gets
+// Verified and Reopen from the loop bot in its thread: its merge line has none when a QA agent
+// took it (user, 2026-12-23), and the orchestrator app's buttons go to its own socket.
+func TestEscalationOfAQAItemHasQAButtons(t *testing.T) {
+	e := newOrchEnv(t)
+	id := e.add("chime louder")
+	e.toQA(id)
+	e.orchCalls()
+	e.escalate(id, "QA could not hear the chime", "check it by ear")
+	loop, _ := e.orchCalls()
+	posts := only(t, loop, "chat.postMessage")
+	if len(posts) != 1 || posts[0].Body["thread_ts"] != e.thread(id) {
+		t.Fatalf("loop posts %+v", posts)
+	}
+	if ids := actionIDs(posts[0]); len(ids) != 2 || ids[0] != "qa_verified" || ids[1] != "qa_reopen" {
+		t.Fatalf("buttons %v", ids)
+	}
+	e.press(Approver, ChannelLoop, "qa-ts", "qa_verified", "qa", fmt.Sprint(id))
+	if s := e.item(id).Item.Stage; s != pipeline.Done {
+		t.Fatalf("stage %s after Verified, want done", s)
+	}
+}
+
+func TestEscalationOfAQAItemWithoutTheOrchestratorApp(t *testing.T) {
+	e := newBotEnv(t)
+	id := e.add("chime louder")
+	e.toQA(id)
+	e.calls()
+	if _, err := e.st.OrchEscalate(e.ctx, orchActor, id, "QA could not hear the chime", "check it by ear", "by ear"); err != nil {
+		t.Fatal(err)
+	}
+	posts := only(t, e.calls(), "chat.postMessage")
+	if len(posts) != 1 || !slices.Contains(actionIDs(posts[0]), "qa_verified") {
+		t.Fatalf("posts %+v", posts)
 	}
 }

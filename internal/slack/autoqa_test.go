@@ -1,6 +1,7 @@
 package slack
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -87,3 +88,18 @@ func TestAutoQAServable(t *testing.T) {
 		}
 	}
 }
+
+// A merge or deploy line that a QA agent will check carries no Verified/Reopen buttons (user,
+// 2026-12-23): there is nothing for the user to do. Without a QA runner the hand check stays.
+func TestQAAskButtonsOnlyWithoutAutoQA(t *testing.T) {
+	e := newBotEnv(t)
+	it := pipeline.Item{ID: 7, Title: "Repeat alarms", Stage: pipeline.QA}
+	if m := e.b.qaAsk(true, it, "Merged", "pr merged"); len(m.Blocks) != 1 || strings.Contains(m.Text+allBlocks(m), "Verified") {
+		t.Fatalf("auto QA line offers the hand check: %+v", m)
+	}
+	if m := e.b.qaAsk(false, it, "Merged", "pr merged"); len(m.Blocks) != 2 || m.Blocks[1]["block_id"] != "qa" {
+		t.Fatalf("hand-check line lacks its buttons: %+v", m)
+	}
+}
+
+func allBlocks(m Message) string { return fmt.Sprint(m.Blocks) }

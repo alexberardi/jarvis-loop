@@ -1,6 +1,6 @@
 {
   "name": "auto-qa",
-  "about": "Automated QA (docs/decisions/2026-12-23-automated-qa.md). The runner names the qa stage. a and b are marked for QA and merge into qa; the merge line says the QA agent checks it, with no ping. a's QA run uploads an MP4 and returns verified: a is done, with the video as evidence and 'QA verified by agent' in its thread. b's QA run returns needs_user with a category not on the list: the runner refuses it, retries once, and the run fails; b stays in qa with one attempt used. Its second run asks the user by_ear, which is on the list: b waits for the user with the Verified and Reopen buttons, and nothing claims it again.",
+  "about": "Automated QA (docs/decisions/2026-12-23-automated-qa.md). The runner names the qa stage. a and b are marked for QA and merge into qa; the merge line says the QA agent checks it, with no buttons, with no ping. a's QA run uploads an MP4 and returns verified: a is done, with the video as evidence and 'QA verified by agent' in its thread. b's QA run returns needs_user with a category not on the list: the runner refuses it, retries once, and the run fails; b stays in qa with one attempt used. Its second run asks the user by_ear, which is on the list: b waits for the user with the Verified and Reopen buttons, and nothing claims it again.",
   "stages": ["build", "review", "land", "qa"],
   "steps": [
     {"do": "add", "item": "a", "title": "Show the pairing code larger"},
@@ -16,7 +16,7 @@
     {"do": "runner", "claims": "a"},
     {"do": "runner_idle"},
     {"do": "expect", "stage": {"a": "qa"},
-     "messages": [{"thread": "a", "from": "bot", "text": "^#1 Show the pairing code larger: Merged — the QA agent checks it\\.", "buttons": ["Verified", "Reopen"]}]},
+     "messages": [{"thread": "a", "from": "bot", "text": "^#1 Show the pairing code larger: Merged — the QA agent checks it\\."}]},
     {"do": "runner", "claims": "a"},
     {"do": "runner_idle"},
     {"do": "expect", "stage": {"a": "done"},
