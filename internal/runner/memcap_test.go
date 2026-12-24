@@ -123,3 +123,31 @@ func TestMemoryCapKeepsTheCommand(t *testing.T) {
 		t.Fatalf("memory_max off should leave the command alone: %q", plain.Args)
 	}
 }
+
+// A fenced command's environment has no user bus: systemd-run still gets XDG_RUNTIME_DIR and
+// DBUS_SESSION_BUS_ADDRESS from the runner's, and the command inside the scope does not (#58: CI
+// probed systemd-run with the runner's environment, then every fenced command failed without it).
+func TestMemoryScopeGetsTheUserBus(t *testing.T) {
+	bin := t.TempDir()
+	stub := `#!/bin/sh
+[ -n "$XDG_RUNTIME_DIR" ] && [ -n "$DBUS_SESSION_BUS_ADDRESS" ] || { echo "no user bus" >&2; exit 1; }
+while [ "$1" != "--" ]; do shift; done; shift
+exec "$@"
+`
+	if err := os.WriteFile(filepath.Join(bin, "systemd-run"), []byte(stub), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	r := capRunner(t, 1<<30, true)
+	r.Env = []string{"PATH=" + os.Getenv("PATH"), "XDG_RUNTIME_DIR=/run/user/1", "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1/bus"}
+	r.memOnce.Do(func() { r.memScope = true })
+	cmd := exec.Command("/bin/sh", "-c", `echo "xdg=${XDG_RUNTIME_DIR-unset} bus=${DBUS_SESSION_BUS_ADDRESS-unset} keep=$KEEP"`)
+	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "KEEP=yes"}
+	if err := r.memCap(cmd); err != nil {
+		t.Fatal(err)
+	}
+	out, err := cmd.CombinedOutput()
+	if err != nil || string(out) != "xdg=unset bus=unset keep=yes\n" {
+		t.Fatalf("output %q, err %v", out, err)
+	}
+}

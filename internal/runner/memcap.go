@@ -172,10 +172,38 @@ func (r *Runner) memCap(cmd *exec.Cmd) error {
 			return err
 		}
 		argv[2] = memScopeScript
-		argv = append(append([]string{bin}, memScopeArgs(limit)...), argv...)
+		pre := append([]string{bin}, memScopeArgs(limit)...)
+		// systemd-run finds the user manager through these, which a fenced command's own
+		// environment drops: they go to systemd-run, and env takes them out again inside the scope.
+		if cmd.Env != nil {
+			unset := []string{"/usr/bin/env"}
+			for _, k := range []string{"XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS"} {
+				if _, ok := envLookup(cmd.Env, k); ok {
+					continue
+				}
+				if v, ok := envLookup(r.agentEnv(), k); ok {
+					cmd.Env = append(cmd.Env, k+"="+v)
+					unset = append(unset, "-u", k)
+				}
+			}
+			if len(unset) > 1 {
+				pre = append(pre, unset...)
+			}
+		}
+		argv = append(pre, argv...)
 	}
 	cmd.Path, cmd.Args = argv[0], argv
 	return nil
+}
+
+// envLookup is k's value in env (the last one wins, as in exec).
+func envLookup(env []string, k string) (string, bool) {
+	for i := len(env) - 1; i >= 0; i-- {
+		if v, ok := strings.CutPrefix(env[i], k+"="); ok {
+			return v, true
+		}
+	}
+	return "", false
 }
 
 // memUse is what a capped command used: whether its limit killed something in it, and its peak.
