@@ -183,7 +183,7 @@ func TestMemoryCapToolsIgnoreTheCommandsPath(t *testing.T) {
 	}
 }
 
-// harness_memory_max (#95): default 45% of RAM, never below memory_max, off with memory_max off.
+// harness_memory_max (#95): default 16G, never below memory_max, off with memory_max off.
 func TestHarnessMemoryLimit(t *testing.T) {
 	total := totalMemory()
 	if total <= 0 {
@@ -193,7 +193,7 @@ func TestHarnessMemoryLimit(t *testing.T) {
 		extra     string
 		mem, hmem int64
 	}{
-		{``, total / 4, total * 45 / 100},
+		{``, total / 4, max(16<<30, total/4)},
 		{`"harness_memory_max":"12G",`, total / 4, max(12<<30, total/4)},
 		{`"memory_max":"2G","harness_memory_max":"1G",`, 2 << 30, 2 << 30},
 		{`"memory_max":"off",`, 0, 0},

@@ -105,7 +105,7 @@ type Config struct {
 	memLimit  int64
 	// HarnessMemoryMax caps the harness's fences and the verify steps, the commands that build
 	// apps (an Android JS bundle plus Gradle needs more than 25% of 30 GB, #95): the same forms,
-	// default 45%, never below memory_max; off when memory_max is off.
+	// default 16G (the user's pick), never below memory_max; off when memory_max is off.
 	HarnessMemoryMax string `json:"harness_memory_max,omitempty"`
 	harnessMemLimit  int64
 	// Qwen is the Qwen builder for items whose builder is qwen (qwen.go); nil: they build with
@@ -494,7 +494,7 @@ func (c *Config) normalize() error {
 	}
 	c.memLimit = lim
 	if c.HarnessMemoryMax == "" {
-		c.HarnessMemoryMax = "45%"
+		c.HarnessMemoryMax = "16G"
 	}
 	hlim, err := MemoryLimit(c.HarnessMemoryMax, totalMemory())
 	if err != nil {
