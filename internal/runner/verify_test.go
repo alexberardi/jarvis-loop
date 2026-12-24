@@ -1004,3 +1004,75 @@ func TestVerifyConfigStepWaitsOnInfra(t *testing.T) {
 		t.Fatal("pushed after a config failure")
 	}
 }
+
+// Time spent waiting for the verify lock does not eat the run's cap (#119): a build that ends at
+// minute 40 and waits 10 minutes for another run's verify still verifies, and its heartbeats tell
+// loopd how long it waited.
+func TestVerifyLockWaitDoesNotCountAgainstTheCap(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("the pass-through fence below stands in for bubblewrap")
+	}
+	g := newRig(t, fakeclaude.Good)
+	// A fence that runs the step as it is: this test is about the clock around it.
+	fake := filepath.Join(t.TempDir(), "bwrap")
+	os.WriteFile(fake, []byte("#!/bin/sh\nwhile [ \"$1\" != -- ]; do shift; done\nshift\nexec \"$@\"\n"), 0o755)
+	g.r.Cfg.Bwrap = fake
+	g.verifyRepo(VerifyStep{Name: "unit tests", Run: "touch ran"})
+	id := g.toBuild("Add a feature")
+	cl, err := g.r.Client.Claim(g.ctx, "a", nil, []string{StageBuild})
+	if err != nil || cl == nil || cl.Item.ID != id {
+		t.Fatalf("claim %+v %v", cl, err)
+	}
+	ru, err := g.r.newRun(cl, "a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(ru.wt, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	gitT(t, ru.wt, "init", "-q")
+	gitT(t, ru.wt, "commit", "-q", "--allow-empty", "-m", "head")
+	head := gitT(t, ru.wt, "rev-parse", "HEAD")
+	ru.started = g.clk.Now()
+	g.clk.Advance(40 * time.Minute) // the build took 40 of the 45 minutes
+
+	held, err := lockFile(g.r.Cfg.VerifyLock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	type out struct {
+		res []VerifyResult
+		err error
+	}
+	done := make(chan out, 1)
+	go func() {
+		res, err := g.r.runVerify(g.ctx, ru, head, []string{"M feature.txt"})
+		done <- out{res, err}
+	}()
+	for !strings.Contains(g.logs.String(), "waiting for the verify lock") {
+		select {
+		case o := <-done:
+			t.Fatalf("verify did not wait for the lock: %+v %v", o.res, o.err)
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+	for range 10 { // the heartbeat and the wait's limit timers
+		g.clk.BlockUntil(2)
+		g.clk.Advance(time.Minute)
+	}
+	g.clk.BlockUntil(2)
+	if a := g.item(id).Lease.Activity; a == nil || a.LockWaitS < 9*60 {
+		t.Fatalf("the heartbeats do not carry the lock wait: %+v", a)
+	}
+	held.Close()
+	o := <-done
+	if o.err != nil || len(o.res) != 1 || !o.res[0].Passed() {
+		t.Fatalf("verify after a 10-minute lock wait at minute 40: %+v %v", o.res, o.err)
+	}
+	if _, err := os.Stat(filepath.Join(ru.wt, "ran")); err != nil {
+		t.Fatal("the step did not run")
+	}
+	if w := ru.lockWaitS(g.clk.Now()); w != 10*60 {
+		t.Fatalf("lock wait %ds, want 600", w)
+	}
+}

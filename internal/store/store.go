@@ -1354,7 +1354,8 @@ func (s *Store) sweep(tx *sql.Tx) error {
 		return err
 	}
 	for _, l := range live {
-		switch pipeline.JudgeLease(l.ClaimedAt, l.ExpiresAt, now, ctl.MaxRun()) {
+		// The run's wait for the verify lock does not count against its cap (#119).
+		switch pipeline.JudgeLease(l.ClaimedAt, l.ExpiresAt, now, ctl.MaxRun()+l.Activity.LockWait()) {
 		case pipeline.LeaseExpired:
 			if err := endLease(tx, l.ID, now, "expired"); err != nil {
 				return err

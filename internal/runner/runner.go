@@ -404,6 +404,9 @@ type run struct {
 	verifySandbox string
 	settings      string
 	started       time.Time
+	// lockWait (ns) is the time the run has waited for the verify lock; lockSince (unix ns) is
+	// when its current wait began (0: not waiting). loopd adds the wait to the run's cap (#119).
+	lockWait, lockSince int64 // sync/atomic: the agent heartbeat reads them
 
 	// A plan turn's (plan.go): the plan and the turn (stage is the turn's persona), the session
 	// it resumes ("" for a new one) and its time cap (plan_turn_minutes).
