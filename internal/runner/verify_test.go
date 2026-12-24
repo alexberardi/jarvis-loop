@@ -970,8 +970,6 @@ func TestVerifyConfigReason(t *testing.T) {
 	}
 }
 
-// #84 end to end: a build whose runner.json step fails at once on a path the box lacks waits on
-// one infra item for the operator (verify_config), with no bounce and nothing pushed (#112).
 func TestStepCmd(t *testing.T) {
 	for run, want := range map[string]string{"npx playwright test": "npx", "CI=1 FOO=x scripts/check -v": "scripts/check", "": ""} {
 		if got := stepCmd(run); got != want {
@@ -980,11 +978,18 @@ func TestStepCmd(t *testing.T) {
 	}
 }
 
+// #84 end to end: a build whose runner.json step fails at once on a path the box lacks waits on
+// one infra item for the operator (verify_config), with no bounce and nothing pushed (#112).
 func TestVerifyConfigStepWaitsOnInfra(t *testing.T) {
-	g := newRig(t, fakeclaude.Good)
-	if err := g.r.ProbeFence(); err != nil {
-		t.Fatalf("bubblewrap cannot run here (the runner needs it): %v", err)
+	if runtime.GOOS != "linux" {
+		t.Skip("the pass-through fence below stands in for bubblewrap")
 	}
+	g := newRig(t, fakeclaude.Good)
+	// The step runs as it is (bubblewrap is not the subject); the base check would see the same
+	// failure, so this also proves a config failure is not compared with the base.
+	fake := filepath.Join(t.TempDir(), "bwrap")
+	os.WriteFile(fake, []byte("#!/bin/sh\nwhile [ \"$1\" != -- ]; do shift; done\nshift\nexec \"$@\"\n"), 0o755)
+	g.r.Cfg.Bwrap = fake
 	g.verifyRepo(VerifyStep{Name: "admin UI screenshots", Run: `ls .sandbox/shots`})
 	id := g.toBuild("Add a feature")
 	g.runOnce()
