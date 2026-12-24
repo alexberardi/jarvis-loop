@@ -238,3 +238,18 @@ func TestFenceBigMemGetsTheHarnessLimit(t *testing.T) {
 		}
 	}
 }
+
+// Every harness command gets harness_memory_max (#95), on both of the session's branches: in
+// the agent's worktree, and in a repo-scoped harness's own checkout beside it.
+func TestHarnessSessionFenceIsBigMem(t *testing.T) {
+	for _, s := range []*harnessSession{{dir: "/w", wt: "/w"}, {dir: "/h", wt: "/w"}} {
+		if !s.fenceOpts().BigMem {
+			t.Errorf("dir %s wt %s: the harness fence lost harness_memory_max", s.dir, s.wt)
+		}
+	}
+	// The 16G default fits the Android builds measured: the mini's peaked at 4.6 GiB, the
+	// devbox's at 7.6 GiB (both killed under memory_max's 25%).
+	if lim, _ := MemoryLimit("16G", 0); lim < 46<<30/10 || lim < 76<<30/10 {
+		t.Errorf("16G is %d bytes, below a measured Android build", lim)
+	}
+}
