@@ -67,6 +67,9 @@ type VerifyResult struct {
 	// this runner (basecheck.go): main's failure, not the change's, so the step counts as passed.
 	FailsOnBase []string
 	BaseSHA     string
+	// Cmd is the step's own command (the first word of its run, past VAR= assignments): the only
+	// program whose "not found" VerifyConfigReason blames on runner.json.
+	Cmd string `json:"-"`
 }
 
 // Passed reports whether the step passed (a skipped step passes).
@@ -570,7 +573,7 @@ func anyMatch(globs []string, paths []pipeline.ChangedPath) bool {
 // verifyStep runs one step: in the worktree, or a fresh checkout of another configured repo at its
 // base; output to a log in the run dir; files from LOOP_EVIDENCE_DIR collected.
 func (r *Runner) verifyStep(ctx context.Context, ru *run, n int, st VerifyStep, head string, limit time.Duration, deadline time.Time) (VerifyResult, error) {
-	res := VerifyResult{Name: st.Name}
+	res := VerifyResult{Name: st.Name, Cmd: stepCmd(st.Run)}
 	tag := fmt.Sprintf("verify-%d-%s", n, Slug(st.Name))
 	dir := filepath.Join(ru.dir, "verify", tag)
 	evDir := filepath.Join(dir, "evidence")
@@ -807,11 +810,32 @@ func VerifyMaskedReason(v VerifyResult) string {
 // config: a step that tested anything takes longer.
 const verifyConfigWithin = 10
 
-// verifyConfigLine is the shell's own complaint that the step's command or a path it cd's to or
-// lists is missing ("bash: npx: command not found", "scripts/shots: line 4: cd: .sandbox/x: No
-// such file or directory", "ls: cannot access '.sandbox/shots'"), not a test's or a program's
-// ("open testdata/x.json: no such file or directory", "FileNotFoundError", "ENOENT": the change's).
-var verifyConfigLine = regexp.MustCompile(`^\S+: (?:line \d+: )?(?:cd: )?[^\s:]+: (?:command not found|No such file or directory)$|^ls: cannot access '`)
+// verifyConfigLine is the shell's own complaint about a missing command or path: group 1 is what
+// is missing ("bash: npx: command not found", "scripts/shots: line 4: cd: .sandbox/x: No such file
+// or directory"). Only the step's own command, a cd or an ls counts (verifyConfigBlames): a
+// program the step runs failing on a file ("cat: testdata/x.txt: ...", a missing repo script the
+// check calls) is the change's.
+var verifyConfigLine = regexp.MustCompile(`^\S+: (?:line \d+: )?(cd: )?([^\s:]+): (?:command not found|No such file or directory)$`)
+
+// verifyConfigBlames reports whether log line l says the step's own config is wrong: its command
+// cmd missing, a cd into a missing dir, or ls of a missing path.
+func verifyConfigBlames(l, cmd string) bool {
+	if strings.HasPrefix(l, "ls: cannot access '") {
+		return true
+	}
+	m := verifyConfigLine.FindStringSubmatch(l)
+	return m != nil && (m[1] != "" || cmd != "" && m[2] == cmd)
+}
+
+// stepCmd is the first word of a step's run past leading VAR=value assignments.
+func stepCmd(run string) string {
+	for _, f := range strings.Fields(run) {
+		if !strings.Contains(f, "=") {
+			return f
+		}
+	}
+	return ""
+}
 
 // VerifyConfigReason is the error for a step that failed at once on its own config (runner.json):
 // its command not found or a path its shell needs missing, within seconds, before it tested the
@@ -824,7 +848,7 @@ func VerifyConfigReason(v VerifyResult) string {
 	}
 	why := ""
 	for _, l := range strings.Split(v.Log, "\n") {
-		if l = strings.TrimSpace(l); verifyConfigLine.MatchString(l) {
+		if l = strings.TrimSpace(l); verifyConfigBlames(l, v.Cmd) {
 			why = l
 			break
 		}

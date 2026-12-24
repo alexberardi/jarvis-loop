@@ -940,7 +940,7 @@ func TestVerifyConfigReason(t *testing.T) {
 	}{
 		{VerifyResult{Name: "admin UI screenshots", ExitCode: 2, Seconds: 0, Log: "+ cd .sandbox/default\nscripts/shots: line 4: cd: .sandbox/default: No such file or directory\n"},
 			`runner config: verify "admin UI screenshots" failed at once (exit 2 in 0s: scripts/shots: line 4: cd: .sandbox/default: No such file or directory); the step, not the change, nothing was pushed`},
-		{VerifyResult{Name: "unit", ExitCode: 127, Seconds: 1, Log: "bash: npx: command not found\n"},
+		{VerifyResult{Name: "unit", Cmd: "npx", ExitCode: 127, Seconds: 1, Log: "bash: npx: command not found\n"},
 			`runner config: verify "unit" failed at once (exit 127 in 1s: bash: npx: command not found); the step, not the change, nothing was pushed`},
 		{VerifyResult{Name: "unit", ExitCode: 127, Seconds: 1, Log: ""},
 			`runner config: verify "unit" failed at once (exit 127 in 1s: command not found); the step, not the change, nothing was pushed`},
@@ -955,6 +955,13 @@ func TestVerifyConfigReason(t *testing.T) {
 		{VerifyResult{Name: "unit", ExitCode: 1, Seconds: 4, Log: "--- FAIL: TestGolden\n    golden_test.go:12: open testdata/golden.json: no such file or directory\nFAIL\n"}, ""},
 		{VerifyResult{Name: "pytest", ExitCode: 1, Seconds: 3, Log: "E   FileNotFoundError: [Errno 2] No such file or directory: 'fixtures/a.json'\n"}, ""},
 		{VerifyResult{Name: "jest", ExitCode: 1, Seconds: 6, Log: "Error: ENOENT: no such file or directory, open 'src/config.json'\n"}, ""},
+		// The second probe: a program the step runs, or a repo script its check calls, missing a
+		// file is the change's; only the step's own command counts.
+		{VerifyResult{Name: "check", Cmd: "scripts/check", ExitCode: 1, Seconds: 1, Log: "cat: testdata/x.txt: No such file or directory\n"}, ""},
+		{VerifyResult{Name: "check", Cmd: "scripts/check", ExitCode: 1, Seconds: 1, Log: "scripts/check: line 9: ./scripts/new-gen: No such file or directory\n"}, ""},
+		{VerifyResult{Name: "check", Cmd: "scripts/check", ExitCode: 1, Seconds: 1, Log: "bash: npx: command not found\n"}, ""},
+		{VerifyResult{Name: "check", Cmd: "scripts/check", ExitCode: 127, Seconds: 0, Log: "bash: line 1: scripts/check: No such file or directory\n"},
+			`runner config: verify "check" failed at once (exit 127 in 0s: bash: line 1: scripts/check: No such file or directory); the step, not the change, nothing was pushed`},
 	} {
 		if got := VerifyConfigReason(c.v); got != c.want {
 			t.Errorf("VerifyConfigReason(%+v)\n got %q\nwant %q", c.v, got, c.want)
@@ -964,6 +971,14 @@ func TestVerifyConfigReason(t *testing.T) {
 
 // #84 end to end: a build whose runner.json step fails at once on a path the box lacks waits on
 // one infra item for the operator (verify_config), with no bounce and nothing pushed (#112).
+func TestStepCmd(t *testing.T) {
+	for run, want := range map[string]string{"npx playwright test": "npx", "CI=1 FOO=x scripts/check -v": "scripts/check", "": ""} {
+		if got := stepCmd(run); got != want {
+			t.Errorf("stepCmd(%q) = %q, want %q", run, got, want)
+		}
+	}
+}
+
 func TestVerifyConfigStepWaitsOnInfra(t *testing.T) {
 	g := newRig(t, fakeclaude.Good)
 	if err := g.r.ProbeFence(); err != nil {
