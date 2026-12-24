@@ -27,9 +27,11 @@ import (
 const memMarker = "loop-memcap"
 
 // memScopeScript runs inside the scope: the command, then the scope's own counters. The scope's
-// OOMPolicy=continue keeps this shell alive when the kernel kills the command.
+// OOMPolicy=continue keeps this shell alive when the kernel kills the command. The wrappers' own
+// tools come from /usr/bin and /bin first: a fenced command's PATH may hold only its toolchain.
 const memScopeScript = `s=$1; shift 2
 "$@"; rc=$?
+PATH=/usr/bin:/bin:$PATH
 g=/sys/fs/cgroup$(sed -n 's/^0:://p' /proc/self/cgroup)
 printf 'oom_kill %s\npeak %s\n' "$(sed -n 's/^oom_kill //p' "$g/memory.events" 2>/dev/null)" "$(cat "$g/memory.peak" 2>/dev/null)" >"$s.t" && mv -f "$s.t" "$s"
 exit $rc`
@@ -46,6 +48,7 @@ exec 9<&0
 c=$!
 exec 9<&-
 (
+  PATH=/usr/bin:/bin:$PATH
   peak=0 oom=0
   while sleep 1; do
     set -- $(ps -A -o pid= -o ppid= -o rss= | awk -v root="$c" '

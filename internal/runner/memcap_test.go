@@ -151,3 +151,30 @@ exec "$@"
 		t.Fatalf("output %q, err %v", out, err)
 	}
 }
+
+// The wrappers' own tools (sed, mv, ps, awk, sleep) do not come from the command's PATH: a
+// fenced command's PATH may hold only its toolchain (#58: CI's TestProbeGo, "mv: not found").
+func TestMemoryCapToolsIgnoreTheCommandsPath(t *testing.T) {
+	bin := t.TempDir()
+	stub := "#!/bin/sh\nwhile [ \"$1\" != \"--\" ]; do shift; done; shift\nexec \"$@\"\n"
+	if err := os.WriteFile(filepath.Join(bin, "systemd-run"), []byte(stub), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	for _, scopes := range []bool{false, true} {
+		r := capRunner(t, 1<<30, false)
+		r.memScope = scopes
+		cmd := exec.Command("/bin/sh", "-c", `/bin/sleep 1.5; echo "path=$PATH"`)
+		cmd.Env = []string{"PATH=" + t.TempDir()}
+		if err := r.memCap(cmd); err != nil {
+			t.Fatal(err)
+		}
+		out, err := cmd.CombinedOutput()
+		if err != nil || string(out) != "path="+strings.TrimPrefix(cmd.Env[0], "PATH=")+"\n" {
+			t.Fatalf("scopes %v: output %q, err %v", scopes, out, err)
+		}
+		if _, ok := memStats(cmd); !ok {
+			t.Fatalf("scopes %v: no stats", scopes)
+		}
+	}
+}
