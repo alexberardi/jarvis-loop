@@ -540,6 +540,70 @@ func TestReviewOfAMovedPRFails(t *testing.T) {
 	}
 }
 
+// A PR pushed outside the loop is not reviewed at loopd's stale head (#97): the run reports
+// back_to_review at the PR's head without starting the agent, and the next review approves it.
+func TestReviewAdoptsAPRHeadMovedOutsideTheLoop(t *testing.T) {
+	g := newRig(t, fakeclaude.Good)
+	id := g.toReview("Add a feature")
+	old := g.item(id).Item.HeadSHA
+	spec, _ := g.prs.byNumber(7)
+	clone := filepath.Join(t.TempDir(), "c")
+	gitT(t, "", "clone", "-q", "-b", spec.Head, g.remote, clone)
+	os.WriteFile(filepath.Join(clone, "outside.txt"), []byte("pushed by hand\n"), 0o644)
+	gitT(t, clone, "add", "outside.txt")
+	gitT(t, clone, "commit", "-q", "-m", "outside")
+	gitT(t, clone, "push", "-q", "origin", spec.Head)
+	moved := strings.TrimSpace(gitT(t, clone, "rev-parse", "HEAD"))
+
+	g.stages(StageReview)
+	agents := strings.Count(g.logs.String(), "agent starting")
+	g.runOnce()
+	if n := strings.Count(g.logs.String(), "agent starting"); n != agents {
+		t.Fatalf("the review agent started on the stale head; log:\n%s", g.logs.String())
+	}
+	d := g.item(id)
+	if d.Item.Stage != pipeline.Review || d.Item.HeadSHA != moved || len(g.prs.comments[7]) != 0 {
+		t.Fatalf("stage %s head %s (was %s, PR %s) comments %v; log:\n%s", d.Item.Stage, d.Item.HeadSHA, old, moved, g.prs.comments, g.logs.String())
+	}
+	g.runOnce()
+	if d := g.item(id); d.Item.Stage == pipeline.Review || d.Item.Stage == pipeline.NeedsYou || len(g.prs.comments[7]) != 1 {
+		t.Fatalf("the new head's review: stage %s %q comments %d", d.Item.Stage, d.Item.Question, len(g.prs.comments[7]))
+	}
+}
+
+// A PR pushed while its review runs (#97): the review is not posted (it is of the old head), and
+// the run reports back_to_review at the new head with its changed paths and the run's metrics.
+func TestReviewAdoptsAPRHeadMovedDuringTheReview(t *testing.T) {
+	g := newRig(t, fakeclaude.Good)
+	id := g.toReview("Add a feature")
+	spec, _ := g.prs.byNumber(7)
+	clone := filepath.Join(t.TempDir(), "c")
+	gitT(t, "", "clone", "-q", "-b", spec.Head, g.remote, clone)
+	os.WriteFile(filepath.Join(clone, "during.txt"), []byte("pushed mid-review\n"), 0o644)
+	gitT(t, clone, "add", "during.txt")
+	gitT(t, clone, "commit", "-q", "-m", "during")
+	gitT(t, clone, "push", "-q", "origin", spec.Head)
+	moved := strings.TrimSpace(gitT(t, clone, "rev-parse", "HEAD"))
+	g.prs.mu.Lock()
+	g.prs.blind = 1 // prepare's View predates the push; reportReview's sees it
+	g.prs.mu.Unlock()
+
+	g.stages(StageReview)
+	agents := strings.Count(g.logs.String(), "agent starting")
+	g.runOnce()
+	if strings.Count(g.logs.String(), "agent starting") != agents+1 {
+		t.Fatalf("the review agent did not run; log:\n%s", g.logs.String())
+	}
+	d := g.item(id)
+	if d.Item.Stage != pipeline.Review || d.Item.HeadSHA != moved || len(g.prs.comments[7]) != 0 {
+		t.Fatalf("stage %s head %s (PR %s) comments %v; log:\n%s", d.Item.Stage, d.Item.HeadSHA, moved, g.prs.comments, g.logs.String())
+	}
+	ev := g.advanced(id)
+	if ev.Outcome != "back_to_review" || !strings.Contains(fmt.Sprint(ev.Data["changed_paths"]), "during.txt") || ev.Data["exit_code"] == nil {
+		t.Fatalf("event %s %v", ev.Outcome, ev.Data)
+	}
+}
+
 // Every stage's prompt starts with the same bytes for every item (the static brief, a golden file
 // per stage), and its runs share the argv and settings bytes: one cacheable prefix per stage. A
 // plan persona's first prompt starts with its own (brief_product, brief_engineering).

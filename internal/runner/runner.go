@@ -535,6 +535,9 @@ func (r *Runner) work(ctx context.Context, cl *Claim, agent string) {
 		log.Warn("the lease ended while the run was preparing; the agent does not start")
 		return
 	}
+	if errors.Is(err, errReported) {
+		return
+	}
 	if err == nil && ru.builder == pipeline.BuilderQwen && ru.resumedFrom == nil {
 		err = r.qwenPreflight(ctx, ru, brief)
 	}

@@ -125,7 +125,7 @@ func TestApplyAdvance(t *testing.T) {
 		{"back to review no head", Land, BackToReview, map[string]string{"notes": "n"}, 0, "lander", "", "", CodeMissingField, false},
 		{"back to review bad head", Land, BackToReview, map[string]string{"notes": "n", "head_sha": "HEAD"}, 0, "lander", "", "", CodeInvalidField, false},
 		{"back to review no paths", Land, BackToReview, map[string]string{"notes": "n", "head_sha": sha2}, 0, "lander", "", "", CodeMissingField, true},
-		{"back to review from review", Review, BackToReview, map[string]string{"notes": "n", "head_sha": sha2}, 0, "lander", "", "", CodeWrongStage, false},
+		{"back to review from review (head moved outside the loop)", Review, BackToReview, map[string]string{"notes": "n", "head_sha": sha2}, 0, "reviewer", Review, "", "", false},
 		// usage_limit, any work stage
 		{"usage limit triage", Triage, UsageLimit, map[string]string{"error": "rate limited"}, 0, "a", Triage, "", "", false},
 		{"usage limit build", Build, UsageLimit, map[string]string{"error": "rate limited", "reset": "at 17:00"}, 0, "a", Build, "", "", false},

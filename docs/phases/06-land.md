@@ -175,7 +175,12 @@ gates, or the land script would merge changes to itself.
 
 ## loopd changes
 
-- Outcome `back_to_review` (land → review, `notes` and `head_sha` required).
+- Outcome `back_to_review` (land → review, `notes` and `head_sha` required). *As built (#97):* also
+  review → review, when the PR's head moved outside the loop: the review run reports it at the PR's
+  head before the agent starts (or after, if it moved during the review), instead of failing on a
+  stale head forever. The flow panel still counts every `back_to_review` as a land send-back
+  (`store/flow.go` `bounceStage`): a push outside the loop is rare, and land's count is where it
+  is noticed.
 - *As built (2026-10-19, #278):* outcome `ci_pending` (land → land, `wait`, `head_sha` and `since`
   required): sets the item's `not_before` (claims skip it until then) and keeps the first
   `since` on that head.
