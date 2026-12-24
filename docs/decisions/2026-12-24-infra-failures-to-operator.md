@@ -19,14 +19,19 @@ went to needs_you, then the orchestrator, then a ping.
   - `verify_config`: a runner.json verify step that failed **within 10 s with exit 126/127, or
     with the shell's own complaint that its command or a path it `cd`s to or lists is missing**
     (`bash: npx: command not found`, `script: line 4: cd: .sandbox/x: No such file or directory`,
-    `ls: cannot access '…'`) (`runner.VerifyConfigReason`, prefix `runner config: `). A test's or
-    program's missing file (`open testdata/x.json: no such file or directory`,
-    `FileNotFoundError`, `ENOENT`) is the change's and still bounces to build. Also
+    `ls: cannot access '…'`) (`runner.VerifyConfigReason`, prefix `runner config: `). Only a
+    missing command that is the step's own (the first word of its `run`), a `cd` or an `ls`
+    counts. A test's or program's missing file (`open testdata/x.json: no such file or
+    directory`, `FileNotFoundError`, `ENOENT`, `cat: testdata/x.txt: …`, or a repo script that the
+    step's script calls) is the change's and still bounces to build. Also
     the existing verify_mask refusal. The runner reports these as `failed`, not `verify_failed`:
     a bounce would only fail again. A slow failure, or one with confirmed regressions, stays the
     change's.
   - `cap`: an OOM kill once its one retry is spent.
-  - `stale_head`: `PR #N is OPEN at X, but the review is of Y; not posted`.
+  - `stale_head`: `PR #N is OPEN at X, but the review is of Y; not posted`. Since #97 a review
+    of a moved PR goes `back_to_review` at the new head on its own (the #95 replay is
+    `scenarios/114-review-head-moved.json`: no needs_you, no DM, no infra item). This class is
+    only the rest: the runner could not read the new head's diff.
   - Not infra: a network or git-lock failure past its retries (as before), and `… have diverged;
     reconcile them by hand` (someone else's commit on the branch is the user's call).
 - **The item never goes to needs_you for one.** loopd files a **P1 infra item** (`source` infra,
