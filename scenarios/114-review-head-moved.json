@@ -1,0 +1,32 @@
+{
+  "name": "review-head-moved",
+  "about": "#97: someone pushes to the PR's branch outside the loop after build, before review. The review run does not review loopd's stale head (which could never be posted, and looped): it reports back_to_review at the PR's head without starting the agent, and the next review reviews and approves the new head.",
+  "stages": ["build", "review"],
+  "steps": [
+    {"do": "add", "item": "a", "title": "Fix the digest wording"},
+    {"do": "triage", "item": "a"},
+    {"do": "runner", "claims": "a"},
+    {"do": "runner_idle"},
+    {"do": "expect", "stage": {"a": "review"}},
+    {"do": "push", "item": "a", "file": "outside.txt", "text": "pushed by hand\n"},
+    {"do": "runner", "claims": "a"},
+    {"do": "runner_idle"},
+    {"do": "expect", "stage": {"a": "review"},
+     "events": [{"item": "a", "kind": "advanced", "outcome": "back_to_review", "actor": "runner",
+                 "data": {"notes": "head moved outside the loop", "changed_paths": "outside\\.txt"}, "count": 1}]},
+    {"do": "script", "item": "a", "for": "review", "play": "approve"},
+    {"do": "runner", "claims": "a"},
+    {"do": "runner_idle"}
+  ],
+  "expect": {
+    "stage": {"a": "land"},
+    "agent_runs": {"review": 2},
+    "pr": {"a": {"state": "OPEN", "comments": 1, "comment": "^## Loop review: approved"}},
+    "no_events": [
+      {"item": "a", "kind": "advanced", "outcome": "failed"}
+    ],
+    "messages": [
+      {"thread": "a", "text": "^Back to review: PR #\\d+'s head moved outside the loop, from `[0-9a-f]{7}` to `[0-9a-f]{7}`"}
+    ]
+  }
+}

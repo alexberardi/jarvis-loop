@@ -540,6 +540,33 @@ func TestReviewOfAMovedPRFails(t *testing.T) {
 	}
 }
 
+// A PR pushed outside the loop is not reviewed at loopd's stale head (#97): the run reports
+// back_to_review at the PR's head without starting the agent, and the next review approves it.
+func TestReviewAdoptsAPRHeadMovedOutsideTheLoop(t *testing.T) {
+	g := newRig(t, fakeclaude.Good)
+	id := g.toReview("Add a feature")
+	old := g.item(id).Item.HeadSHA
+	spec, _ := g.prs.byNumber(7)
+	clone := filepath.Join(t.TempDir(), "c")
+	gitT(t, "", "clone", "-q", "-b", spec.Head, g.remote, clone)
+	os.WriteFile(filepath.Join(clone, "outside.txt"), []byte("pushed by hand\n"), 0o644)
+	gitT(t, clone, "add", "outside.txt")
+	gitT(t, clone, "commit", "-q", "-m", "outside")
+	gitT(t, clone, "push", "-q", "origin", spec.Head)
+	moved := strings.TrimSpace(gitT(t, clone, "rev-parse", "HEAD"))
+
+	g.stages(StageReview)
+	g.runOnce()
+	d := g.item(id)
+	if d.Item.Stage != pipeline.Review || d.Item.HeadSHA != moved || len(g.prs.comments[7]) != 0 {
+		t.Fatalf("stage %s head %s (was %s, PR %s) comments %v; log:\n%s", d.Item.Stage, d.Item.HeadSHA, old, moved, g.prs.comments, g.logs.String())
+	}
+	g.runOnce()
+	if d := g.item(id); d.Item.Stage == pipeline.Review || d.Item.Stage == pipeline.NeedsYou || len(g.prs.comments[7]) != 1 {
+		t.Fatalf("the new head's review: stage %s %q comments %d", d.Item.Stage, d.Item.Question, len(g.prs.comments[7]))
+	}
+}
+
 // Every stage's prompt starts with the same bytes for every item (the static brief, a golden file
 // per stage), and its runs share the argv and settings bytes: one cacheable prefix per stage. A
 // plan persona's first prompt starts with its own (brief_product, brief_engineering).
