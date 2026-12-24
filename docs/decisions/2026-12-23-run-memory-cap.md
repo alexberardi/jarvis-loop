@@ -15,6 +15,14 @@ box is the user's desktop: a run must never be able to do that.
   command**, as the ask words it: a QA session and the harness fences under it are separate scopes,
   and slots run in parallel, so a runner's total can pass 25%. Lower `memory_max` on a box that runs
   several slots.
+- **A second, larger cap for app builds (#95):** `harness_memory_max` (same forms, default 16G, the user's pick,
+  never below `memory_max`, off when `memory_max` is off; set to `off` itself, it leaves those
+  commands with no cap at all even while `memory_max` is on) caps the harness's fences and the verify
+  steps, the commands that build apps. An Android JS bundle plus Gradle (its daemon, the Kotlin
+  daemon, Metro, aapt2) peaked past 25% of the dev box's 30 GB four times, even with lower Gradle
+  and Metro heaps, so no single heap flag fits it under `memory_max`. Agent sessions, proofs, the
+  regression and the second opinions stay at `memory_max`. The caps are still per command: a slot
+  building Android at 16 GiB beside another at 25% is ~24 GiB of the dev box's 30.
 - **Linux:** `systemd-run --user --scope -p MemoryMax=<n> -p MemorySwapMax=0 -p OOMPolicy=continue`
   around the command: the kernel kills inside the scope at the limit, the biggest process first,
   and `continue` keeps the rest (claude above a killed pytest, and the wrapper shell that writes

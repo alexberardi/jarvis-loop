@@ -293,9 +293,9 @@ func (r *Runner) harnessDir(ru *run) string {
 // is), its git admin dir with it, and its plumbing read-only so a command cannot repoint it.
 func (s *harnessSession) fenceOpts() fenceOpts {
 	if s.dir == s.wt {
-		return fenceOpts{}
+		return fenceOpts{BigMem: true}
 	}
-	o := fenceOpts{Writable: []string{s.wt}}
+	o := fenceOpts{Writable: []string{s.wt}, BigMem: true}
 	if admin := gitAdminDir(s.wt); admin != "" {
 		o.Writable = append(o.Writable, admin)
 		o.ReadOnly = worktreePlumbing(s.wt, admin)
