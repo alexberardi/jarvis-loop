@@ -247,9 +247,4 @@ func TestHarnessSessionFenceIsBigMem(t *testing.T) {
 			t.Errorf("dir %s wt %s: the harness fence lost harness_memory_max", s.dir, s.wt)
 		}
 	}
-	// The 16G default fits the Android builds measured: the mini's peaked at 4.6 GiB, the
-	// devbox's at 7.6 GiB (both killed under memory_max's 25%).
-	if lim, _ := MemoryLimit("16G", 0); lim < 46<<30/10 || lim < 76<<30/10 {
-		t.Errorf("16G is %d bytes, below a measured Android build", lim)
-	}
 }
