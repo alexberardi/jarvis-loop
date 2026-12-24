@@ -164,6 +164,8 @@ func (r *Runner) fenced(dir, script string, env, extraWritable []string) (*exec.
 // they are visible at all under the private /tmp, or read-only around writable dirs inside them).
 type fenceOpts struct {
 	Writable, ReadOnly, Visible []string
+	// BigMem: the command builds apps (harness, verify), so it gets harness_memory_max.
+	BigMem bool
 }
 
 // fenceSpec is a fenced command as the OS's fence builds it (fence_linux.go, fence_darwin.go).
@@ -197,6 +199,9 @@ func (r *Runner) fencedWith(dir, script string, env []string, o fenceOpts) (*exe
 	cmd, err := r.fenceCommand(fenceSpec{dir: dir, script: script, home: envHome(env), cacheRoot: cacheRoot, env: env, o: o})
 	if err != nil {
 		return nil, err
+	}
+	if o.BigMem {
+		return cmd, r.memCapAt(cmd, r.Config().harnessMemLimit)
 	}
 	return cmd, r.memCap(cmd)
 }

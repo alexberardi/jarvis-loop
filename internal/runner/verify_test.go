@@ -885,7 +885,8 @@ func TestVerifyOutOfMemory(t *testing.T) {
 		t.Skip("the pass-through fence below stands in for bubblewrap")
 	}
 	g := newRig(t, fakeclaude.Good)
-	g.r.Cfg.memLimit = 128 << 20
+	// Verify steps get harness_memory_max (#95), not memory_max.
+	g.r.Cfg.memLimit, g.r.Cfg.harnessMemLimit = 1<<30, 128<<20
 	// A fence that runs the step as it is: this test is about the cap around it, and it then runs
 	// where bubblewrap cannot (a sandboxed build).
 	fake := filepath.Join(t.TempDir(), "bwrap")
@@ -912,7 +913,7 @@ func TestVerifyOutOfMemoryNamesPytestRound(t *testing.T) {
 		t.Skip("the pass-through fence below stands in for bubblewrap")
 	}
 	g := newRig(t, fakeclaude.Good)
-	g.r.Cfg.memLimit = 128 << 20
+	g.r.Cfg.memLimit, g.r.Cfg.harnessMemLimit = 1<<30, 128<<20
 	fake := filepath.Join(t.TempDir(), "bwrap")
 	os.WriteFile(fake, []byte("#!/bin/sh\nwhile [ \"$1\" != -- ]; do shift; done\nshift\nexec \"$@\"\n"), 0o755)
 	g.r.Cfg.Bwrap = fake

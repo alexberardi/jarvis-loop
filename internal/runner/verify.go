@@ -673,7 +673,7 @@ func (e *startError) Error() string { return "could not start: " + e.err.Error()
 // lease alive, for at most limit. It returns the exit code and whether it timed out; an error is
 // errVerifyStopped, a *startError, or a fence that cannot run it.
 func (r *Runner) verifyProcess(ctx context.Context, ru *run, cwd, cmdline string, env, writable []string, out io.Writer, note string, limit time.Duration) (int, bool, error) {
-	cmd, err := r.fence(cwd, cmdline, env, writable)
+	cmd, err := r.fenceWith(cwd, cmdline, env, fenceOpts{Writable: writable, BigMem: true})
 	if err != nil {
 		return -1, false, fmt.Errorf("cannot run fenced: %w", err)
 	}

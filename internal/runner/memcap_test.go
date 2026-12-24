@@ -5,8 +5,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"strings"
 	"testing"
+
+	"github.com/alexberardi/jarvis-loop/internal/fakeclaude"
 )
 
 func TestMemoryLimit(t *testing.T) {
@@ -175,6 +179,62 @@ func TestMemoryCapToolsIgnoreTheCommandsPath(t *testing.T) {
 		}
 		if _, ok := memStats(cmd); !ok {
 			t.Fatalf("scopes %v: no stats", scopes)
+		}
+	}
+}
+
+// harness_memory_max (#95): default 45% of RAM, never below memory_max, off with memory_max off.
+func TestHarnessMemoryLimit(t *testing.T) {
+	total := totalMemory()
+	if total <= 0 {
+		t.Skip("total memory unknown here")
+	}
+	for _, c := range []struct {
+		extra     string
+		mem, hmem int64
+	}{
+		{``, total / 4, total * 45 / 100},
+		{`"harness_memory_max":"12G",`, total / 4, max(12<<30, total/4)},
+		{`"memory_max":"2G","harness_memory_max":"1G",`, 2 << 30, 2 << 30},
+		{`"memory_max":"off",`, 0, 0},
+	} {
+		cfg, err := LoadConfig(writeCfg(t, strings.Replace(cfgBody, `"name"`, c.extra+`"name"`, 1), 0o600))
+		if err != nil {
+			t.Fatalf("%s: %v", c.extra, err)
+		}
+		// MemoryLimit rounds a percentage down to a MiB.
+		if d := cfg.memLimit - c.mem; d > 1<<20 || d < -(1<<20) || cfg.harnessMemLimit-c.hmem > 1<<20 || c.hmem-cfg.harnessMemLimit > 1<<20 {
+			t.Errorf("%s: memLimit %d harnessMemLimit %d, want %d %d", c.extra, cfg.memLimit, cfg.harnessMemLimit, c.mem, c.hmem)
+		}
+	}
+	if _, err := LoadConfig(writeCfg(t, strings.Replace(cfgBody, `"name"`, `"harness_memory_max":"lots","name"`, 1), 0o600)); err == nil {
+		t.Error("a bad harness_memory_max should be refused")
+	}
+}
+
+// A BigMem fence (the harness's, a verify step's) carries harness_memory_max; any other fenced
+// command (a proof, the regression) carries memory_max.
+func TestFenceBigMemGetsTheHarnessLimit(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("the fake fence below stands in for bubblewrap")
+	}
+	g := newRig(t, fakeclaude.Good)
+	g.r.memOnce.Do(func() {}) // the watchdog: its argv carries the limit in KiB
+	g.r.Cfg.memLimit, g.r.Cfg.harnessMemLimit = 128<<20, 512<<20
+	fake := filepath.Join(t.TempDir(), "bwrap")
+	os.WriteFile(fake, []byte("#!/bin/sh\nexec true\n"), 0o755)
+	g.r.Cfg.Bwrap = fake
+	for _, c := range []struct {
+		big  bool
+		want string
+	}{{false, "131072"}, {true, "524288"}} {
+		cmd, err := g.r.fencedWith(t.TempDir(), "true", nil, fenceOpts{BigMem: c.big})
+		if err != nil {
+			t.Fatal(err)
+		}
+		i := slices.Index(cmd.Args, memMarker)
+		if i < 0 || cmd.Args[i+2] != c.want {
+			t.Errorf("BigMem %v: args %q, want limit %s KiB", c.big, cmd.Args, c.want)
 		}
 	}
 }
