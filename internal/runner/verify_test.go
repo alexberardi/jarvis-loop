@@ -904,3 +904,26 @@ func TestVerifyOutOfMemory(t *testing.T) {
 		t.Fatal("an out-of-memory step is not compared with the base")
 	}
 }
+
+// A pytest step's out-of-memory error names the round the cap killed (#58: the per-round peaks
+// are what tells which round grew).
+func TestVerifyOutOfMemoryNamesPytestRound(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("the pass-through fence below stands in for bubblewrap")
+	}
+	g := newRig(t, fakeclaude.Good)
+	g.r.Cfg.memLimit = 128 << 20
+	fake := filepath.Join(t.TempDir(), "bwrap")
+	os.WriteFile(fake, []byte("#!/bin/sh\nwhile [ \"$1\" != -- ]; do shift; done\nshift\nexec \"$@\"\n"), 0o755)
+	g.r.Cfg.Bwrap = fake
+	g.verifyRepo(VerifyStep{Name: "pytest", Pytest: &PytestVerify{}, Run: "LOOP_TEST_AS=claude FAKE_CLAUDE_HOG=400 " + shellQuote(testBinary(t))})
+	id := g.toBuild("Add a feature")
+	g.runOnce()
+	reason, _ := g.advanced(id).Data["reason"].(string)
+	if !strings.Contains(reason, "out of memory: pytest round 1 peaked at ") {
+		t.Fatalf("reason %q; log:\n%s", reason, g.logs.String())
+	}
+	if !strings.Contains(g.logs.String(), `step="pytest round 1"`) {
+		t.Fatalf("the memory log does not name the round:\n%s", g.logs.String())
+	}
+}

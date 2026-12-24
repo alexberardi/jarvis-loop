@@ -11,7 +11,10 @@ box is the user's desktop: a run must never be able to do that.
   regression, the harness's fences), each with its own limit. The 17 GB came from a grandchild of
   claude, so capping only the fence would have missed it.
 - **How much:** `memory_max` in runner.json: a size (`"8G"`), a percentage of RAM (`"25%"`) or
-  `"off"`. Default 25% of RAM. It is read per command, so a reload applies it.
+  `"off"`. Default 25% of RAM. It is read per command, so a reload applies it. The limit is **per
+  command**, as the ask words it: a QA session and the harness fences under it are separate scopes,
+  and slots run in parallel, so a runner's total can pass 25%. Lower `memory_max` on a box that runs
+  several slots.
 - **Linux:** `systemd-run --user --scope -p MemoryMax=<n> -p MemorySwapMax=0 -p OOMPolicy=continue`
   around the command: the kernel kills inside the scope at the limit, the biggest process first,
   and `continue` keeps the rest (claude above a killed pytest, and the wrapper shell that writes
@@ -33,7 +36,18 @@ box is the user's desktop: a run must never be able to do that.
 - Proofs, setup and the regression run are capped too, but a kill there reads as the command's own
   failure (exit 137).
 
-## Not decided here
+- agy's review calls are capped fenced or not (`gemini.fence: false`).
 
-Why #35's pytest grew. The verify step logs every fenced step's peak (`verify process memory`, per
-pytest round), so #31's verify on the dev box names the round that grows.
+## Why #35's pytest grew
+
+Not the verify step's rounds (`--continue-on-collection-errors`, the deselect re-run): one test
+never ends. jarvis-node-setup's
+`tests/test_track1_reliability.py::TestMQTTReconnect::test_start_mqtt_listener_gives_up_after_max_retries`
+expects `start_mqtt_listener` to give up after 5 refused connects, but `scripts/mqtt_tts_listener.py`
+now retries until shutdown; with `time.sleep` mocked the loop spins, and the `MagicMock` records
+every call. Measured at jarvis-node-setup `3c40d4e` under the runner's watchdog: the whole suite
+(round 1, the verify's exact flags) stalls at that test (88%) and grows ~15 MB/s until the cap
+kills it (8 GiB cap: peak 8.6 GB after 12.5 min); the test alone reaches a 2 GiB cap in 40 s. So
+the verify step needs no change: the cap now ends such a run as a harness error that names the
+round (`<step> round <n>`), and the test (or the retry loop) is jarvis-node-setup's to fix, as its
+own loop item.

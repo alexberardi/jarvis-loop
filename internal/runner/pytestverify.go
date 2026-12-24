@@ -233,7 +233,7 @@ func (r *Runner) pytestVerify(ctx context.Context, ru *run, st VerifyStep, head,
 		}
 		defer os.Remove(f.Name())
 		env := append(append(r.verifyEnv(ru, head, evDir, ru.verifySandbox), "LOOP_PYTEST_SIDE="+side), extra...)
-		exit, timedOut, err := r.verifyProcess(ctx, ru, cwd, cmdline, env, []string{dir}, f, st.Name, left)
+		exit, timedOut, err := r.verifyProcess(ctx, ru, cwd, cmdline, env, []string{dir}, f, fmt.Sprintf("%s round %d", st.Name, n), left)
 		f.Close()
 		if err != nil {
 			return 0, "", err

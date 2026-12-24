@@ -263,7 +263,7 @@ func (r *Runner) agyCommand(ru *run, args []string) (*exec.Cmd, error) {
 	if !*g.Fence {
 		cmd := exec.Command(bin, args...)
 		cmd.Dir, cmd.Env = ru.wt, env
-		return cmd, nil
+		return cmd, r.memCap(cmd)
 	}
 	script := "exec " + shellQuote(bin)
 	for _, a := range args {
