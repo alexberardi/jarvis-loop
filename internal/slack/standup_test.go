@@ -85,6 +85,14 @@ func TestStandupText(t *testing.T) {
 	if i, j := strings.Index(got, "*Night shift (2)*"), strings.Index(got, "*Merged yesterday"); i < 0 || i > j {
 		t.Errorf("the night shift's section is not at the top:\n%s", got)
 	}
+	if strings.Contains(empty, "*Operator*") {
+		t.Errorf("a standup with no infra items has an Operator line:\n%s", empty)
+	}
+	// #112: the operator's items are a count, never lines for the user.
+	op := standupText(standupData{At: d.At, Did: map[string]int{}, Cap: 150, Operator: 2}, ny)
+	if !strings.Contains(op, "*Operator* · 2 runner or config fixes open for the operator session (`loop brief`, OPERATOR): nothing for you") || strings.Contains(op, "Needs you") {
+		t.Errorf("operator count:\n%s", op)
+	}
 	for _, w := range []string{"Nothing open, nothing merged.", "*What I did*\nNothing.", "0 turns (cap 150 a day)\n"} {
 		if !strings.Contains(empty, w) {
 			t.Errorf("an empty standup lacks %q:\n%s", w, empty)

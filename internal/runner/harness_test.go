@@ -635,16 +635,19 @@ func (g *rig) toBuildNeeding(title, resources string) int64 {
 
 // A build of an item that needs the emulator on a repo with no route to one (no harness for its
 // agents, no verify step) is a runner error naming what is missing: the agent never starts, since
-// its sandbox cannot reach an emulator at all (#546).
+// its sandbox cannot reach an emulator at all (#546); the item waits on the operator's fix (#112).
 func TestEmulatorItemWithoutARoute(t *testing.T) {
 	g := newRig(t, fakeclaude.Good)
 	g.r.Cfg.Capabilities = []string{pipeline.ResourceEmulator}
 	id := g.toBuildNeeding("Run the Maestro flows", pipeline.ResourceEmulator)
 	g.runOnce()
 	d := g.item(id)
-	if d.Item.Stage != pipeline.NeedsYou || !strings.Contains(d.Item.Question, "needs the emulator") ||
-		!strings.Contains(d.Item.Question, "repos.demo.harness") {
-		t.Fatalf("stage %s question %q", d.Item.Stage, d.Item.Question)
+	if d.Item.Stage != pipeline.Waiting || len(d.Item.DependsOn) != 1 {
+		t.Fatalf("stage %s %v", d.Item.Stage, d.Item.DependsOn)
+	}
+	// The runner's config: the operator's infra item says what is missing (#112).
+	if q := g.item(d.Item.DependsOn[0]).Item.Question; !strings.Contains(q, "needs the emulator") || !strings.Contains(q, "repos.demo.harness") {
+		t.Fatalf("infra item asks %q", q)
 	}
 	if n := len(g.prs.created); n != 0 {
 		t.Fatalf("%d PRs opened", n)

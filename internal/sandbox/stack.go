@@ -119,6 +119,8 @@ type Options struct {
 	// NodeBroken gives the demo repo an npm setup under a mise node whose npm probe fails (#90):
 	// the runner claims none of its work.
 	NodeBroken bool
+	// SetupBroken gives the demo repo a setup that fails with npm not found (#69).
+	SetupBroken bool
 	// MemoryMax is the runner's memory_max (Scenario.MemoryMax).
 	MemoryMax string
 	// NoOrchestratorApp runs loopd without the @orchestrator Slack app, as the live loopd does
@@ -432,6 +434,11 @@ func StartStack(opts Options) (st *Stack, err error) {
 		rc.Setup = []string{"python3.11 -m venv .venv && .venv/bin/pip install -e ."}
 		cfg.Repos[RepoKey] = rc
 	}
+	if opts.SetupBroken {
+		rc := cfg.Repos[RepoKey]
+		rc.Setup = []string{"echo 'bash: line 1: npm: command not found' >&2; exit 127"}
+		cfg.Repos[RepoKey] = rc
+	}
 	if opts.NodeBroken {
 		rc := cfg.Repos[RepoKey]
 		rc.Setup = []string{"mise exec node@24 -- npm ci --ignore-scripts"}
@@ -547,6 +554,9 @@ const VerifyRedMainFile = "work/verify-red-main"
 const (
 	VerifyMaskedFile   = "work/prod-llm.env"
 	VerifyMaskedMarker = "work/verify-masked"
+	// VerifyConfigMarker's presence (outcome "config") makes "mobile shots" look for a directory
+	// that is not there, at once: the runner.json step's own fault, as #84's admin UI screenshots.
+	VerifyConfigMarker = "work/verify-config"
 )
 
 // MobileTrustedFile is the stand-in node-mobile's deny_write path: a harness file the runner
@@ -565,10 +575,12 @@ var MobileGenerated = runner.GeneratedFiles{Paths: []string{"tools/toolset.txt"}
 func MobileVerify(dir string) []runner.VerifyStep {
 	fail, red := filepath.Join(dir, VerifyFailFile), filepath.Join(dir, VerifyRedMainFile)
 	masked, marker := filepath.Join(dir, VerifyMaskedFile), filepath.Join(dir, VerifyMaskedMarker)
+	config := filepath.Join(dir, VerifyConfigMarker)
 	return []runner.VerifyStep{
 		{Name: "unit tests", Run: `if [ -e ` + shellQuote(red) + ` ]; then echo "--- FAIL: TestCameraHLS (0.50s)"; printf 'FAIL\tex/camera\t0.6s\n'; exit 1; fi
 test -f README.md && echo "unit tests: 12 passed at $LOOP_HEAD"`},
 		{Name: "mobile shots", Repo: RepoKey, Run: `set -e
+if [ -e ` + shellQuote(config) + ` ]; then ls .sandbox/shots; fi
 git --git-dir="$LOOP_MIRROR" cat-file -e "$LOOP_HEAD^{commit}"
 echo "built $LOOP_HEAD from the runner's mirror; shooting in sandbox $LOOP_SANDBOX from $(basename "$PWD")"
 printf 'PNG

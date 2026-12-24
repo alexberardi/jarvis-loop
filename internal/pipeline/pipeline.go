@@ -119,7 +119,7 @@ const ResourceMacOS = "macos"
 var Resources = []string{"gpu", "voice", ResourceEmulator, ResourceMacOS}
 
 // Sources an item may come from.
-var Sources = []string{"user", "finding", "nightly", "scout"}
+var Sources = []string{"user", "finding", "nightly", "scout", SourceInfra}
 
 // Sizes set by triage.
 var Sizes = []string{"S", "M", "L"}

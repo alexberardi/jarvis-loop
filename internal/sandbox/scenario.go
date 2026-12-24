@@ -60,6 +60,9 @@ type Scenario struct {
 	// NodeBroken: the demo repo's setup runs npm under a mise node with no npm, as the devbox's
 	// node 24.21.0 (#90: Cannot find module npm-cli.js).
 	NodeBroken bool `json:"node_broken,omitempty"`
+	// SetupBroken: the demo repo's setup fails with npm not found, as the devbox's did before the
+	// runner probed its node (#69).
+	SetupBroken bool `json:"setup_broken,omitempty"`
 	// MemoryMax is the runner's memory_max (runner.Config.MemoryMax, #58): the cap on each agent
 	// session and fenced command.
 	MemoryMax string `json:"memory_max,omitempty"`
@@ -269,11 +272,14 @@ type Step struct {
 // Expect is what must hold. Every check is retried until it holds or Within passes (default
 // 10 s), because Slack posts and runner reports arrive asynchronously.
 type Expect struct {
-	Within     string             `json:"within,omitempty"`
-	Stage      map[string]string  `json:"stage,omitempty"`    // alias -> stage
-	Repo       map[string]string  `json:"repo,omitempty"`     // alias -> the item's repo (exactly; "" for none)
-	Question   map[string]string  `json:"question,omitempty"` // alias -> regexp on the open question
-	Leased     map[string]bool    `json:"leased,omitempty"`   // alias -> holds a live lease
+	Within   string            `json:"within,omitempty"`
+	Stage    map[string]string `json:"stage,omitempty"`    // alias -> stage
+	Repo     map[string]string `json:"repo,omitempty"`     // alias -> the item's repo (exactly; "" for none)
+	Question map[string]string `json:"question,omitempty"` // alias -> regexp on the open question
+	// Infra: alias -> regexp on the title of the one infra item it depends on (#112), which `loop
+	// brief` lists under OPERATOR (the orchestrator snapshot's needs_you items, audience operator).
+	Infra      map[string]string  `json:"infra,omitempty"`
+	Leased     map[string]bool    `json:"leased,omitempty"` // alias -> holds a live lease
 	Events     []EventMatch       `json:"events,omitempty"`
 	NoEvents   []EventMatch       `json:"no_events,omitempty"`
 	Messages   []MsgMatch         `json:"messages,omitempty"` // in this order
@@ -809,16 +815,19 @@ func (p *player) step(st Step) error {
 		// How the stand-in node-mobile's "mobile shots" verify step (or, flaky and regressed, the
 		// demo's pipeline step) goes from now on.
 		f, m, pm, red := filepath.Join(s.Dir, VerifyFailFile), filepath.Join(s.Dir, VerifyMaskedMarker), filepath.Join(s.Dir, PipelineVerifyMode), filepath.Join(s.Dir, VerifyRedMainFile)
-		for _, p := range []string{f, m, pm, red} {
+		cfg := filepath.Join(s.Dir, VerifyConfigMarker)
+		for _, p := range []string{f, m, pm, red, cfg} {
 			if err := os.Remove(p); err != nil && !os.IsNotExist(err) {
 				return err
 			}
 		}
 		switch st.Outcome {
-		case "fail", "masked", "fails_on_main":
+		case "fail", "masked", "fails_on_main", "config":
 			switch st.Outcome {
 			case "masked":
 				f = m
+			case "config":
+				f = cfg
 			case "fails_on_main":
 				f = red
 			}
@@ -831,7 +840,7 @@ func (p *player) step(st Step) error {
 		case "pass":
 			return nil
 		}
-		return fmt.Errorf("verify outcome %q: use pass, fail, masked, fails_on_main, flaky or regressed", st.Outcome)
+		return fmt.Errorf("verify outcome %q: use pass, fail, masked, fails_on_main, config, flaky or regressed", st.Outcome)
 	case "github":
 		if st.RefuseMerges != nil {
 			s.GitHub.RefuseMerges(*st.RefuseMerges)

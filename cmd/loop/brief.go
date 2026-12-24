@@ -31,6 +31,7 @@ type briefItem struct {
 	WaitsOn     string      `json:"waits_on"`
 	Unmoved     int64       `json:"unmoved_seconds"`
 	Stuck       *briefStuck `json:"stuck"`
+	Audience    string      `json:"audience"`
 }
 
 type briefStuck struct {
@@ -173,10 +174,19 @@ func writeBrief(w io.Writer, s briefSnap, fz []freeze) {
 	var mine []int64
 	sha := map[int64]string{}
 	for _, u := range s.Runway.Unblockers {
-		mine = append(mine, u.ItemID)
-		sha[u.ItemID] = u.SHA
+		if items[u.ItemID].Audience != "operator" {
+			mine = append(mine, u.ItemID)
+			sha[u.ItemID] = u.SHA
+		}
 	}
+	var ops []briefItem // the operator's (#112): runner, toolchain and config fixes
 	for _, it := range s.Items {
+		if it.Audience == "operator" {
+			if it.Stage == "needs_you" {
+				ops = append(ops, it)
+			}
+			continue
+		}
 		if (it.Stage == "needs_you" || it.Stage == "held") && !slices.Contains(mine, it.ID) {
 			mine = append(mine, it.ID)
 		}
@@ -214,6 +224,29 @@ func writeBrief(w io.Writer, s briefSnap, fz []freeze) {
 			continue
 		}
 		fmt.Fprintf(w, "   → loop answer %d \"<your answer>\"\n", id)
+	}
+
+	// Operator: the runner's, its toolchain's or its config's failures, filed as infra items: hand
+	// steps for the operator session, never asked of the user (#112).
+	fmt.Fprintf(w, "\nOPERATOR (%d)\n", len(ops))
+	if len(ops) == 0 {
+		fmt.Fprintln(w, "  nothing")
+	}
+	for _, it := range ops {
+		shown[it.ID] = true
+		var blocks []int64
+		for _, o := range s.Items {
+			if slices.Contains(o.WaitingOn, it.ID) {
+				blocks = append(blocks, o.ID)
+			}
+		}
+		fmt.Fprintf(w, "  #%d %s %s, %s in %s: %s\n", it.ID, it.Priority, repoName(it.Repo), age(it.AgeInStage), it.Stage, it.Title)
+		if len(blocks) > 0 {
+			fmt.Fprintf(w, "    blocks %s\n", idList(blocks))
+		}
+		fmt.Fprintf(w, "    asks: %s\n", oneLine(it.Question))
+		fmt.Fprintf(w, "    → by hand, then: loop drop %d --words \"<what you did>\"   (what it blocks goes back to its stage)\n", it.ID)
+		fmt.Fprintf(w, "    → or, for a code fix: loop answer %d \"<the fix>\"   (it goes to build)\n", it.ID)
 	}
 
 	// Stuck: run in its stage and still there past twice the stage's normal time (level 2).

@@ -1858,6 +1858,11 @@ func (r *Runner) reportBuild(ctx context.Context, ru *run, out outcome, raw []by
 			fail(VerifyMaskedReason(*bad))
 			return
 		}
+		if why := VerifyConfigReason(*bad); why != "" {
+			// Not a bounce either: the step's config, not the change (the operator's, #112).
+			fail(why)
+			return
+		}
 		r.advance(ctx, ru, "verify_failed", r.metrics(ru, out, map[string]string{
 			"reason": VerifyFailedReason(*bad), "verify_step": bad.Name, "log_tail": VerifyLogTail(*bad), "head_sha": facts.HeadSHA}), nil)
 		return

@@ -146,3 +146,40 @@ func TestBriefGoals(t *testing.T) {
 		t.Errorf("goal sections with no goals:\n%s", b.String())
 	}
 }
+
+// #112: an infra item is the operator's: under OPERATOR with what it blocks and the hand step,
+// never in NEEDS YOU, even as a runway unblocker.
+func TestBriefOperator(t *testing.T) {
+	now := time.Date(2026, 12, 24, 1, 0, 0, 0, time.UTC)
+	var s briefSnap
+	s.At = now
+	s.Items = []briefItem{
+		{ID: 20, Title: "infra: setup on runner devbox: setup npm ci exit status npm command not found", Repo: "alexberardi/jarvis-loop", Priority: "P1",
+			Stage: "needs_you", Audience: "operator", AgeInStage: 600, Question: "By hand: fix the runner's toolchain\nRunner devbox"},
+		{ID: 21, Title: "pairing code", Priority: "P2", Stage: "waiting", WaitingOn: []int64{20}, WaitsOn: "#20"},
+		{ID: 22, Title: "which mic", Priority: "P2", Stage: "needs_you", Question: "which mic?"},
+	}
+	s.Runway.Unblockers = append(s.Runway.Unblockers, struct {
+		ItemID int64
+		Action string
+		Frees  int
+		SHA    string `json:"sha"`
+	}{ItemID: 20, Action: "answer", Frees: 1})
+	var b bytes.Buffer
+	writeBrief(&b, s, nil)
+	out := b.String()
+	for _, want := range []string{
+		"NEEDS YOU (1)\n1. #22 P2",
+		"OPERATOR (1)\n  #20 P1 jarvis-loop, 10m in needs_you: infra: setup on runner devbox",
+		"    blocks #21\n    asks: By hand: fix the runner's toolchain …\n",
+		`→ by hand, then: loop drop 20 --words "<what you did>"`,
+		`→ or, for a code fix: loop answer 20 "<the fix>"`,
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("brief lacks %q:\n%s", want, out)
+		}
+	}
+	if i := strings.Index(out, "NEEDS YOU"); strings.Contains(out[i:strings.Index(out, "OPERATOR")], "#20") {
+		t.Errorf("the infra item is in NEEDS YOU:\n%s", out)
+	}
+}

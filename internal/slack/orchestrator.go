@@ -126,7 +126,9 @@ func (o *Orchestrator) Attach() {
 
 func orchestratorPosts(e store.Event) bool {
 	switch e.Kind {
-	case store.KindOrchEscalated, store.KindOrchReply:
+	case store.KindOrchEscalated:
+		return str(e.Data, "audience") != "operator" // the operator's: loop brief only (#112)
+	case store.KindOrchReply:
 		return true
 	case "control":
 		return e.Data["ping"] == true && strings.HasPrefix(e.Actor, orchestratorPrefix)

@@ -1,0 +1,27 @@
+{
+  "name": "infra-stale-review-head",
+  "about": "#112, replaying #95: the PR's head moved while review ran, so the review was of a head the PR had left and was not posted. That is the runner's race, not the item's: the item is not sent to the user but waits in waiting on one P1 infra item for the cause, which is the operator's (in loop brief under OPERATOR, no ping, no DM). The operator drops the infra item and the item goes back to review, which then reviews the new head (docs/decisions/2026-12-24-infra-failures-to-operator.md).",
+  "stages": ["build", "review"],
+  "steps": [
+    {"do": "add", "item": "a", "title": "Fix the digest wording"},
+    {"do": "triage", "item": "a"},
+    {"do": "runner", "claims": "a"},
+    {"do": "runner_idle"},
+    {"do": "expect", "stage": {"a": "review"}},
+    {"do": "push", "item": "a", "file": "docs/theirs.md", "text": "pushed while review ran\n"},
+    {"do": "runner", "claims": "a"},
+    {"do": "runner_idle"},
+    {"do": "expect", "stage": {"a": "waiting"},
+     "infra": {"a": "^infra: stale_head on runner sandbox: review of a head the PR had left$"},
+     "events": [
+       {"item": "a", "kind": "waiting", "outcome": "failed", "actor": "runner",
+        "data": {"infra_class": "^stale_head$", "return_stage": "^review$", "error": "^PR #[0-9]+ is OPEN at [0-9a-f]+, but the review is of [0-9a-f]+; not posted"}, "count": 1},
+       {"kind": "created", "data": {"source": "^infra$", "priority": "^P1$", "repo": "^sandbox/jarvis-loop$"}, "count": 1},
+       {"kind": "infra_seen", "count": 1}],
+     "no_events": [{"item": "a", "kind": "advanced", "outcome": "failed"}],
+     "no_messages": [{"text": "needs you"}, {"text": "P1, filed by the loop"}, {"channel": "dm"}]},
+    {"do": "command", "as": "approver", "text": "drop 2"},
+    {"do": "expect", "stage": {"a": "review"},
+     "events": [{"item": "a", "kind": "released", "data": {"return_stage": "^review$"}, "count": 1}]}
+  ]
+}

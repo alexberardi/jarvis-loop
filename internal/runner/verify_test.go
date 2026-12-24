@@ -457,8 +457,10 @@ func TestSetupRunsBeforeTheAgent(t *testing.T) {
 	g2.r.Cfg.Repos["demo"] = rc
 	id = g2.toBuild("Add a feature")
 	g2.runOnce()
-	if d := g2.item(id); d.Item.Stage != pipeline.NeedsYou || !strings.Contains(d.Item.Question, "npm ERR! missing lockfile") {
-		t.Fatalf("%s %q", d.Item.Stage, d.Item.Question)
+	// A setup failure is the runner's (#112): the item waits on the operator's infra item.
+	d = g2.item(id)
+	if d.Item.Stage != pipeline.Waiting || len(d.Item.DependsOn) != 1 || !strings.Contains(g2.item(d.Item.DependsOn[0]).Item.Question, "npm ERR! missing lockfile") {
+		t.Fatalf("%s %v", d.Item.Stage, d.Item.DependsOn)
 	}
 }
 
@@ -468,7 +470,7 @@ func ItemBranchName(id int64, title string) string {
 }
 
 // A step that fails reading a file the fence masks (verify_mask) is the runner's problem, not the
-// change's: the item goes to the user without a bounce, and the message names the path, never its
+// change's: the item waits on the operator's infra item without a bounce (#112), and the message names the path, never its
 // contents.
 func TestVerifyMaskedFileIsNotTheChangesFault(t *testing.T) {
 	g := newRig(t, fakeclaude.Good)
@@ -484,10 +486,11 @@ func TestVerifyMaskedFileIsNotTheChangesFault(t *testing.T) {
 	id := g.toBuild("Add a feature")
 	g.runOnce()
 	d := g.item(id)
-	if d.Item.Stage != pipeline.NeedsYou || d.Item.BounceCount != 0 || d.Item.PR != 0 {
+	if d.Item.Stage != pipeline.Waiting || d.Item.BounceCount != 0 || d.Item.PR != 0 {
 		t.Fatalf("stage %s bounces %d pr %d (question %q); log:\n%s", d.Item.Stage, d.Item.BounceCount, d.Item.PR, d.Item.Question, g.logs.String())
 	}
-	ev := g.advanced(id)
+	evs := g.events(id, "waiting") // parked on the operator's infra item (#112)
+	ev := evs[len(evs)-1]
 	msg, _ := ev.Data["error"].(string)
 	want := `the runner's verify "pipeline scenarios" could not read ` + secret + `: verify_mask hides it from fenced steps, so this is the runner's config, not the change; nothing was pushed`
 	if ev.Outcome != "failed" || !strings.HasPrefix(msg, want) || strings.Contains(msg, "SECRET-ID") {
@@ -925,5 +928,30 @@ func TestVerifyOutOfMemoryNamesPytestRound(t *testing.T) {
 	}
 	if !strings.Contains(g.logs.String(), `step="pytest round 1"`) {
 		t.Fatalf("the memory log does not name the round:\n%s", g.logs.String())
+	}
+}
+
+// #84/#109: a runner.json step that fails at once on a missing path or command is its config,
+// not the change; a slow failure or a test's is the change's.
+func TestVerifyConfigReason(t *testing.T) {
+	for _, c := range []struct {
+		v    VerifyResult
+		want string
+	}{
+		{VerifyResult{Name: "admin UI screenshots", ExitCode: 2, Seconds: 0, Log: "+ cd .sandbox/default\nscripts/shots: line 4: cd: .sandbox/default: No such file or directory\n"},
+			`runner config: verify "admin UI screenshots" failed at once (exit 2 in 0s: scripts/shots: line 4: cd: .sandbox/default: No such file or directory); the step, not the change, nothing was pushed`},
+		{VerifyResult{Name: "unit", ExitCode: 127, Seconds: 1, Log: "bash: npx: command not found\n"},
+			`runner config: verify "unit" failed at once (exit 127 in 1s: bash: npx: command not found); the step, not the change, nothing was pushed`},
+		{VerifyResult{Name: "unit", ExitCode: 127, Seconds: 1, Log: ""},
+			`runner config: verify "unit" failed at once (exit 127 in 1s: command not found); the step, not the change, nothing was pushed`},
+		// The change's.
+		{VerifyResult{Name: "unit", ExitCode: 1, Seconds: 2, Log: "--- FAIL: TestX\n"}, ""},
+		{VerifyResult{Name: "unit", ExitCode: 1, Seconds: 95, Log: "open testdata/x.json: no such file or directory\n"}, ""},
+		{VerifyResult{Name: "unit", ExitCode: 1, Seconds: 3, Log: "no such file or directory", Regressed: []string{"TestX"}}, ""},
+		{VerifyResult{Name: "unit", ExitCode: -1, Seconds: 0, TimedOut: true, Log: "command not found"}, ""},
+	} {
+		if got := VerifyConfigReason(c.v); got != c.want {
+			t.Errorf("VerifyConfigReason(%+v)\n got %q\nwant %q", c.v, got, c.want)
+		}
 	}
 }

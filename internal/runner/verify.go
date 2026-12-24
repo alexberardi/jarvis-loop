@@ -8,6 +8,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -800,6 +801,36 @@ func VerifyFailedReason(v VerifyResult) string {
 func VerifyMaskedReason(v VerifyResult) string {
 	return fmt.Sprintf("the runner's verify %q could not read %s: verify_mask hides it from fenced steps, "+
 		"so this is the runner's config, not the change; nothing was pushed", v.Name, v.Masked)
+}
+
+// verifyConfigWithin is how fast a failed step must have ended for VerifyConfigReason to blame its
+// config: a step that tested anything takes longer.
+const verifyConfigWithin = 10
+
+var verifyConfigLine = regexp.MustCompile(`(?i)command not found|no such file or directory|cannot access '`)
+
+// VerifyConfigReason is the error for a step that failed at once on its own config (runner.json):
+// a command not found or a missing path within seconds, before it tested the change (#84). ""
+// when the failure may be the change's (pipeline.InfraClass reads the "runner config: " prefix).
+func VerifyConfigReason(v VerifyResult) string {
+	if v.TimedOut || v.Seconds > verifyConfigWithin || len(v.Regressed) > 0 {
+		return ""
+	}
+	why := ""
+	for _, l := range strings.Split(v.Log, "\n") {
+		if verifyConfigLine.MatchString(l) {
+			why = strings.TrimSpace(l)
+			break
+		}
+	}
+	if why == "" && v.ExitCode != 127 && v.ExitCode != 126 {
+		return ""
+	}
+	if why == "" {
+		why = "command not found"
+	}
+	return fmt.Sprintf("runner config: verify %q failed at once (exit %d in %ds: %s); the step, not the change, nothing was pushed",
+		v.Name, v.ExitCode, v.Seconds, clip(why, 300))
 }
 
 // VerifyLogTail is what of a failed step's output goes in the next build run's notes: from the

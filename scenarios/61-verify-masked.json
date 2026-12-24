@@ -1,6 +1,6 @@
 {
   "name": "verify-masked",
-  "about": "Item #97: a verify step fails because it reads a file the fence hides (verify_mask), as jarvis-server's sandbox sourcing the harness's prod-llm.env did. That is the runner's config, not the change: nothing is pushed, the item is not bounced back to build but goes to the user, with the masked path and the step in the reason and never the file's contents.",
+  "about": "Item #97: a verify step fails because it reads a file the fence hides (verify_mask), as jarvis-server's sandbox sourcing the harness's prod-llm.env did. That is the runner's config, not the change: nothing is pushed, the item is not bounced back to build, and (since #112) not sent to the user either: it waits on one infra item for the operator, with the masked path and the step in the reason and never the file's contents.",
   "steps": [
     {
       "do": "add",
@@ -27,7 +27,7 @@
   ],
   "expect": {
     "stage": {
-      "a": "needs_you"
+      "a": "waiting"
     },
     "prs": 0,
     "remote": {
@@ -37,11 +37,12 @@
     "events": [
       {
         "item": "a",
-        "kind": "advanced",
+        "kind": "waiting",
         "outcome": "failed",
         "actor": "runner",
         "data": {
-          "error": "^the runner's verify \"mobile shots\" could not read /.*/work/prod-llm\\.env: verify_mask hides it from fenced steps, so this is the runner's config, not the change; nothing was pushed\\."
+          "error": "^the runner's verify \"mobile shots\" could not read /.*/work/prod-llm\\.env: verify_mask hides it from fenced steps, so this is the runner's config, not the change; nothing was pushed\\.",
+          "infra_class": "^verify_config$"
         },
         "count": 1
       },
@@ -65,12 +66,11 @@
         "item": "a",
         "kind": "advanced",
         "outcome": "pr_opened"
-      }
-    ],
-    "messages": [
+      },
       {
-        "thread": "a",
-        "text": "needs you: the runner's verify \"mobile shots\" could not read .*prod-llm\\.env: verify_mask hides it"
+        "item": "a",
+        "kind": "advanced",
+        "outcome": "failed"
       }
     ],
     "no_messages": [
@@ -79,10 +79,16 @@
       },
       {
         "text": "Back to build"
+      },
+      {
+        "text": "needs you"
       }
     ],
     "absent": [
       "work/1-verify-demo"
-    ]
+    ],
+    "infra": {
+      "a": "^infra: verify_config on runner sandbox: "
+    }
   }
 }

@@ -525,7 +525,8 @@ func TestSecondBounceNeedsYou(t *testing.T) {
 	}
 }
 
-// A PR that moved since loopd recorded its head is not reviewed as if it had not.
+// A PR that moved since loopd recorded its head is not reviewed as if it had not; the item waits on
+// the operator's infra item for the race (#112), not on the user.
 func TestReviewOfAMovedPRFails(t *testing.T) {
 	g := newRig(t, fakeclaude.Good)
 	id := g.toReview("Add a feature")
@@ -535,8 +536,11 @@ func TestReviewOfAMovedPRFails(t *testing.T) {
 	}
 	g.runOnce()
 	d := g.item(id)
-	if d.Item.Stage != pipeline.NeedsYou || !strings.Contains(d.Item.Question, "not posted") || len(g.prs.comments[7]) != 0 {
-		t.Fatalf("%s %q %v", d.Item.Stage, d.Item.Question, g.prs.comments)
+	if d.Item.Stage != pipeline.Waiting || d.Item.ReturnStage != pipeline.Review || len(d.Item.DependsOn) != 1 || len(g.prs.comments[7]) != 0 {
+		t.Fatalf("%s %v %v", d.Item.Stage, d.Item.DependsOn, g.prs.comments)
+	}
+	if q := g.item(d.Item.DependsOn[0]).Item.Question; !strings.Contains(q, "not posted") {
+		t.Fatalf("infra item asks %q", q)
 	}
 }
 

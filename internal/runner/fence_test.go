@@ -139,8 +139,8 @@ func TestFencedEnv(t *testing.T) {
 	}
 }
 
-// Without a working fence (bubblewrap, or sandbox-exec on macOS), setup and verify never run unfenced: the item goes to the user
-// with the reason, and nothing is pushed.
+// Without a working fence (bubblewrap, or sandbox-exec on macOS), setup and verify never run unfenced: the item waits on
+// the operator's infra item, which has the reason (#112), and nothing is pushed.
 func TestFenceFailsClosed(t *testing.T) {
 	g := newRig(t, fakeclaude.Good)
 	g.r.Cfg.Bwrap = filepath.Join(t.TempDir(), "no-bwrap")
@@ -150,8 +150,11 @@ func TestFenceFailsClosed(t *testing.T) {
 	id := g.toBuild("Add a feature")
 	g.runOnce()
 	d := g.item(id)
-	if d.Item.Stage != pipeline.NeedsYou || !strings.Contains(d.Item.Question, fenceName) || !strings.Contains(d.Item.Question, "verify") {
-		t.Fatalf("%s %q", d.Item.Stage, d.Item.Question)
+	if d.Item.Stage != pipeline.Waiting || len(d.Item.DependsOn) != 1 {
+		t.Fatalf("%s %v", d.Item.Stage, d.Item.DependsOn)
+	}
+	if q := g.item(d.Item.DependsOn[0]).Item.Question; !strings.Contains(q, fenceName) || !strings.Contains(q, "verify") {
+		t.Fatalf("infra item asks %q", q)
 	}
 	if _, err := os.Stat(marker); err == nil {
 		t.Fatal("verify ran unfenced")
@@ -168,8 +171,8 @@ func TestFenceFailsClosed(t *testing.T) {
 	g2.r.Cfg.Repos["demo"] = rc
 	id = g2.toBuild("Add a feature")
 	g2.runOnce()
-	if d := g2.item(id); d.Item.Stage != pipeline.NeedsYou || !strings.Contains(d.Item.Question, fenceName) {
-		t.Fatalf("setup: %s %q", d.Item.Stage, d.Item.Question)
+	if d := g2.item(id); d.Item.Stage != pipeline.Waiting || len(d.Item.DependsOn) != 1 || !strings.Contains(g2.item(d.Item.DependsOn[0]).Item.Question, fenceName) {
+		t.Fatalf("setup: %s %v", d.Item.Stage, d.Item.DependsOn)
 	}
 	if _, err := os.Stat(marker); err == nil {
 		t.Fatal("setup ran unfenced")

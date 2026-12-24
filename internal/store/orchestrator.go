@@ -426,21 +426,23 @@ func (s *Store) OrchEscalateStep(ctx context.Context, actor string, id int64, te
 		if class != "" && id == 0 {
 			return errf(pipeline.CodeMissingField, "a night class needs item_id: the night shift acts on an item")
 		}
-		approval, watchdog := false, false
+		approval, watchdog, aud := false, false, ""
 		if id != 0 {
 			it, err := loadItem(tx, id)
 			if err != nil {
 				return err
 			}
-			approval = it.Stage == pipeline.Held
+			approval, aud = it.Stage == pipeline.Held, audience(it)
 			if watchdog, err = unmovedUnanswered(tx, id); err != nil {
 				return err
 			}
 		}
 		now := s.clock.Now()
-		if !approval && !watchdog {
+		if !approval && !watchdog && aud == "" {
+			// The user's pings are rate limited; the operator's are not posted, so neither counts.
 			var last sql.NullInt64
-			if err := tx.QueryRow(`SELECT MAX(at) FROM events WHERE kind = ? AND COALESCE(json_extract(data, '$.approval'), 0) = 0`,
+			if err := tx.QueryRow(`SELECT MAX(at) FROM events WHERE kind = ? AND COALESCE(json_extract(data, '$.approval'), 0) = 0
+				AND json_extract(data, '$.audience') IS NULL`,
 				KindOrchEscalated).Scan(&last); err != nil {
 				return err
 			}
@@ -452,6 +454,9 @@ func (s *Store) OrchEscalateStep(ctx context.Context, actor string, id int64, te
 			}
 		}
 		data := map[string]any{"text": strings.TrimSpace(text), "recommendation": strings.TrimSpace(recommendation), "reason": r, "approval": approval}
+		if aud != "" {
+			data["audience"] = aud // shown in loop brief (OPERATOR), never posted to the user
+		}
 		if st := strings.TrimSpace(step); st != "" {
 			data["step"] = clipText(st, 400)
 		}
