@@ -807,19 +807,25 @@ func VerifyMaskedReason(v VerifyResult) string {
 // config: a step that tested anything takes longer.
 const verifyConfigWithin = 10
 
-var verifyConfigLine = regexp.MustCompile(`(?i)command not found|no such file or directory|cannot access '`)
+// verifyConfigLine is the shell's own complaint that the step's command or a path it cd's to or
+// lists is missing ("bash: npx: command not found", "scripts/shots: line 4: cd: .sandbox/x: No
+// such file or directory", "ls: cannot access '.sandbox/shots'"), not a test's or a program's
+// ("open testdata/x.json: no such file or directory", "FileNotFoundError", "ENOENT": the change's).
+var verifyConfigLine = regexp.MustCompile(`^\S+: (?:line \d+: )?(?:cd: )?[^\s:]+: (?:command not found|No such file or directory)$|^ls: cannot access '`)
 
 // VerifyConfigReason is the error for a step that failed at once on its own config (runner.json):
-// a command not found or a missing path within seconds, before it tested the change (#84). ""
-// when the failure may be the change's (pipeline.InfraClass reads the "runner config: " prefix).
+// its command not found or a path its shell needs missing, within seconds, before it tested the
+// change (#84). "" when the failure may be the change's (pipeline.InfraClass reads the "runner
+// config: " prefix).
+// shortcut: a line-shape guess, not a re-run on the merge base (basecheck.go); upgrade if it misfires.
 func VerifyConfigReason(v VerifyResult) string {
 	if v.TimedOut || v.Seconds > verifyConfigWithin || len(v.Regressed) > 0 {
 		return ""
 	}
 	why := ""
 	for _, l := range strings.Split(v.Log, "\n") {
-		if verifyConfigLine.MatchString(l) {
-			why = strings.TrimSpace(l)
+		if l = strings.TrimSpace(l); verifyConfigLine.MatchString(l) {
+			why = l
 			break
 		}
 	}

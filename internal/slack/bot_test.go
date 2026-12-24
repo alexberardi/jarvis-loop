@@ -1478,3 +1478,26 @@ func TestDoneReproofLine(t *testing.T) {
 		t.Errorf("got %q, want %q", m.Text, want)
 	}
 }
+
+// An infra item filed into needs_you is the operator's: the digest neither lists nor counts it (#112).
+func TestDigestSkipsOperatorItems(t *testing.T) {
+	e := newBotEnv(t)
+	e.clk.Advance(30 * time.Minute)
+	e.b.Tick(e.ctx)
+	id := e.add("blocked item")
+	e.runner(id, "a1", pipeline.Failed, map[string]string{"error": "the runner could not prepare the run: setup \"npm ci\": exit status 127: bash: npm: command not found"})
+	d, err := e.st.GetItem(e.ctx, id)
+	if err != nil || len(d.Item.DependsOn) != 1 {
+		t.Fatalf("item not parked on an infra item: %+v %v", d.Item, err)
+	}
+	e.calls()
+	e.clk.Advance(4 * time.Hour)
+	e.b.Tick(e.ctx)
+	posts := digests(t, e.calls())
+	if len(posts) != 1 {
+		t.Fatalf("digest %+v", posts)
+	}
+	if txt := allText(posts[0]); strings.Contains(txt, "needs you") || strings.Contains(txt, "new 2") || !strings.Contains(txt, "new 1") {
+		t.Errorf("digest shows the infra item: %s", txt)
+	}
+}

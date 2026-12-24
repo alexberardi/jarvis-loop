@@ -16,8 +16,12 @@ went to needs_you, then the orchestrator, then a ping.
   only (cut at `Last output:`, as `TransientClass`), after the transient retries:
   - `setup`: `the runner could not prepare the run: …` (prepare, setup, the fence, a missing
     harness route) and `the runner's verify did not run: …`.
-  - `verify_config`: a runner.json verify step that failed **within 10 s with a command not found,
-    a missing path or exit 126/127** (`runner.VerifyConfigReason`, prefix `runner config: `), and
+  - `verify_config`: a runner.json verify step that failed **within 10 s with exit 126/127, or
+    with the shell's own complaint that its command or a path it `cd`s to or lists is missing**
+    (`bash: npx: command not found`, `script: line 4: cd: .sandbox/x: No such file or directory`,
+    `ls: cannot access '…'`) (`runner.VerifyConfigReason`, prefix `runner config: `). A test's or
+    program's missing file (`open testdata/x.json: no such file or directory`,
+    `FileNotFoundError`, `ENOENT`) is the change's and still bounces to build. Also
     the existing verify_mask refusal. The runner reports these as `failed`, not `verify_failed`:
     a bounce would only fail again. A slow failure, or one with confirmed regressions, stays the
     change's.
@@ -48,7 +52,7 @@ went to needs_you, then the orchestrator, then a ping.
   carries `audience: operator`: the Slack apps do not post it and it does not use up the user's
   escalation rate limit. The bot posts no ping and no buttons for them (their thread says "for the
   operator"), and no "P1, filed by the loop" mention. The user sees them only as one count line in
-  the daily standup.
+  the daily standup; the 4-hourly digest neither lists nor counts them.
 - **Pings to the user are for product decisions, goal approvals and steps only the user can do**
   (their accounts, a check by eye or ear, prod writes): written into the orchestrator's skill.
 

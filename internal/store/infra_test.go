@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/alexberardi/jarvis-loop/internal/pipeline"
@@ -141,5 +142,31 @@ func TestInfraCapAfterTheOOMRetry(t *testing.T) {
 	}
 	if e := newest(t, s, it.ID); e.Kind != "waiting" || e.Data["infra_class"] != pipeline.InfraCap {
 		t.Fatalf("second kill: %+v", e)
+	}
+}
+
+// #84: the runner's VerifyConfigReason error (verify_test.go asserts this text) parks the item on
+// one verify_config infra item, with no bounce and no question to the user (#112).
+func TestInfraVerifyConfigWaits(t *testing.T) {
+	s, _ := open(t)
+	ctx := context.Background()
+	it := add(t, s, "a", "")
+	if c := claim(t, s, "x"); c == nil || c.Item.ID != it.ID {
+		t.Fatalf("claim: %+v", c)
+	}
+	msg := `runner config: verify "admin UI screenshots" failed at once (exit 2 in 0s: ls: cannot access '.sandbox/shots': No such file or directory); the step, not the change, nothing was pushed`
+	got, err := s.Advance(ctx, runner, it.ID, pipeline.Failed, map[string]string{"error": msg}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Question != "" || got.BounceCount != 0 || len(got.DependsOn) != 1 {
+		t.Fatalf("item: %s %q bounces %d deps %v", got.Stage, got.Question, got.BounceCount, got.DependsOn)
+	}
+	d, err := s.GetItem(ctx, got.DependsOn[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.Item.Source != pipeline.SourceInfra || !strings.HasPrefix(d.Item.Title, "infra: verify_config ") {
+		t.Fatalf("infra item: %q", d.Item.Title)
 	}
 }

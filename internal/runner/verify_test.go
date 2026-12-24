@@ -949,9 +949,37 @@ func TestVerifyConfigReason(t *testing.T) {
 		{VerifyResult{Name: "unit", ExitCode: 1, Seconds: 95, Log: "open testdata/x.json: no such file or directory\n"}, ""},
 		{VerifyResult{Name: "unit", ExitCode: 1, Seconds: 3, Log: "no such file or directory", Regressed: []string{"TestX"}}, ""},
 		{VerifyResult{Name: "unit", ExitCode: -1, Seconds: 0, TimedOut: true, Log: "command not found"}, ""},
+		{VerifyResult{Name: "admin UI screenshots", ExitCode: 2, Seconds: 0, Log: "ls: cannot access '.sandbox/shots': No such file or directory\n"},
+			`runner config: verify "admin UI screenshots" failed at once (exit 2 in 0s: ls: cannot access '.sandbox/shots': No such file or directory); the step, not the change, nothing was pushed`},
+		// The review's probe: fast test failures on a missing file are the change's.
+		{VerifyResult{Name: "unit", ExitCode: 1, Seconds: 4, Log: "--- FAIL: TestGolden\n    golden_test.go:12: open testdata/golden.json: no such file or directory\nFAIL\n"}, ""},
+		{VerifyResult{Name: "pytest", ExitCode: 1, Seconds: 3, Log: "E   FileNotFoundError: [Errno 2] No such file or directory: 'fixtures/a.json'\n"}, ""},
+		{VerifyResult{Name: "jest", ExitCode: 1, Seconds: 6, Log: "Error: ENOENT: no such file or directory, open 'src/config.json'\n"}, ""},
 	} {
 		if got := VerifyConfigReason(c.v); got != c.want {
 			t.Errorf("VerifyConfigReason(%+v)\n got %q\nwant %q", c.v, got, c.want)
 		}
+	}
+}
+
+// #84 end to end: a build whose runner.json step fails at once on a path the box lacks waits on
+// one infra item for the operator (verify_config), with no bounce and nothing pushed (#112).
+func TestVerifyConfigStepWaitsOnInfra(t *testing.T) {
+	g := newRig(t, fakeclaude.Good)
+	if err := g.r.ProbeFence(); err != nil {
+		t.Fatalf("bubblewrap cannot run here (the runner needs it): %v", err)
+	}
+	g.verifyRepo(VerifyStep{Name: "admin UI screenshots", Run: `ls .sandbox/shots`})
+	id := g.toBuild("Add a feature")
+	g.runOnce()
+	d := g.item(id)
+	if d.Item.Stage != pipeline.Waiting || d.Item.BounceCount != 0 || d.Item.PR != 0 || len(d.Item.DependsOn) != 1 {
+		t.Fatalf("stage %s bounces %d pr %d deps %v; log:\n%s", d.Item.Stage, d.Item.BounceCount, d.Item.PR, d.Item.DependsOn, g.logs.String())
+	}
+	if infra := g.item(d.Item.DependsOn[0]).Item; infra.Source != pipeline.SourceInfra || !strings.HasPrefix(infra.Title, "infra: verify_config ") {
+		t.Fatalf("infra item %q (source %s)", infra.Title, infra.Source)
+	}
+	if g.remoteHead(ItemBranchName(id, "Add a feature")) != "" || g.prs.calls() != 0 {
+		t.Fatal("pushed after a config failure")
 	}
 }
