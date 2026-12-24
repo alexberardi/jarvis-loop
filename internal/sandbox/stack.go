@@ -116,6 +116,9 @@ type Options struct {
 	// PythonBroken gives the demo repo a venv setup whose python's probe fails (#6): the runner
 	// claims none of its work.
 	PythonBroken bool
+	// NodeBroken gives the demo repo an npm setup under a mise node whose npm probe fails (#90):
+	// the runner claims none of its work.
+	NodeBroken bool
 	// MemoryMax is the runner's memory_max (Scenario.MemoryMax).
 	MemoryMax string
 	// NoOrchestratorApp runs loopd without the @orchestrator Slack app, as the live loopd does
@@ -429,6 +432,11 @@ func StartStack(opts Options) (st *Stack, err error) {
 		rc.Setup = []string{"python3.11 -m venv .venv && .venv/bin/pip install -e ."}
 		cfg.Repos[RepoKey] = rc
 	}
+	if opts.NodeBroken {
+		rc := cfg.Repos[RepoKey]
+		rc.Setup = []string{"mise exec node@24 -- npm ci --ignore-scripts"}
+		cfg.Repos[RepoKey] = rc
+	}
 	if opts.Qwen {
 		if s.qwen, err = startFakeQwen(); err != nil {
 			return nil, err
@@ -465,6 +473,11 @@ func StartStack(opts Options) (st *Stack, err error) {
 	}
 	if opts.PythonBroken {
 		s.Runner.PythonProbe = func(context.Context, string) string { return "ModuleNotFoundError: No module named 'venv'" }
+	}
+	if opts.NodeBroken {
+		s.Runner.NodeProbe = func(context.Context, string) string {
+			return "Error: Cannot find module '/x/mise/installs/node/24.21.0/lib/node_modules/npm/bin/npm-cli.js'"
+		}
 	}
 	s.user = &apiClient{base: s.LoopdURL, token: userTok}
 	s.hand = &runner.Client{Base: s.LoopdURL, Token: handTok}

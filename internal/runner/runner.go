@@ -77,8 +77,11 @@ type Runner struct {
 	// PythonProbe says why py cannot make a venv ("" when it can); nil runs
 	// `<py> -c 'import venv, ensurepip'` (toolchain.go).
 	PythonProbe func(ctx context.Context, py string) string
-	pyMu        sync.Mutex
-	pyh         map[string]*goHealth
+	// NodeProbe says why a mise node spec's npm cannot run ("" when it can); nil runs
+	// `mise exec <spec> -- npm --version` (toolchain.go).
+	NodeProbe func(ctx context.Context, spec string) string
+	pyMu      sync.Mutex
+	pyh       map[string]*goHealth // per python path and node spec
 
 	fenceOnce sync.Once
 	fenceErr  error

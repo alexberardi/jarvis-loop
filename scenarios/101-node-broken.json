@@ -1,0 +1,17 @@
+{
+  "name": "node-broken",
+  "about": "A runner whose mise node has no npm (#90: the devbox's node 24.21.0 had an empty lib/, so every npm setup under it failed with Cannot find module npm-cli.js). The demo repo's setup runs npm under mise node@24; the runner's node probe fails, so it claims none of that repo's triage or build: the item waits untouched, no failure, no needs_you. An hour later it probes again and still claims nothing.",
+  "stages": ["triage", "build", "review", "land"],
+  "node_broken": true,
+  "steps": [
+    {"do": "add", "item": "a", "title": "Chime volume"},
+    {"do": "runner", "claims": "none"},
+    {"do": "clock", "advance": "61m"},
+    {"do": "runner", "claims": "none"},
+    {"do": "expect", "stage": {"a": "triage"}}
+  ],
+  "expect": {
+    "stage": {"a": "triage"},
+    "no_events": [{"item": "a", "kind": "claimed"}, {"item": "a", "kind": "failed"}]
+  }
+}

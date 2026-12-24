@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"regexp"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 )
@@ -106,8 +107,10 @@ func (r *Runner) goRepo(ctx context.Context, key string, repo RepoConfig) bool {
 // claimRepos is what a claim in stages asks for: the repos to name (cfg.RepoNames()) and the
 // stages left. While the runner's Go is broken, a claim outside land names no Go repo, and while
 // a repo's venv python is broken (pythonBroken) none of that repo; with none left, it takes only
-// plan and orchestrate turns (no stages: claim nothing). Go is probed only when the runner has a
-// Go repo, a python only when a repo's setup makes a venv with it.
+// plan and orchestrate turns (no stages: claim nothing). The same holds for a repo whose setup
+// runs npm under a mise node that has no working npm (nodeBroken). Go is probed only when the
+// runner has a Go repo, a python only when a repo's setup makes a venv with it, a node only when
+// a repo's setup runs npm under it.
 func (r *Runner) claimRepos(ctx context.Context, cfg *Config, stages []string) ([]string, []string) {
 	names := cfg.RepoNames()
 	if len(names) == 0 || slices.Equal(stages, []string{StageLand}) {
@@ -117,6 +120,9 @@ func (r *Runner) claimRepos(ctx context.Context, cfg *Config, stages []string) (
 	kept := slices.DeleteFunc(slices.Clone(names), func(n string) bool {
 		key, repo, _ := cfg.Repo(n)
 		if slices.ContainsFunc(venvPythons(repo), func(py string) bool { return r.pythonBroken(ctx, py) != "" }) {
+			return true
+		}
+		if slices.ContainsFunc(miseNodes(repo), func(n string) bool { return r.nodeBroken(ctx, n) != "" }) {
 			return true
 		}
 		return r.goRepo(ctx, key, repo) && goBroken()
@@ -142,31 +148,38 @@ func (r *Runner) claimRepos(ctx context.Context, cfg *Config, stages []string) (
 var venvPython = regexp.MustCompile(`(\S*python[\d.]*)\s+-m\s+venv\b`)
 
 // venvPythons are the interpreters a repo's prepare and setup commands make a venv with.
-func venvPythons(repo RepoConfig) []string {
-	var pys []string
+func venvPythons(repo RepoConfig) []string { return setupMatches(repo, venvPython) }
+
+// setupMatches are the unique first groups re matches in a repo's prepare and setup commands.
+func setupMatches(repo RepoConfig, re *regexp.Regexp) []string {
+	var got []string
 	for _, c := range slices.Concat(repo.Prepare, repo.Setup) {
-		for _, m := range venvPython.FindAllStringSubmatch(c, -1) {
-			if !slices.Contains(pys, m[1]) {
-				pys = append(pys, m[1])
+		for _, m := range re.FindAllStringSubmatch(c, -1) {
+			if !slices.Contains(got, m[1]) {
+				got = append(got, m[1])
 			}
 		}
 	}
-	return pys
+	return got
+}
+
+// toolHealth is the health record of one probed tool (a python path, a mise node spec).
+func (r *Runner) toolHealth(key string) *goHealth {
+	r.pyMu.Lock()
+	defer r.pyMu.Unlock()
+	if r.pyh == nil {
+		r.pyh = map[string]*goHealth{}
+	}
+	if r.pyh[key] == nil {
+		r.pyh[key] = &goHealth{}
+	}
+	return r.pyh[key]
 }
 
 // pythonBroken returns why py cannot make a venv ("" when it can), checking it at most every
 // GoToolchainEvery (PythonProbe, default probePython).
 func (r *Runner) pythonBroken(ctx context.Context, py string) string {
-	r.pyMu.Lock()
-	h := r.pyh[py]
-	if h == nil {
-		h = &goHealth{}
-		if r.pyh == nil {
-			r.pyh = map[string]*goHealth{}
-		}
-		r.pyh[py] = h
-	}
-	r.pyMu.Unlock()
+	h := r.toolHealth(py)
 	probe := r.PythonProbe
 	if probe == nil {
 		probe = r.probePython
@@ -184,14 +197,58 @@ func (r *Runner) probePython(ctx context.Context, py string) string {
 		return ""
 	}
 	out, err := r.shell(ctx, dir, py+" -c 'import venv, ensurepip'", GoProbeTimeout)
+	return exitProblem(py, out, err)
+}
+
+// exitProblem is what a probe that exited non-zero says: its last line naming an error, else its
+// last line ("" when it exited 0 or did not run: that counts as working).
+func exitProblem(what, out string, err error) string {
 	var ee *exec.ExitError
-	if errors.As(err, &ee) {
-		if p := clip(lastLine(tail(out, 5)), 300); p != "" {
-			return p
-		}
-		return py + ": " + err.Error()
+	if !errors.As(err, &ee) {
+		return ""
 	}
-	return ""
+	lines := strings.Split(tail(out, 30), "\n")
+	if i := slices.IndexFunc(lines, func(l string) bool { return strings.Contains(l, "Error") }); i >= 0 {
+		return clip(strings.TrimSpace(lines[i]), 300)
+	}
+	if p := clip(lastLine(tail(out, 5)), 300); p != "" {
+		return p
+	}
+	return what + ": " + err.Error()
+}
+
+// The runner's node check (#90): a repo whose setup runs npm under a mise node
+// (`mise exec node@24 -- npm ci`) fails every run in setup when that node install has no npm (the
+// devbox's node 24.21.0 with an empty lib/). Each such node is probed like a python. The runner
+// does not reinstall it: the mise install dir is shared with the user's shells and other runners.
+
+// miseNode matches the mise node spec a shell line runs npm or npx under.
+var miseNode = regexp.MustCompile(`mise\s+exec\s+(node@\S+)\s+--\s+(?:npm|npx)\b`)
+
+// miseNodes are the mise node specs a repo's prepare and setup commands run npm under.
+func miseNodes(repo RepoConfig) []string { return setupMatches(repo, miseNode) }
+
+// nodeBroken returns why spec's npm cannot run ("" when it can), checking it at most every
+// GoToolchainEvery (NodeProbe, default probeNode).
+func (r *Runner) nodeBroken(ctx context.Context, spec string) string {
+	probe := r.NodeProbe
+	if probe == nil {
+		probe = r.probeNode
+	}
+	return r.recheck(ctx, r.toolHealth(spec), func(ctx context.Context) string { return probe(ctx, spec) },
+		"node toolchain broken ("+spec+"): its repos' work is left to other runners; reinstall it (mise uninstall "+spec+" && mise install "+spec+")",
+		"node toolchain works again ("+spec+")")
+}
+
+// probeNode runs `mise exec <spec> -- npm --version` as setup runs commands. A non-zero exit is
+// the problem (the "Cannot find module .../npm-cli.js" line); anything else counts as working.
+func (r *Runner) probeNode(ctx context.Context, spec string) string {
+	dir := r.Config().WorkRoot
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return ""
+	}
+	out, err := r.shell(ctx, dir, "mise exec "+spec+" -- npm --version", GoProbeTimeout)
+	return exitProblem(spec, out, err)
 }
 
 func dirExists(path string) bool {

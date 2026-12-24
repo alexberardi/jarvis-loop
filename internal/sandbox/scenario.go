@@ -57,6 +57,9 @@ type Scenario struct {
 	// PythonBroken: the demo repo's setup makes a venv with a python whose probe fails as the
 	// devbox's mise python3.11 did (#6: No module named venv).
 	PythonBroken bool `json:"python_broken,omitempty"`
+	// NodeBroken: the demo repo's setup runs npm under a mise node with no npm, as the devbox's
+	// node 24.21.0 (#90: Cannot find module npm-cli.js).
+	NodeBroken bool `json:"node_broken,omitempty"`
 	// MemoryMax is the runner's memory_max (runner.Config.MemoryMax, #58): the cap on each agent
 	// session and fenced command.
 	MemoryMax string `json:"memory_max,omitempty"`

@@ -242,3 +242,87 @@ func TestProbePython(t *testing.T) {
 		})
 	}
 }
+
+func TestMiseNodes(t *testing.T) {
+	for _, c := range []struct {
+		setup []string
+		want  []string
+	}{
+		{[]string{"mise exec node@24 -- npm ci --ignore-scripts"}, []string{"node@24"}},
+		{[]string{"cd web && mise exec node@22.1.0 -- npx playwright install", "mise exec node@24 -- npm ci", "mise exec node@22.1.0 -- npm ci"},
+			[]string{"node@22.1.0", "node@24"}},
+		{[]string{"npm ci", "mise exec node@24 -- node build.js", "mise exec go@1.27 -- go vet ./..."}, nil},
+	} {
+		if got := miseNodes(RepoConfig{Setup: c.setup}); !slices.Equal(got, c.want) {
+			t.Errorf("miseNodes(%q) = %q, want %q", c.setup, got, c.want)
+		}
+	}
+}
+
+// A runner whose mise node has no npm (#90: the devbox's node 24.21.0) names no repo whose setup
+// runs npm under it, outside land, warns once with the hand fix, and names it again once mended.
+// With every repo dropped it takes only plan and orchestrate turns.
+func TestNodeBrokenRunnerClaimsNoRepoUsingIt(t *testing.T) {
+	g := newRig(t, fakeclaude.Good)
+	cfg := g.r.Cfg
+	all := cfg.RepoNames()
+	rc := cfg.Repos["other"]
+	rc.Setup = []string{"mise exec node@24 -- npm ci --ignore-scripts"}
+	cfg.Repos["other"] = rc
+	problem, probes := "Error: Cannot find module '/x/node/24.21.0/lib/node_modules/npm/bin/npm-cli.js'", 0
+	g.r.NodeProbe = func(_ context.Context, got string) string {
+		if got != "node@24" {
+			t.Errorf("probed %q, want node@24", got)
+		}
+		probes++
+		return problem
+	}
+	for range 2 {
+		if repos, stages := g.r.claimRepos(g.ctx, cfg, []string{StageBuild}); slices.Contains(repos, "alex/other") || !slices.Contains(repos, "alex/demo") || !slices.Equal(stages, []string{StageBuild}) {
+			t.Fatalf("broken node: %v %v", repos, stages)
+		}
+	}
+	if repos, _ := g.r.claimRepos(g.ctx, cfg, []string{StageLand}); !slices.Equal(repos, all) {
+		t.Fatalf("land: %v, want %v", repos, all)
+	}
+	if n := strings.Count(g.logs.String(), `level=WARN msg="node toolchain broken (node@24): its repos' work is left to other runners; reinstall it (mise uninstall node@24 && mise install node@24)"`); probes != 1 || n != 1 {
+		t.Fatalf("probes %d, warnings %d; log:\n%s", probes, n, g.logs.String())
+	}
+	for n, rc := range cfg.Repos {
+		rc.Setup = []string{"mise exec node@24 -- npm ci"}
+		cfg.Repos[n] = rc
+	}
+	if repos, stages := g.r.claimRepos(g.ctx, cfg, []string{StageBuild, StagePlan, StageOrchestrate}); repos != nil || !slices.Equal(stages, []string{StagePlan, StageOrchestrate}) {
+		t.Fatalf("all broken: %v %v", repos, stages)
+	}
+	problem = ""
+	g.clk.Advance(GoToolchainEvery)
+	if repos, _ := g.r.claimRepos(g.ctx, cfg, []string{StageBuild}); !slices.Equal(repos, all) {
+		t.Fatalf("mended: %v", repos)
+	}
+	if !strings.Contains(g.logs.String(), `msg="node toolchain works again (node@24)"`) {
+		t.Fatalf("no mended log:\n%s", g.logs.String())
+	}
+}
+
+// The default node probe runs npm under mise as setup would: a node whose npm is missing reports
+// the npm error line (not node's trailing version line), one whose npm runs works.
+func TestProbeNode(t *testing.T) {
+	g := newRig(t, fakeclaude.Good)
+	if err := g.r.ProbeFence(); err != nil {
+		t.Fatalf("bubblewrap cannot run here (the runner needs it): %v", err)
+	}
+	dir := filepath.Join(g.r.Config().WorkRoot, "probe-node")
+	os.MkdirAll(dir, 0o755)
+	os.WriteFile(filepath.Join(dir, "mise"), []byte(`#!/bin/sh
+[ "$*" = 'exec node@22 -- npm --version' ] && { echo 10.9.8; exit 0; }
+printf "node:internal/modules/cjs/loader:1386\n  throw err;\nError: Cannot find module '/x/npm-cli.js'\n  code: 'MODULE_NOT_FOUND',\n}\n\nNode.js v24.21.0\n" >&2
+exit 1
+`), 0o755)
+	g.r.Env = prependPath(g.r.Env, dir) // the fence runs with r.Env, not the test's own environment
+	for spec, want := range map[string]string{"node@24": "Error: Cannot find module '/x/npm-cli.js'", "node@22": ""} {
+		if got := g.r.probeNode(g.ctx, spec); got != want {
+			t.Errorf("probeNode(%s) = %q, want %q", spec, got, want)
+		}
+	}
+}
