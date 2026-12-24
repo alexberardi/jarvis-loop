@@ -199,7 +199,7 @@ func (r *Runner) runOnBase(ctx context.Context, ru *run, st VerifyStep, base, di
 	exit, timedOut, err := r.verifyProcess(ctx, ru, cwd, st.Run, r.verifyEnv(&onBase, base, evDir, ru.verifySandbox), []string{dir}, logf, st.Name+" on the base", limit)
 	logf.Close()
 	if err != nil {
-		if _, start := err.(*startError); start {
+		if _, start := err.(*startError); start || isOOM(err) {
 			lg.Warn("verify: the step did not start on the base", "err", err)
 			return false, nil
 		}

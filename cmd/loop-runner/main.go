@@ -164,6 +164,11 @@ func run(args []string) error {
 	if err := r.ProbeFence(); err != nil {
 		log.Error("fence unavailable: items with setup or verify steps will go to the user", "err", err)
 	}
+	if limit, scopes := r.MemoryCap(); limit > 0 {
+		log.Info("memory cap on each agent session and fenced command", "limit_mib", limit>>20, "systemd_scopes", scopes)
+	} else {
+		log.Warn("no memory cap: memory_max is off, so a run can starve this machine")
+	}
 	// The commit this build contains: with the revision loopd reports for itself, it says which qa
 	// items of a qa_after_deploy repo are deployed (docs/decisions/2026-10-16-qa-after-deploy.md,
 	// docs/decisions/2026-10-23-loopd-on-fly.md).

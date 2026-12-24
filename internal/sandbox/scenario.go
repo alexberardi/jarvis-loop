@@ -57,6 +57,9 @@ type Scenario struct {
 	// PythonBroken: the demo repo's setup makes a venv with a python whose probe fails as the
 	// devbox's mise python3.11 did (#6: No module named venv).
 	PythonBroken bool `json:"python_broken,omitempty"`
+	// MemoryMax is the runner's memory_max (runner.Config.MemoryMax, #58): the cap on each agent
+	// session and fenced command.
+	MemoryMax string `json:"memory_max,omitempty"`
 	// NoOrchestratorApp: loopd runs without the @orchestrator app (live since #163).
 	NoOrchestratorApp bool    `json:"no_orchestrator_app,omitempty"`
 	Steps             []Step  `json:"steps"`

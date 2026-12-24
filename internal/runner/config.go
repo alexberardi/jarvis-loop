@@ -99,6 +99,10 @@ type Config struct {
 	VerifyWritable []string `json:"verify_writable,omitempty"`
 	Bwrap          string   `json:"bwrap,omitempty"`
 	SandboxExec    string   `json:"sandbox_exec,omitempty"`
+	// MemoryMax caps each agent session and fenced command (memcap.go): a size ("8G", "512M"), a
+	// percentage of the machine's RAM ("25%"), or "off". Default 25%.
+	MemoryMax string `json:"memory_max,omitempty"`
+	memLimit  int64
 	// Qwen is the Qwen builder for items whose builder is qwen (qwen.go); nil: they build with
 	// claude.
 	Qwen *QwenConfig `json:"qwen,omitempty"`
@@ -479,6 +483,11 @@ func (c *Config) normalize() error {
 	if c.SandboxExec == "" {
 		c.SandboxExec = DefaultSandboxExec
 	}
+	lim, err := MemoryLimit(c.MemoryMax, totalMemory())
+	if err != nil {
+		return err
+	}
+	c.memLimit = lim
 	if c.Qwen != nil {
 		if err := c.Qwen.normalize(); err != nil {
 			return err

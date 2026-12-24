@@ -196,7 +196,7 @@ func (r *Runner) pipelineVerify(ctx context.Context, ru *run, st VerifyStep, hea
 			what = listOrNone(names)
 		}
 		fmt.Fprintf(log, "\n[pipeline verify] round %d, the %s, %d runs of %s\n", n, sideName(side), times, what)
-		exit, timedOut, err := r.verifyProcess(ctx, ru, cwd, cmdline, env, []string{dir}, log, st.Name, left)
+		exit, timedOut, err := r.verifyProcess(ctx, ru, cwd, cmdline, env, []string{dir}, log, fmt.Sprintf("%s round %d", st.Name, n), left)
 		if err != nil {
 			return nil, err
 		}

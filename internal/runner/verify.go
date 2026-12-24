@@ -626,6 +626,8 @@ func (r *Runner) verifyStep(ctx context.Context, ru *run, n int, st VerifyStep, 
 	case errors.As(err, &se):
 		res.Err = "could not start: " + se.err.Error()
 		return res, nil
+	case isOOM(err):
+		res.Err = err.Error() // a harness error; its log is attached as any failed step's
 	case err != nil:
 		return res, fmt.Errorf("verify %q: %w", st.Name, err)
 	}
@@ -707,6 +709,12 @@ func (r *Runner) verifyProcess(ctx context.Context, ru *run, cwd, cmdline string
 	exit := -1
 	if state != nil {
 		exit = state.ExitCode()
+	}
+	if u, ok := memStats(cmd); ok {
+		r.Log.Info("verify process memory", "item", ru.item.ID, "step", note, "peak_mib", u.Peak>>20, "limit_mib", u.Limit>>20, "oom", u.OOM)
+		if err := u.err(note); err != nil {
+			return exit, false, err
+		}
 	}
 	return exit, w == waitTimeout, nil
 }

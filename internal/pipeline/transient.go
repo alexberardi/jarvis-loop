@@ -32,7 +32,16 @@ var transientFailures = []struct {
 		`HTTP 50[0234]|50[234] (bad gateway|service unavailable|gateway timeout)|` +
 		`was not able to connect|error connecting to api\.github\.com`)},
 	{"git_lock", regexp.MustCompile(`could not lock config file|index\.lock': File exists|Unable to create '.*\.lock'|cannot lock ref`)},
+	// The runner's memory cap killed the run (runner/memcap.go, #58): retried once (OOMRetries).
+	{ClassOOM, regexp.MustCompile(`^out of memory: `)},
 }
+
+// ClassOOM is a run the runner's memory cap killed: a harness error, retried OOMRetries times
+// (another kill at the same limit is likely) before it goes to needs_you.
+const ClassOOM = "oom"
+
+// OOMRetries is how many memory-cap kills in a row are retried.
+const OOMRetries = 1
 
 // TransientClass is the class of a run failure's error if it is transient, else "". Only the
 // runner's own text counts: the agent's "Last output:" after it may say anything.
@@ -54,7 +63,11 @@ func TransientClass(msg string) string {
 // ok is false when tr is to be applied as it is (not a failure into needs_you, or the retries are
 // used up).
 func AutoRetry(tr Transition, before Item, class string, prior int, now time.Time) (Transition, bool) {
-	if class == "" || tr.Outcome != Failed || tr.To != NeedsYou || prior >= AutoRetries || !tr.From.IsWork() {
+	limit := AutoRetries
+	if class == ClassOOM {
+		limit = OOMRetries
+	}
+	if class == "" || tr.Outcome != Failed || tr.To != NeedsYou || prior >= limit || !tr.From.IsWork() {
 		return tr, false
 	}
 	it := tr.Item
@@ -64,6 +77,6 @@ func AutoRetry(tr Transition, before Item, class string, prior int, now time.Tim
 	tr.Data["class"] = class
 	tr.Data["attempt"] = prior + 1
 	tr.Data["not_before"] = it.NotBefore.UTC().Format(time.RFC3339)
-	tr.Data["note"] = fmt.Sprintf("transient %s failure %d of %d: retrying after %s", class, prior+1, AutoRetries+1, AutoRetryBackoff[prior])
+	tr.Data["note"] = fmt.Sprintf("transient %s failure %d of %d: retrying after %s", class, prior+1, limit+1, AutoRetryBackoff[prior])
 	return tr, true
 }
