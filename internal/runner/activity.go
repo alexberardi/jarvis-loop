@@ -98,7 +98,7 @@ func oneLineText(s string) string { return strings.Join(strings.Fields(s), " ") 
 
 // agentActivity is the activity of a run whose agent is running.
 func (r *Runner) agentActivity(ru *run, st *streamStats) *pipeline.Activity {
-	a := &pipeline.Activity{Phase: ru.stage + " agent", ElapsedS: r.since(ru.started), ToolCalls: st.toolResults,
+	a := &pipeline.Activity{Phase: ru.stage + " agent", ElapsedS: r.since(ru.started), ToolCalls: st.toolResults, LockWaitS: ru.lockWaitS(r.Clock.Now()),
 		Message: pipeline.ClipRunes(oneLineText(st.lastText), pipeline.MaxActivityMessage)}
 	if ru.plan != nil {
 		a.Phase, a.Persona, a.PlanID = "plan agent", ru.stage, ru.plan.ID

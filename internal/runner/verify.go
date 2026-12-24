@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -275,7 +276,9 @@ func (r *Runner) keepAliveIn(ctx context.Context, ru *run, phase, note, step str
 		case <-ru.done:
 			return waitStopped
 		case <-hb.C():
-			stop, err := r.Client.Heartbeat(ctx, ru.lease, note, r.stepActivity(phase, step, ru.started, stepStarted))
+			act := r.stepActivity(phase, step, ru.started, stepStarted)
+			act.LockWaitS = ru.lockWaitS(r.Clock.Now())
+			stop, err := r.Client.Heartbeat(ctx, ru.lease, note, act)
 			var ae *APIError
 			if err == nil && stop || errors.As(err, &ae) && ae.Status >= 400 && ae.Status < 500 {
 				return waitStopped
@@ -297,6 +300,12 @@ func (r *Runner) acquireVerifyLock(ctx context.Context, ru *run) (func(), error)
 		return func() { closeLock(f) }, nil
 	}
 	r.Log.Info("waiting for the verify lock", "item", ru.item.ID, "lock", r.cfgOf(ru).VerifyLock)
+	waitStart := r.Clock.Now()
+	atomic.StoreInt64(&ru.lockSince, waitStart.UnixNano())
+	defer func() {
+		atomic.AddInt64(&ru.lockWait, int64(r.Clock.Now().Sub(waitStart)))
+		atomic.StoreInt64(&ru.lockSince, 0)
+	}()
 	var f *os.File
 	var lerr error
 	got := make(chan struct{})
@@ -317,6 +326,15 @@ func (r *Runner) acquireVerifyLock(ctx context.Context, ru *run) (func(), error)
 		return nil, fmt.Errorf("the verify lock %s: %w", r.cfgOf(ru).VerifyLock, lerr)
 	}
 	return func() { closeLock(f) }, nil
+}
+
+// lockWaitS is the seconds ru has waited for the verify lock by now, the current wait included.
+func (ru *run) lockWaitS(now time.Time) int64 {
+	d := time.Duration(atomic.LoadInt64(&ru.lockWait))
+	if since := atomic.LoadInt64(&ru.lockSince); since != 0 {
+		d += now.Sub(time.Unix(0, since))
+	}
+	return max(int64(d/time.Second), 0)
 }
 
 func closeLock(f *os.File) {
@@ -357,20 +375,21 @@ func (r *Runner) runVerify(ctx context.Context, ru *run, head string, changed []
 			}
 		}
 	}
-	// Stay inside loopd's per-run cap: a verify that would outlive it ends as the runner's own
-	// failure, not an overtime.
-	var deadline time.Time
-	if ctl, err := r.Client.Control(ctx); err == nil && ctl.MaxRunMinutes > 0 {
-		deadline = ru.started.Add(time.Duration(ctl.MaxRunMinutes)*time.Minute - time.Minute)
-		if !r.Clock.Now().Before(deadline) {
-			return nil, fmt.Errorf("the run's time cap (%d minutes) left no time to verify", ctl.MaxRunMinutes)
-		}
-	}
 	release, err := r.acquireVerifyLock(ctx, ru)
 	if err != nil {
 		return nil, err
 	}
 	defer release()
+	// Stay inside loopd's per-run cap: a verify that would outlive it ends as the runner's own
+	// failure, not an overtime. The cap grows by the lock wait, as loopd's does (#119).
+	var deadline time.Time
+	if ctl, err := r.Client.Control(ctx); err == nil && ctl.MaxRunMinutes > 0 {
+		wait := min(time.Duration(atomic.LoadInt64(&ru.lockWait)), pipeline.MaxLockWaitAllowance)
+		deadline = ru.started.Add(time.Duration(ctl.MaxRunMinutes)*time.Minute - time.Minute + wait)
+		if !r.Clock.Now().Before(deadline) {
+			return nil, fmt.Errorf("the run's time cap (%d minutes) left no time to verify", ctl.MaxRunMinutes)
+		}
+	}
 	paths, _ := pipeline.ParseChangedPaths(changed)
 	var out []VerifyResult
 	if len(baseFirst) > 0 {
