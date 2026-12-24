@@ -194,7 +194,11 @@ func (r *Runner) fencedWith(dir, script string, env []string, o fenceOpts) (*exe
 		env = append(env, c[0]+"="+p)
 	}
 	env = append(env, "GOFLAGS=-modcacherw")
-	return r.fenceCommand(fenceSpec{dir: dir, script: script, home: envHome(env), cacheRoot: cacheRoot, env: env, o: o})
+	cmd, err := r.fenceCommand(fenceSpec{dir: dir, script: script, home: envHome(env), cacheRoot: cacheRoot, env: env, o: o})
+	if err != nil {
+		return nil, err
+	}
+	return cmd, r.memCap(cmd)
 }
 
 // fence is fenced after the probe: an error says why the command cannot run (fail closed).

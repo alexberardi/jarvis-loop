@@ -1,0 +1,34 @@
+{
+  "name": "qa-oom",
+  "about": "#58: every agent session runs under the runner's memory cap (memory_max, here 256M). a's QA agent runs a test that grows past it: the cap kills the test, the agent survives and writes reopen, but the runner reports the run as a harness error naming the session and its peak (out of memory: ...), never a QA verdict. a stays in qa with one attempt used (the QA agent tries once more), and nothing reopens it.",
+  "stages": ["build", "review", "land", "qa"],
+  "memory_max": "256M",
+  "steps": [
+    {"do": "add", "item": "a", "title": "Show the pairing code larger"},
+    {"do": "command", "as": "approver", "text": "qa 1"},
+    {"do": "triage", "item": "a"},
+    {"do": "script", "item": "a", "for": "qa", "play": "qa_oom"},
+    {"do": "ci", "main": {"ci": "pass"}},
+    {"do": "runner", "claims": "a"},
+    {"do": "runner_idle"},
+    {"do": "ci", "item": "a", "checks": {"check": "pass"}},
+    {"do": "runner", "claims": "a"},
+    {"do": "runner_idle"},
+    {"do": "runner", "claims": "a"},
+    {"do": "runner_idle"},
+    {"do": "expect", "stage": {"a": "qa"}},
+    {"do": "runner", "claims": "a"},
+    {"do": "runner_idle"},
+    {"do": "expect", "stage": {"a": "qa"},
+     "events": [{"item": "a", "kind": "qa_failed", "data": {"error": "^out of memory: the qa agent session peaked at [0-9.]+ [MG]iB \\(limit 256 MiB\\); the runner's memory cap killed it", "gave_up": "^false$"}, "count": 1}],
+     "messages": [{"thread": "a", "from": "bot", "text": "^QA run failed \\(out of memory: the qa agent session peaked at .*\\); the QA agent tries once more\\.$"}]}
+  ],
+  "expect": {
+    "stage": {"a": "qa"},
+    "agent_runs": {"qa": 1},
+    "no_events": [
+      {"item": "a", "kind": "advanced", "outcome": "qa_reopen"},
+      {"item": "a", "kind": "advanced", "outcome": "qa_verified"}
+    ]
+  }
+}

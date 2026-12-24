@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -874,5 +875,32 @@ func TestBaseRunFits(t *testing.T) {
 		if got := baseRunFits(c.deadline, now, 30*time.Minute); got != c.want {
 			t.Errorf("%s: baseRunFits = %v, want %v", c.name, got, c.want)
 		}
+	}
+}
+
+// A verify step its memory cap kills (#58): a harness error naming the step and its peak, not the
+// step's own failure (the base is not asked).
+func TestVerifyOutOfMemory(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("the pass-through fence below stands in for bubblewrap")
+	}
+	g := newRig(t, fakeclaude.Good)
+	g.r.Cfg.memLimit = 128 << 20
+	// A fence that runs the step as it is: this test is about the cap around it, and it then runs
+	// where bubblewrap cannot (a sandboxed build).
+	fake := filepath.Join(t.TempDir(), "bwrap")
+	os.WriteFile(fake, []byte("#!/bin/sh\nwhile [ \"$1\" != -- ]; do shift; done\nshift\nexec \"$@\"\n"), 0o755)
+	g.r.Cfg.Bwrap = fake
+	g.verifyRepo(VerifyStep{Name: "unit tests", Run: "LOOP_TEST_AS=claude FAKE_CLAUDE_HOG=400 " + shellQuote(testBinary(t))})
+	id := g.toBuild("Add a feature")
+	g.runOnce()
+	ev := g.advanced(id)
+	reason, _ := ev.Data["reason"].(string)
+	if ev.Outcome != "verify_failed" || !strings.HasPrefix(reason, `Runner verify "unit tests" failed (out of memory: unit tests peaked at `) ||
+		!strings.Contains(reason, "(limit 128 MiB); the runner's memory cap killed it)") {
+		t.Fatalf("event %s %+v; log:\n%s", ev.Outcome, ev.Data, g.logs.String())
+	}
+	if strings.Contains(g.logs.String(), "running the failed step on the base") {
+		t.Fatal("an out-of-memory step is not compared with the base")
 	}
 }

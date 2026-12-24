@@ -79,8 +79,9 @@ type harnessSession struct {
 	fences  map[*fenceProc]bool // every live fence of the session, the keeper too
 	upRC    int
 	upAt    time.Time
-	upCount int // up requests: a down at the end runs only when there was one
-	n       int // log number
+	oom     error // the memory cap killed something in one of its fences (memcap.go)
+	upCount int   // up requests: a down at the end runs only when there was one
+	n       int   // log number
 	ended   bool
 }
 
@@ -91,6 +92,19 @@ type fenceProc struct {
 	stdin  io.WriteCloser
 	frames *json.Decoder
 	exited chan struct{}
+	// onMem gets what the fence used once it ends (memcap.go).
+	onMem func(memUse)
+}
+
+// noteMem reads what the fence used, live (before a kill) or from the stats it left.
+func (f *fenceProc) noteMem(live bool) {
+	u, ok := memStats(f.cmd)
+	if !ok && live {
+		u, ok = cgroupUse(f.cmd.Process.Pid)
+	}
+	if ok && f.onMem != nil {
+		f.onMem(u)
+	}
 }
 
 func (f *fenceProc) send(req harness.InnerRequest) error {
@@ -101,6 +115,7 @@ func (f *fenceProc) send(req harness.InnerRequest) error {
 
 func (f *fenceProc) kill() {
 	if f.alive() {
+		f.noteMem(true)
 		_ = signalGroup(f.cmd.Process.Pid, syscall.SIGKILL)
 	}
 	<-f.exited
@@ -482,6 +497,22 @@ func (s *harnessSession) logFile(what string) (io.WriteCloser, error) {
 	return w, nil
 }
 
+// noteMem keeps the first memory-cap kill among the session's fences.
+func (s *harnessSession) noteMem(u memUse) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.oom == nil {
+		s.oom = u.err("a harness command (loop-harness)")
+	}
+}
+
+// memErr is the session's memory-cap kill, nil when none.
+func (s *harnessSession) memErr() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.oom
+}
+
 // startFence starts a fence in the worktree running script (which ends in serve-inner); its
 // stdout (before serve-inner, the up command's output) is returned to read.
 func (s *harnessSession) startFence(script string, atEnd bool) (*fenceProc, io.ReadCloser, error) {
@@ -521,9 +552,10 @@ func (s *harnessSession) startFence(script string, atEnd bool) (*fenceProc, io.R
 		or.Close()
 		return nil, nil, err
 	}
-	f := &fenceProc{cmd: cmd, env: cmd.Env, stdin: stdin, frames: json.NewDecoder(fr), exited: make(chan struct{})}
+	f := &fenceProc{cmd: cmd, env: cmd.Env, stdin: stdin, frames: json.NewDecoder(fr), exited: make(chan struct{}), onMem: s.noteMem}
 	go func() {
 		cmd.Wait()
+		f.noteMem(false)
 		fr.Close()
 		close(f.exited)
 	}()

@@ -116,6 +116,8 @@ type Options struct {
 	// PythonBroken gives the demo repo a venv setup whose python's probe fails (#6): the runner
 	// claims none of its work.
 	PythonBroken bool
+	// MemoryMax is the runner's memory_max (Scenario.MemoryMax).
+	MemoryMax string
 	// NoOrchestratorApp runs loopd without the @orchestrator Slack app, as the live loopd does
 	// since #163: the loop bot posts the orchestrator's replies (#22).
 	NoOrchestratorApp bool
@@ -395,7 +397,7 @@ func StartStack(opts Options) (st *Stack, err error) {
 		WorkRoot: filepath.Join(dir, "work"), Claude: opts.Bin.Claude, Guard: opts.Bin.Guard, Mode: runner.ModeAuto,
 		PollSeconds: 2, UserEmulator: "emulator-5554", VerifyPR: &verify,
 		LoopdTokens: tokPath, LoopdData: filepath.Join(dir, "loopd"), Stages: opts.Stages,
-		VerifyLock: filepath.Join(dir, "verify.lock"),
+		VerifyLock: filepath.Join(dir, "verify.lock"), MemoryMax: opts.MemoryMax,
 		VerifyMask: append(runner.DefaultVerifyMask(runner.Home()), filepath.Join(dir, VerifyMaskedFile)),
 		Repos: map[string]runner.RepoConfig{
 			RepoKey: {Remote: s.Remote, Slug: RepoSlug, Base: "main", Group: "server", Description: "the sandbox's demo app"},

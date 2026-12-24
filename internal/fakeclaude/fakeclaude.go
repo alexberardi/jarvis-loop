@@ -210,6 +210,10 @@ const (
 	QAFail        = "qa_fail"
 	QAAskUser     = "qa_ask_user"
 	QABadCategory = "qa_bad_category"
+	// QAOOM runs a test that grows past the runner's memory cap (FAKE_CLAUDE_HOG_MB, default
+	// 600) and, once the cap killed it, reopens as QAFail: a verdict the runner must not forward
+	// (#58).
+	QAOOM = "qa_oom"
 )
 
 var stagePlays = map[string][]string{
@@ -219,7 +223,7 @@ var stagePlays = map[string][]string{
 	"product":     {PlanBrief, PlanEscape, PlanWait, Hang, UsageLimit, Exit3},
 	"engineering": {PlanBlueprint, BackToBrief, PlanCycle, PlanKeep, PlanUnanswered, PlanEscape, PlanWait, Hang, UsageLimit, Exit3},
 	"adjudicate":  {Agree, Disagree, Hang, UsageLimit, Exit3},
-	"qa":          {QAPass, QAFail, QAAskUser, QABadCategory, Hang, UsageLimit, Exit3},
+	"qa":          {QAPass, QAFail, QAAskUser, QABadCategory, QAOOM, Hang, UsageLimit, Exit3},
 	"orchestrate": {OrchReact, OrchNote, OrchAgentsUp, OrchInvalid, OrchInvalidOnce, OrchPersona, OrchProofs, OrchFileMany, Hang, UsageLimit, Exit3},
 }
 
@@ -244,6 +248,9 @@ func (f *fake) emit(v any) {
 
 // Main runs the fake with claude's arguments and returns its exit code.
 func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	if os.Getenv(hogEnv) != "" {
+		return hog()
+	}
 	f := &fake{out: stdout, runHooks: true}
 	if len(args) > 0 && args[0] == "run" {
 		f.oc, f.runHooks = true, false
@@ -1330,6 +1337,16 @@ func (f *fake) qa(play string) int {
 	ev := []any{map[string]string{"file": "evidence/qa.mp4", "label": "the check, captioned"}}
 	r := map[string]any{"outcome": "verified", "summary": "Opened the page and saw the change", "evidence": ev}
 	switch play {
+	case QAOOM:
+		mb := os.Getenv("FAKE_CLAUDE_HOG_MB")
+		if mb == "" {
+			mb = "600"
+		}
+		self, _ := os.Executable()
+		c := exec.Command(self)
+		c.Env = append(os.Environ(), hogEnv+"="+mb)
+		err := c.Run()
+		r = map[string]any{"outcome": "reopen", "summary": "The test suite crashed", "failing_step": fmt.Sprintf("1. run the tests: %v", err), "evidence": ev}
 	case QAFail:
 		r = map[string]any{"outcome": "reopen", "summary": "The change does not show", "failing_step": "2. open the page: the old text is still there", "evidence": ev}
 	case QAAskUser:
@@ -1341,4 +1358,18 @@ func (f *fake) qa(play string) int {
 	f.write(".loop/result.json", string(res))
 	f.result("Checked.")
 	return 0
+}
+
+// hogEnv makes the fake a memory hog of that many MB (QAOOM's test).
+const hogEnv = "FAKE_CLAUDE_HOG"
+
+// hog touches the memory it was asked for, then waits to be killed (30 s at most).
+func hog() int {
+	mb, _ := strconv.Atoi(os.Getenv(hogEnv))
+	b := make([]byte, mb<<20)
+	for i := 0; i < len(b); i += 4096 {
+		b[i] = 1
+	}
+	time.Sleep(30 * time.Second)
+	return int(b[0]) - 1 // 0: never killed
 }

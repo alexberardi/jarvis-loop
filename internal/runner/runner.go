@@ -82,6 +82,8 @@ type Runner struct {
 
 	fenceOnce sync.Once
 	fenceErr  error
+	memOnce   sync.Once
+	memScope  bool // systemd-run --user scopes work here (memcap.go)
 
 	noLoopdRev atomic.Bool // loopd reported no revision, said once (deploy.go)
 	noOwnRev   atomic.Bool // this runner has no vcs stamp, said once
@@ -1088,6 +1090,8 @@ type outcome struct {
 	// stderr is the end of the agent's stderr.log, on one line: why an agent that printed
 	// nothing died.
 	stderr string
+	// oom: the memory cap killed something in the session (memcap.go), whatever it reported.
+	oom error
 }
 
 type streamStats struct {
@@ -1300,10 +1304,16 @@ func (r *Runner) runAgentHarness(ctx context.Context, ru *run, brief string) out
 	if err != nil {
 		return outcome{reason: endStartFailed, exitCode: -1, detail: "the harness session: " + err.Error()}
 	}
-	if hs != nil {
-		defer hs.end(context.WithoutCancel(ctx))
+	if hs == nil {
+		return r.runAgent(ctx, ru, brief)
 	}
-	return r.runAgent(ctx, ru, brief)
+	defer hs.end(context.WithoutCancel(ctx))
+	out := r.runAgent(ctx, ru, brief)
+	hs.end(context.WithoutCancel(ctx)) // its fences report what they used as they end
+	if out.oom == nil {
+		out.oom = hs.memErr()
+	}
+	return out
 }
 
 // runAgent runs claude for one item, in its own process group, with heartbeats and the time cap.
@@ -1350,6 +1360,11 @@ func (r *Runner) runAgent(ctx context.Context, ru *run, brief string) (out outco
 		return outcome{reason: endStartFailed, detail: err.Error()}
 	}
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = stdin, pw, stderr
+	if err := r.memCap(cmd); err != nil { // qwen's is capped already, as a fenced command
+		pr.Close()
+		pw.Close()
+		return outcome{reason: endStartFailed, detail: "the memory cap: " + err.Error()}
+	}
 	ownGroup(cmd)
 	if err := cmd.Start(); err != nil {
 		pr.Close()
@@ -1433,6 +1448,9 @@ func (r *Runner) runAgent(ctx context.Context, ru *run, brief string) (out outco
 		case ps := <-exited:
 			if ps != nil {
 				out.exitCode = ps.ExitCode()
+			}
+			if u, ok := memStats(cmd); ok {
+				out.oom = u.err("the " + ru.stage + " agent session")
 			}
 			// Whatever the agent left running in its group goes with it.
 			_ = signalGroup(pid, syscall.SIGKILL)
@@ -1728,6 +1746,12 @@ func (r *Runner) report(ctx context.Context, ru *run, out outcome, log *slog.Log
 		return
 	case endNotArmed, endStartFailed, endGitTampered:
 		r.advance(ctx, ru, "failed", r.metrics(ru, out, map[string]string{"error": "boundary check failed (" + out.reason + "): " + out.detail}), nil)
+		return
+	}
+	if out.oom != nil {
+		// A harness error, never the agent's verdict: a QA agent whose pytest the cap killed may
+		// still write "reopen" (#58). loopd retries it once (pipeline.TransientClass).
+		r.fail(ctx, ru, out, out.oom.Error())
 		return
 	}
 	if hit := out.stats.limit; hit != nil {

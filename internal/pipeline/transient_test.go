@@ -13,7 +13,9 @@ func TestTransientClass(t *testing.T) {
 		{"the runner could not prepare the run: git fetch --no-tags --prune -q origin: exit status 128: fatal: unable to access 'https://github.com/alexberardi/jarvis-loop.git/': Could not resolve host: github.com", "network"},
 		{"the runner could not prepare the run: git config remote.origin.url https://github.com/alexberardi/jarvis-server.git: exit status 255: error: could not lock config file config: File exists", "git_lock"},
 		{"the runner's verify did not run: verify \"mobile screenshots\": checking out alexberardi/jarvis-server: git config remote.origin.url https://github.com/alexberardi/jarvis-server.git: exit status 255: error: could not lock config file config: File exists. Last output: fixed", "git_lock"},
+		{"out of memory: the build agent session peaked at 7.9 GiB (limit 7.5 GiB); the runner's memory cap killed it. Last output: done", "oom"},
 		// Not transient: they need a decision or a fix, not another try.
+		{"the agent exited (code 1) without a usable .loop/result.json (x). Last output: out of memory: whatever", ""},
 		{"the runner could not push loop/258-x: git push -q --no-verify origin refs/heads/loop/258-x:refs/heads/loop/258-x: exit status 1: To https://github.com/alexberardi/jarvis-server.git  ! [rejected]        loop/258-x -> loop/258-x (non-fast-forward)", ""},
 		{"the runner could not prepare the run: loop/1-x in the runner's mirror and on the remote have diverged; reconcile them by hand", ""},
 		{"the agent exited (code 0) without a usable .loop/result.json (lstat x: no such file or directory). Last output: the probe makes `lock` ignore ctx; could not lock config file, 504 Gateway Timeout", ""},
@@ -50,6 +52,13 @@ func TestAutoRetry(t *testing.T) {
 	// The third failure in a row goes to needs_you, as do non-transient ones and other outcomes.
 	if tr, ok := AutoRetry(failed(), before, "network", AutoRetries, now); ok || tr.To != NeedsYou {
 		t.Fatalf("third retried: %+v", tr)
+	}
+	// A memory-cap kill is retried once (#58): the same limit likely kills it again.
+	if tr, ok := AutoRetry(failed(), before, ClassOOM, 0, now); !ok || tr.Data["note"] != "transient oom failure 1 of 2: retrying after 2m0s" {
+		t.Fatalf("first oom: ok=%v %v", ok, tr.Data)
+	}
+	if _, ok := AutoRetry(failed(), before, ClassOOM, 1, now); ok {
+		t.Fatal("a second oom in a row was retried")
 	}
 	if _, ok := AutoRetry(failed(), before, "", 0, now); ok {
 		t.Fatal("a failure with no class was retried")
