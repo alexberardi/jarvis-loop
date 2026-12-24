@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -38,10 +39,6 @@ PASSED tests/test_a.py::TestX::test_ok
 	}
 	if o := parsePytest("FAILED tests/a.py::t\n"); len(o.Failed) != 0 {
 		t.Errorf("no summary section, yet %v", o.Failed)
-	}
-	collected := parseCollected("tests/test_a.py::TestX::test_ok\ntests/test_a.py::test_p[a b]\n\n_____ ERROR collecting tests/test_b.py _____\nERROR tests/test_b.py\n5 tests collected, 1 error in 0.01s\n")
-	if got := setKeys(collected); !slices.Equal(got, []string{"tests/test_a.py::TestX::test_ok", "tests/test_a.py::test_p[a b]"}) {
-		t.Errorf("collected %q", got)
 	}
 }
 
@@ -136,19 +133,25 @@ func TestJudgePytest(t *testing.T) {
 }
 
 // pytestStep gives the demo repo a pytest step whose command stands in for pytest: it appends
-// each round (side, collect or run, its ids) to its evidence's rounds.txt and prints a short
-// summary. README.md is on both sides, feature.txt (the build's) only on the change:
+// each round (side, then the ids it selects with loop_pytest_select) to its evidence's rounds.txt
+// and prints a short summary; an id given as an argument is a usage error (#55). README.md is on
+// both sides, feature.txt (the build's) only on the change:
 // README.md::known fails everywhere, ::order only in the suite or a batch, ::flaky only the first
 // time, ::reg on the change only; feature.txt::new is a new failing test.
 func (g *rig) pytestStep(baseExit int) {
 	g.t.Helper()
 	// Under WorkRoot, not t.TempDir(): the bwrap fence puts a tmpfs over /tmp (CI on 5e21724).
 	fake := filepath.Join(g.r.Cfg.WorkRoot, "fake-pytest.sh")
-	script := `ids=(); collect=; for a in "$@"; do case "$a" in --collect-only) collect=1;; -*|no:*) ;; *) ids+=("$a");; esac; done
-echo "$LOOP_PYTEST_SIDE ${collect:+collect }${ids[*]}" >> "$LOOP_EVIDENCE_DIR/rounds.txt"
+	script := `sel=; for a in "$@"; do case "$a" in -p) ;; loop_pytest_select) sel=1;; -*|no:*) ;; *) echo "ERROR: id as an argument: $a"; exit 4;; esac; done
+ids=()
+if [ -n "$sel" ]; then
+  [ -f "${PYTHONPATH%%:*}/loop_pytest_select.py" ] || { echo "no plugin on PYTHONPATH=$PYTHONPATH"; exit 4; }
+  while read -r id; do [ "$LOOP_PYTEST_SIDE:${id%%::*}" = base:feature.txt ] || ids+=("$id"); done < "$LOOP_PYTEST_IDS"
+fi
+echo "$LOOP_PYTEST_SIDE ${ids[*]}" >> "$LOOP_EVIDENCE_DIR/rounds.txt"
 if [ "$LOOP_PYTEST_SIDE" = base ] && [ ` + fmt.Sprint(baseExit) + ` != 0 ]; then echo "no tests ran"; exit ` + fmt.Sprint(baseExit) + `; fi
-if [ -n "$collect" ]; then printf 'README.md::%s\n' known order flaky reg; echo; echo "4 tests collected"; exit 0; fi
-[ ${#ids[@]} = 0 ] && ids=(README.md::fine README.md::reg README.md::known feature.txt::new README.md::order README.md::flaky)
+if [ -n "$sel" ] && [ ${#ids[@]} = 0 ]; then echo "6 deselected"; exit 5; fi
+[ -z "$sel" ] && ids=(README.md::fine README.md::reg README.md::known feature.txt::new README.md::order README.md::flaky)
 echo "=================== short test summary info ==================="
 rc=0
 for id in "${ids[@]}"; do
@@ -189,13 +192,12 @@ func TestPytestVerifyRegressions(t *testing.T) {
 	}
 	if got, want := g.pytestRounds(id), "head \n"+
 		"head README.md::flaky README.md::known README.md::order README.md::reg feature.txt::new\n"+
-		"base collect README.md\n"+
 		"base README.md::known README.md::order README.md::reg\n"+
 		"head README.md::order\n"+
 		"head README.md::reg\n"+
-		"base collect README.md\n"+
 		"base README.md::reg\n"+
-		"head feature.txt::new\n"; got != want {
+		"head feature.txt::new\n"+
+		"base \n"; got != want {
 		t.Errorf("rounds:\n%s\nwant:\n%s", got, want)
 	}
 	ev := g.advanced(id)
@@ -223,26 +225,65 @@ func TestPytestVerifyBaseHarnessError(t *testing.T) {
 	}
 }
 
-// A test in a file that fails to collect on the base is kept, so the base round's file ERROR makes
-// it known instead of a new test (#31: main has import-pollution collection errors).
-func TestPytestOnBaseCollectError(t *testing.T) {
-	dir := t.TempDir()
-	for _, f := range []string{"tests/test_a.py", "tests/test_b.py"} {
-		if err := os.MkdirAll(filepath.Join(dir, "tests"), 0o755); err != nil {
+// A re-run round with real pytest (#55, on jarvis-node-setup 4d7bff5): a conftest that fails to
+// import made round 1 list its directory, and passing that id back to pytest is a usage error
+// (exit 4). Collecting the whole suite and deselecting with loop_pytest_select judges it instead;
+// a round none of whose ids exist is pytest's exit 5.
+func TestPytestSelectPlugin(t *testing.T) {
+	if err := exec.Command("python3", "-m", "pytest", "--version").Run(); err != nil {
+		t.Skipf("no pytest here: %v", err)
+	}
+	dir, plugin := t.TempDir(), t.TempDir()
+	for f, body := range map[string]string{
+		"sub/conftest.py":   "import not_a_module\n",
+		"sub/test_s.py":     "def test_s(): pass\n",
+		"tests/test_a.py":   "def test_ok(): pass\ndef test_bad(): assert False\n",
+		"tests/test_b.py":   "def test_b(): pass\n",
+		"tests/__init__.py": "",
+	} {
+		if err := os.MkdirAll(filepath.Join(dir, filepath.Dir(f)), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(filepath.Join(dir, f), nil, 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(dir, f), []byte(body), 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}
-	collect := func(side, cmdline string, shown bool) (int, string, error) {
-		return 1, "tests/test_a.py::test_ok\n\n=== short test summary info ===\nERROR tests/test_b.py - ImportError: x\n1 test collected, 1 error\n", nil
-	}
-	got, err := (&Runner{}).pytestOnBase(collect, "pytest", dir, []string{"tests/test_a.py::test_ok", "tests/test_a.py::test_new", "tests/test_b.py::test_x", "tests/test_c.py::test_y"})
-	if err != nil {
+	if err := os.WriteFile(filepath.Join(plugin, "loop_pytest_select.py"), pytestSelect, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{"tests/test_a.py::test_ok", "tests/test_b.py::test_x"}; !slices.Equal(got, want) {
-		t.Errorf("kept %q, want %q", got, want)
+	pytest := func(ids []string) (int, pytestOutcome, string) {
+		args := strings.Fields("-m pytest" + pytestFlags)
+		cmd := exec.Command("python3", args...)
+		cmd.Dir, cmd.Env = dir, append(os.Environ(), "PYTHONDONTWRITEBYTECODE=1")
+		if ids != nil {
+			f := filepath.Join(plugin, "ids.txt")
+			if err := os.WriteFile(f, []byte(strings.Join(ids, "\n")+"\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			cmd.Args = append(cmd.Args, "-p", "loop_pytest_select")
+			cmd.Env = append(cmd.Env, "LOOP_PYTEST_IDS="+f, "PYTHONPATH="+plugin)
+		}
+		out, _ := cmd.CombinedOutput()
+		return cmd.ProcessState.ExitCode(), parsePytest(string(out)), string(out)
+	}
+	exit, head, out := pytest(nil)
+	if want := []string{"sub", "tests/test_a.py::test_bad"}; exit != 1 || !slices.Equal(setKeys(head.Failed), want) {
+		t.Fatalf("round 1 exit %d failed %q, want 1 %q; output:\n%s", exit, setKeys(head.Failed), want, out)
+	}
+	ids := append(setKeys(head.Failed), "tests/test_gone.py::test_x")
+	exit, again, out := pytest(ids)
+	if exit != 1 || !again.failed("tests/test_a.py::test_bad") || !again.failed("sub") || len(again.Passed) != 0 {
+		t.Fatalf("round 2 exit %d failed %q passed %q; output:\n%s", exit, setKeys(again.Failed), setKeys(again.Passed), out)
+	}
+	exit, flaky, out := pytest([]string{"tests/test_b.py", "tests/test_a.py::test_ok"})
+	if want := []string{"tests/test_a.py::test_ok", "tests/test_b.py::test_b"}; exit != 1 || !slices.Equal(setKeys(flaky.Passed), want) {
+		// exit 1: sub's conftest error is collected in every round.
+		t.Fatalf("file and test ids: exit %d passed %q, want 1 %q; output:\n%s", exit, setKeys(flaky.Passed), want, out)
+	}
+	if err := os.Remove(filepath.Join(dir, "sub", "conftest.py")); err != nil {
+		t.Fatal(err)
+	}
+	if exit, _, out := pytest([]string{"tests/test_gone.py::test_x"}); exit != 5 {
+		t.Fatalf("no id collected: exit %d, want 5; output:\n%s", exit, out)
 	}
 }
