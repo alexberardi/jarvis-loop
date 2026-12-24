@@ -319,7 +319,7 @@ func TestProbeNode(t *testing.T) {
 printf "node:internal/modules/cjs/loader:1386\n  throw err;\nError: Cannot find module '/x/npm-cli.js'\n  code: 'MODULE_NOT_FOUND',\n}\n\nNode.js v24.21.0\n" >&2
 exit 1
 `), 0o755)
-	t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
+	g.r.Env = prependPath(g.r.Env, dir) // the fence runs with r.Env, not the test's own environment
 	for spec, want := range map[string]string{"node@24": "Error: Cannot find module '/x/npm-cli.js'", "node@22": ""} {
 		if got := g.r.probeNode(g.ctx, spec); got != want {
 			t.Errorf("probeNode(%s) = %q, want %q", spec, got, want)
