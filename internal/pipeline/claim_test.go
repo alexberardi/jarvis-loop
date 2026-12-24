@@ -398,3 +398,24 @@ func TestLandProceedsPastSixBuilds(t *testing.T) {
 		t.Fatalf("with every agent slot busy nothing is held: %+v", holds)
 	}
 }
+
+func TestActivityLockWait(t *testing.T) {
+	var none *Activity
+	for _, c := range []struct {
+		a    *Activity
+		want time.Duration
+	}{
+		{none, 0},
+		{&Activity{}, 0},
+		{&Activity{LockWaitS: 600}, 10 * time.Minute},
+		{&Activity{LockWaitS: 10 * 3600}, MaxLockWaitAllowance}, // a runner cannot keep a lease forever
+		{&Activity{LockWaitS: 1 << 62}, MaxLockWaitAllowance},
+	} {
+		if got := c.a.LockWait(); got != c.want {
+			t.Errorf("%+v: got %s, want %s", c.a, got, c.want)
+		}
+	}
+	if err := (Activity{Phase: "verify", LockWaitS: -1}).Validate(); err == nil {
+		t.Error("a negative lock wait passed")
+	}
+}

@@ -1039,3 +1039,26 @@ func TestOutageBeforeTheCapIsExpired(t *testing.T) {
 		}
 	}
 }
+
+// Time a run waited for the machine's verify lock does not count against its cap (#119), up to
+// pipeline.MaxLockWaitAllowance.
+func TestMaxRunTimeAllowsVerifyLockWait(t *testing.T) {
+	s, clk := open(t)
+	ctx := context.Background()
+	it := add(t, s, "x", "")
+	c := claim(t, s, "a")
+	wait := &pipeline.Activity{Phase: "verify", Step: "waiting for the verify lock", LockWaitS: 10 * 60}
+	for range 13 { // 52 minutes, 10 of them waiting for the lock
+		clk.Advance(4 * time.Minute)
+		if stop, err := s.HeartbeatActivity(ctx, runner, c.Lease.ID, "verify", wait); err != nil || stop {
+			t.Fatalf("heartbeat inside the allowance: stop=%v %v", stop, err)
+		}
+	}
+	clk.Advance(3 * time.Minute) // 55: 45 + 10
+	if stop, err := s.Heartbeat(ctx, runner, c.Lease.ID, ""); err != nil || !stop {
+		t.Fatalf("heartbeat past max run plus the lock wait: stop=%v %v", stop, err)
+	}
+	if d, _ := s.GetItem(ctx, it.ID); d.Item.Stage != pipeline.NeedsYou {
+		t.Fatalf("overtime item: %+v", d.Item)
+	}
+}

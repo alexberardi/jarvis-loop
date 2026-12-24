@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"time"
 	"unicode/utf8"
 )
 
@@ -23,12 +24,30 @@ type Activity struct {
 	Step         string `json:"step,omitempty"`
 	StepElapsedS int64  `json:"step_elapsed_s,omitempty"`
 	ToolCalls    int    `json:"tool_calls"`
+	// LockWaitS is the seconds the run has waited for the machine's verify lock so far: loopd
+	// adds it (up to MaxLockWaitAllowance) to the run's cap (#119).
+	LockWaitS int64 `json:"lock_wait_s,omitempty"`
 	// Todos is the agent's to-do list from its latest TodoWrite.
 	Todos []Todo `json:"todos,omitempty"`
 	// Recent is the last few tool calls, oldest first, as "<tool>: <what>".
 	Recent []string `json:"recent,omitempty"`
 	// Message is the agent's latest text, cut to MaxActivityMessage.
 	Message string `json:"message,omitempty"`
+}
+
+// MaxLockWaitAllowance bounds the time loopd adds to a run's cap for its verify-lock wait (the
+// runner's own wait limit, runner.VerifyLockWait), so a buggy runner cannot keep a lease forever.
+const MaxLockWaitAllowance = 30 * time.Minute
+
+// LockWait is the time a's run waited for the verify lock, capped at MaxLockWaitAllowance (0 for nil).
+func (a *Activity) LockWait() time.Duration {
+	if a == nil || a.LockWaitS <= 0 {
+		return 0
+	}
+	if a.LockWaitS >= int64(MaxLockWaitAllowance/time.Second) { // also keeps the multiply from overflowing
+		return MaxLockWaitAllowance
+	}
+	return time.Duration(a.LockWaitS) * time.Second
 }
 
 // Todo is one entry of the agent's to-do list.
@@ -62,7 +81,7 @@ func (a Activity) Validate() error {
 			return err
 		}
 	}
-	if a.ElapsedS < 0 || a.StepElapsedS < 0 || a.ToolCalls < 0 || a.PlanID < 0 {
+	if a.ElapsedS < 0 || a.StepElapsedS < 0 || a.ToolCalls < 0 || a.PlanID < 0 || a.LockWaitS < 0 {
 		return fmt.Errorf("activity: negative numbers")
 	}
 	if len(a.Todos) > MaxActivityTodos {
