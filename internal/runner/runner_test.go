@@ -216,7 +216,7 @@ func newRig(t *testing.T, scenario string) *rig {
 	os.MkdirAll(filepath.Join(root, "scripts"), 0o755)
 	st.SetRepos([]string{"alex/demo", "alex/other"})
 	// "GitHub": PRs are a test double; the PR check reads the bare remote.
-	prs := &fakePRs{next: 7}
+	prs := &fakePRs{next: 7, remote: remote}
 	r.PRs = prs
 	r.VerifyPR = func(ctx context.Context, slug string, pr int) (PRInfo, error) {
 		spec, ok := prs.byNumber(pr)
@@ -245,6 +245,8 @@ type fakePRs struct {
 	mergedErr map[string]error
 	author    string      // who opened the PRs (default alex, the repos' owner)
 	others    []PRComment // comments by other people, after the runner's own
+	remote    string      // the bare "GitHub" repo View reads the PR's head from
+	blind     int         // the next this many Views return no head (as if read before a push)
 }
 
 func (f *fakePRs) View(_ context.Context, slug string, pr int) (PRView, error) {
@@ -255,6 +257,12 @@ func (f *fakePRs) View(_ context.Context, slug string, pr int) (PRView, error) {
 		return PRView{}, fmt.Errorf("no PR #%d", pr)
 	}
 	v := PRView{Number: pr, Title: s.Title, Body: f.bodies[pr], HeadRefName: s.Head, BaseRefName: s.Base, State: "OPEN"}
+	if f.blind > 0 {
+		f.blind--
+	} else if f.remote != "" {
+		out, _ := exec.Command("git", "-C", f.remote, "rev-parse", "refs/heads/"+s.Head).Output()
+		v.HeadRefOid = strings.TrimSpace(string(out))
+	}
 	v.Author.Login = f.author
 	if v.Author.Login == "" {
 		v.Author.Login = "alex"

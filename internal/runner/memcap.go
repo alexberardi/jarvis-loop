@@ -143,11 +143,11 @@ func (r *Runner) memScopes() bool {
 	return r.memScope
 }
 
-// MemoryCap is the per-command limit (0: none) and whether systemd scopes enforce it (else the
-// watchdog), for the runner's start log.
-func (r *Runner) MemoryCap() (limit int64, scopes bool) {
+// MemoryCap is the per-command limit (0: none), the harness and verify commands' limit, and
+// whether systemd scopes enforce them (else the watchdog), for the runner's start log.
+func (r *Runner) MemoryCap() (limit, harness int64, scopes bool) {
 	limit = r.Config().memLimit
-	return limit, limit > 0 && r.memScopes()
+	return limit, r.Config().harnessMemLimit, limit > 0 && r.memScopes()
 }
 
 func memScopeArgs(limit int64) []string {
@@ -158,7 +158,11 @@ func memScopeArgs(limit int64) []string {
 // memCap puts cmd (not started) under the runner's memory limit: its argv goes behind the
 // wrapper (and on Linux systemd-run). It does nothing with no limit, or when cmd already has one.
 func (r *Runner) memCap(cmd *exec.Cmd) error {
-	limit := r.Config().memLimit
+	return r.memCapAt(cmd, r.Config().memLimit)
+}
+
+// memCapAt is memCap with limit (0: none).
+func (r *Runner) memCapAt(cmd *exec.Cmd, limit int64) error {
 	if limit <= 0 || slices.Contains(cmd.Args, memMarker) {
 		return nil
 	}

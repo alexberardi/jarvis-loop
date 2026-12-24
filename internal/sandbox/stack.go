@@ -21,6 +21,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -185,12 +186,14 @@ type Stack struct {
 	// agentRuns and landRuns are the claims working in the runner's agent slots and in its land
 	// lane, which Poll keeps to as Run does.
 	agentRuns, landRuns int
+	live                map[*pollRun]bool // the claimed runs not yet ended
 }
 
 // pollRun is one Poll's run: the lane counter it holds once its claim is known.
 type pollRun struct {
 	ended bool
 	lane  *int
+	item  int64
 }
 
 func randToken(prefix string) string {
@@ -729,6 +732,7 @@ func (s *Stack) Poll(timeout time.Duration) (Claimed, error) {
 	if err != nil {
 		return Claimed{}, err
 	}
+	s.settleRuns(5 * time.Second)
 	agentLane, landLane := s.Runner.Lanes()
 	stages := s.Runner.Config().Stages
 	run := &pollRun{}
@@ -783,6 +787,11 @@ func (s *Stack) Poll(timeout time.Duration) (Claimed, error) {
 					run.lane = &s.landRuns
 				}
 				*run.lane++
+				run.item = c.Item
+				if s.live == nil {
+					s.live = map[*pollRun]bool{}
+				}
+				s.live[run] = true
 			}
 			s.runsMu.Unlock()
 			return c, nil
@@ -803,12 +812,43 @@ func (s *Stack) runEnded(run *pollRun) {
 	s.runsMu.Lock()
 	defer s.runsMu.Unlock()
 	run.ended = true
+	delete(s.live, run)
 	if run.lane != nil {
 		*run.lane--
 	}
 	s.inflight--
 	close(s.runsDone)
 	s.runsDone = make(chan struct{})
+}
+
+// settleRuns waits (at most timeout) for the runs whose item loopd has let go (reported, lease
+// ended) to end: the run holds its slot through its cleanup, so a poll right after a "leased":
+// false wait would find the lane full and claim nothing (#95's CI flake).
+func (s *Stack) settleRuns(timeout time.Duration) {
+	deadline := time.After(timeout)
+	for {
+		s.runsMu.Lock()
+		var items []int64
+		for r := range s.live {
+			if r.item != 0 {
+				items = append(items, r.item)
+			}
+		}
+		ch := s.runsDone
+		s.runsMu.Unlock()
+		if !slices.ContainsFunc(items, func(id int64) bool {
+			d, err := s.Store.GetItem(s.ctx, id)
+			return err == nil && d.Lease == nil
+		}) {
+			return
+		}
+		select {
+		case <-ch:
+		case <-time.After(10 * time.Millisecond):
+		case <-deadline:
+			return
+		}
+	}
 }
 
 // Inflight is how many runner claims are still working, plus the land script's watches of

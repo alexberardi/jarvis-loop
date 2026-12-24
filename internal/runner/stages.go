@@ -2,6 +2,7 @@ package runner
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -257,12 +258,42 @@ func (r *Runner) recentTitles(ctx context.Context, keys []string) (map[string][]
 	return titles, errs
 }
 
+// errReported: prepare already reported the run's outcome; the agent does not start.
+var errReported = errors.New("the run was reported before the agent started")
+
+// headMoved is the back_to_review report for a PR whose head moved outside the loop: the new
+// head, a note and its changed paths (loopd recomputes risk on them and voids the approval).
+func (r *Runner) headMoved(ctx context.Context, ru *run, head string) (map[string]string, []string, error) {
+	unlock := r.lockMirror(ru.mirror)
+	defer unlock()
+	if err := r.Git.EnsureMirror(ctx, ru.mirror, ru.repo); err != nil {
+		return nil, nil, err
+	}
+	paths, err := r.Git.DiffPaths(ctx, ru.mirror, ru.repo.Base, head, ru.item.PR)
+	if err != nil {
+		return nil, nil, fmt.Errorf("PR #%d moved to %s: %v", ru.item.PR, short7(head), err)
+	}
+	return map[string]string{"head_sha": head, "notes": fmt.Sprintf(
+		"PR #%d's head moved outside the loop, from `%s` to `%s`: the new head needs its own review.",
+		ru.item.PR, short7(ru.item.HeadSHA), short7(head))}, paths, nil
+}
+
 // prepareReview checks out the PR's head (the commit loopd recorded at pr_opened), detached, and
 // gives the agent the PR, the diff, the item's evidence and any earlier review notes.
 func (r *Runner) prepareReview(ctx context.Context, ru *run, info *RunInfo) error {
 	it := ru.item
 	if it.PR <= 0 || !shaRe.MatchString(it.HeadSHA) {
 		return fmt.Errorf("the item has no PR head to review (pr %d, head %q)", it.PR, it.HeadSHA)
+	}
+	v, viewErr := r.PRs.View(ctx, ru.repo.Slug, it.PR)
+	if viewErr == nil && v.State == "OPEN" && v.HeadRefName == it.Branch && shaRe.MatchString(v.HeadRefOid) && v.HeadRefOid != it.HeadSHA {
+		// Pushed outside the loop: reviewing loopd's head could never be posted (#97).
+		fields, paths, err := r.headMoved(ctx, ru, v.HeadRefOid)
+		if err != nil {
+			return err
+		}
+		r.advance(ctx, ru, "back_to_review", fields, paths)
+		return errReported
 	}
 	unlock := r.lockMirror(ru.mirror)
 	err := r.Git.EnsureMirror(ctx, ru.mirror, ru.repo)
@@ -295,8 +326,8 @@ func (r *Runner) prepareReview(ctx context.Context, ru *run, info *RunInfo) erro
 	if len(diff) > MaxDiffBytes {
 		diff = diff[:MaxDiffBytes] + fmt.Sprintf("\n\n[cut at %d bytes: run `git diff origin/%s...HEAD` for the rest]\n", MaxDiffBytes, ru.repo.Base)
 	}
-	if v, err := r.PRs.View(ctx, ru.repo.Slug, it.PR); err != nil {
-		info.ContextErrs = append(info.ContextErrs, fmt.Sprintf("PR #%d from GitHub: %v", it.PR, err))
+	if viewErr != nil {
+		info.ContextErrs = append(info.ContextErrs, fmt.Sprintf("PR #%d from GitHub: %v", it.PR, viewErr))
 	} else {
 		var b strings.Builder
 		title, body := oneLine(v.Title), strings.TrimSpace(v.Body)
@@ -313,9 +344,6 @@ func (r *Runner) prepareReview(ctx context.Context, ru *run, info *RunInfo) erro
 		}
 		fmt.Fprintf(&b, "# PR #%d: %s\n\n- Branch `%s` into `%s`, %s\n- Reviewed commit: `%s` (the head loopd recorded)\n",
 			it.PR, title, v.HeadRefName, v.BaseRefName, strings.ToLower(v.State), it.HeadSHA)
-		if v.HeadRefOid != "" && v.HeadRefOid != it.HeadSHA {
-			fmt.Fprintf(&b, "- Note: the PR's head on GitHub is now `%s`; review `%s` anyway.\n", v.HeadRefOid, it.HeadSHA)
-		}
 		fmt.Fprintf(&b, "\n## Body\n\n%s\n", body)
 		writeContext(ru, info, ".loop/context/pr.md", "the PR: title, body, head", b.String())
 	}
@@ -665,6 +693,13 @@ func (r *Runner) reportReview(ctx context.Context, ru *run, out outcome, raw []b
 		if err != nil {
 			r.fail(ctx, ru, out, fmt.Sprintf("could not check PR #%d on GitHub: %v", it.PR, err))
 			return
+		}
+		if info.State == "OPEN" && info.HeadRefName == it.Branch && shaRe.MatchString(info.HeadRefOid) && info.HeadRefOid != it.HeadSHA {
+			// The PR moved during the review: the new head gets its own review instead.
+			if fields, paths, err := r.headMoved(ctx, ru, info.HeadRefOid); err == nil {
+				r.advance(ctx, ru, "back_to_review", r.metrics(ru, out, fields), paths)
+				return
+			}
 		}
 		if info.State != "OPEN" || info.HeadRefOid != it.HeadSHA {
 			r.fail(ctx, ru, out, fmt.Sprintf("PR #%d is %s at %s, but the review is of %s; not posted", it.PR, info.State, info.HeadRefOid, it.HeadSHA))
