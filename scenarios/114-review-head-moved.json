@@ -1,6 +1,6 @@
 {
   "name": "review-head-moved",
-  "about": "#97: someone pushes to the PR's branch outside the loop after build, before review. The review run does not review loopd's stale head (which could never be posted, and looped): it reports back_to_review at the PR's head without starting the agent, and the next review reviews and approves the new head.",
+  "about": "#97: someone pushes to the PR's branch outside the loop after build, before review. The review run does not review loopd's stale head (which could never be posted, and looped): it reports back_to_review at the PR's head without starting the agent (its back_to_review has no run metrics), and the next review reviews and approves the new head.",
   "stages": ["build", "review"],
   "steps": [
     {"do": "add", "item": "a", "title": "Fix the digest wording"},
@@ -23,7 +23,8 @@
     "agent_runs": {"review": 2},
     "pr": {"a": {"state": "OPEN", "comments": 1, "comment": "^## Loop review: approved"}},
     "no_events": [
-      {"item": "a", "kind": "advanced", "outcome": "failed"}
+      {"item": "a", "kind": "advanced", "outcome": "failed"},
+      {"item": "a", "kind": "advanced", "outcome": "back_to_review", "data": {"exit_code": ""}}
     ],
     "messages": [
       {"thread": "a", "text": "^Back to review: PR #\\d+'s head moved outside the loop, from `[0-9a-f]{7}` to `[0-9a-f]{7}`"}
