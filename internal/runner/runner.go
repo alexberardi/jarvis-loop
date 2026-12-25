@@ -828,6 +828,9 @@ func (r *Runner) prepare(ctx context.Context, ru *run) (string, error) {
 		LoopdAddrs: r.cfgOf(ru).LoopdAddrs(), DenyWrite: deny, ReadOnly: readOnlyStage(ru.stage),
 		Report: filepath.Join(ru.dir, "refusals.jsonl"), Armed: filepath.Join(ru.dir, "armed"),
 	}
+	if ru.hasHarness() {
+		gc.Vars = r.harnessGuardVars(ru)
+	}
 	if ru.stage == StageBuild {
 		if g := ru.repo.Generated; g != nil {
 			gc.Generated = g.Paths

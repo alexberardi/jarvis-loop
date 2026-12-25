@@ -381,15 +381,18 @@ func TestBashWriteProtected(t *testing.T) {
 		{"cp -t scripts/sandbox x", RuleWriteProtected},
 		{"bash -c 'echo x > scripts/sandbox/run'", RuleWriteProtected},
 		{"echo $(echo x > .git/config)", RuleWriteProtected},
-		{"echo x > $WT/.git/config", RuleWriteProtected},           // unresolvable, but its text names .git
-		{"cd internal && echo x > hooks.json", RuleWriteProtected}, // after cd a relative target is unknowable
-		{"cd internal && touch hooks.json", RuleWriteProtected},
+		{"echo x > $WT/.git/config", RuleWriteProtected}, // unresolvable, but its text names .git
+		{"cd internal && echo x > hooks.json", ""},       // a relative cd is followed too (2026-12-24)
+		{"cd internal && touch hooks.json", ""},
+		{"cd internal && echo x > ../.git/config", RuleWriteProtected},
+		{"cd $X && touch hooks.json", RuleWriteProtected}, // an unknown variable: unknowable
 		// A cd to a literal absolute path is followed (#597); the old dir still counts, the cd may fail.
 		{"cd " + f.wt + "; echo x > scripts/sandbox/run", RuleWriteProtected},
 		{"cd " + f.wt + " && echo x > .loop/brief.md", RuleWriteProtected},
 		{"cd " + filepath.Join(f.wt, "scripts") + "; echo x > sandbox/run", RuleWriteProtected},
 		{"cd /tmp; echo x > scripts/sandbox/run", RuleWriteProtected},
-		{"cd " + f.wt + "; cd internal; echo x > notes.txt", RuleWriteProtected},
+		{"cd " + f.wt + "; cd internal; echo x > notes.txt", ""},
+		{"cd " + f.wt + "; cd -; echo x > notes.txt", RuleWriteProtected},
 		{"cd " + f.wt + "; tee .git/config", RuleWriteProtected},
 
 		// Reading and running protected files stays theirs.
@@ -474,7 +477,7 @@ func TestKillZero(t *testing.T) {
 		{"kill -0 $(pgrep jarvisd)", RuleNever},
 		{"kill -0 $PID", RuleNever},
 		{"kill -0 -1", RuleNever},
-		{"kill -0 %1", RuleNever},
+		{"kill -0 %1", ""}, // a job of this shell
 		{"kill -0 -- 4242", RuleNever},
 		{"kill -00 4242", RuleNever},
 		{"/bin/kill -0 4242", RuleNever},

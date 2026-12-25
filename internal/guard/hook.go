@@ -85,6 +85,7 @@ func Hook(configPath string, stdin io.Reader, stdout, stderr io.Writer, now func
 	if in.Event != "" && in.Event != "PreToolUse" {
 		return 0
 	}
+	c.runRoot = findRunRoot(configPath, os.Getppid())
 	d := c.Check(in)
 	if !d.Deny {
 		return 0

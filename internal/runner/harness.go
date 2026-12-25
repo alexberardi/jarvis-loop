@@ -282,6 +282,17 @@ func (r *Runner) harnessCheckout(ctx context.Context, ru *run) (string, func(), 
 	}, nil
 }
 
+// harnessGuardVars are the variables a loop-harness command gets that name paths, for the guard
+// to expand under loop-harness run (and only there: the agent's own shell does not have them).
+func (r *Runner) harnessGuardVars(ru *run) map[string]string {
+	dir := ru.wt
+	if ru.repo.Harness.Repo != "" {
+		dir = r.harnessDir(ru)
+	}
+	return map[string]string{"LOOP_WORKTREE": ru.wt, "LOOP_EVIDENCE_DIR": filepath.Join(ru.wt, ".loop", "evidence"),
+		"LOOP_SANDBOX": ru.sandbox, "LOOP_HARNESS_DIR": dir}
+}
+
 // harnessDir is where a repo-scoped harness's commands run: this item's checkout of
 // harness.repo. It is a name, not a checkout: the brief uses it before harnessCheckout makes one.
 func (r *Runner) harnessDir(ru *run) string {
@@ -469,7 +480,7 @@ func (s *harnessSession) serve(id string, req harness.Request, out io.Writer) (i
 			return 0, errors.New("run needs a command")
 		}
 		// The agent's guard, here too: a client of the agent's own can skip its hook.
-		if d := s.guard.Check(guard.Input{Event: "PreToolUse", ToolName: "Bash", ToolInput: map[string]any{"command": req.Cmd}, Cwd: s.dir}); d.Deny {
+		if d := s.guard.Check(guard.Input{Event: "PreToolUse", ToolName: "Bash", ToolInput: map[string]any{"command": req.Cmd}, Cwd: s.dir, Harness: true}); d.Deny {
 			s.guard.Record("loop-harness run", d, time.Now())
 			return 0, errors.New(d.Reason)
 		}

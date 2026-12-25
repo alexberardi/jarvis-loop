@@ -19,7 +19,7 @@ func TestParse(t *testing.T) {
 		{"echo $(git push origin main) `id`", [][]string{{"echo", "$SUB", "$SUB"}}, []string{"git push origin main", "id"}},
 		{`echo "x $(kill 1) y"`, [][]string{{"echo", "x $SUB y"}}, []string{"kill 1"}},
 		{"(cd sub && make)", [][]string{{"cd", "sub"}, {"make"}}, nil},
-		{"diff <(sort a) b", [][]string{{"diff", "b"}}, []string{"sort a"}},
+		{"diff <(sort a) b", [][]string{{"diff", "$SUB", "b"}}, []string{"sort a"}},
 		{"cat <<'EOF' > f.txt\nkill everything\nEOF\ngo test", [][]string{{"cat"}, {"go", "test"}}, nil},
 		{"cat <<-EOF\n\tsudo x\n\tEOF\n", [][]string{{"cat"}}, nil},
 		{"ls # sudo rm -rf /", [][]string{{"ls"}}, nil},
@@ -47,10 +47,10 @@ func TestParseScriptKeepsRedirectionsAndHeredocs(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []segment{
-		{words: []string{"cat"}, targets: []string{"out.md"}, writes: []string{"out.md"}, bodies: []heredocBody{{text: "body a\n", quoted: true}}},
-		{words: []string{"python3"}, bodies: []heredocBody{{text: "body b\n"}}},
-		{words: []string{"grep", "x"}, targets: []string{"in.txt", "here"}},
-		{words: []string{"true"}},
+		{words: []string{"cat"}, targets: []string{"out.md"}, writes: []string{"out.md"}, bodies: []heredocBody{{text: "body a\n", quoted: true}}, end: ";"},
+		{words: []string{"python3"}, bodies: []heredocBody{{text: "body b\n"}}, sep: ";", end: "\n"},
+		{words: []string{"grep", "x"}, targets: []string{"in.txt", "here"}, sep: "\n", end: "||"},
+		{words: []string{"true"}, sep: "||"},
 	}
 	if !reflect.DeepEqual(sc.segs, want) || sc.piped {
 		t.Fatalf("segs = %#v, piped = %v", sc.segs, sc.piped)

@@ -17,13 +17,22 @@ unsure, stop and ask (outcome `question`) instead of guessing.
   caches; network only to GitHub and the package registries). A refusal is final: do not retry
   it another way. If the item cannot be done without it, return `question` and say exactly what
   you needed and why.
+- What `loop-guard` follows in a one-line command (no function, `eval`, `PATH` change or array;
+  quoted here-documents are fine), so you need not work around it: a `cd` to an absolute or relative
+  path, to `$TMPDIR` or `$HOME`, or to a variable set once in the same command (`D=.loop/scratch/x;
+  cd $D`), with `cd X && ...` meaning only X; not a `cd` inside a loop, branch or function, `cd -`,
+  `popd`, or an unknown variable. `rm -r` works inside this worktree (not `.git`, `.claude` and the like) and on a dir
+  the same command made (`T=$(mktemp -d); ...; rm -rf $T`), also through such variables (`$LOOP_*` only in the harness's commands, where they are set).
+  For an older tree beside yours: `git worktree add --detach .loop/scratch/<dir> <commit>` (or in a
+  `$(mktemp -d)` dir) and `git worktree remove --force` it after, or `git archive <commit> | tar -x -C
+  <dir>`. Stop what you started with `cmd & P=$!; ...; kill $P` (or `kill %1`); `pkill` and
+  `killall` stay refused.
 - Loopback TCP binds (`127.0.0.1:0`) work in the sandbox; Unix sockets do not. Tests that need a
   Unix socket, and the emulator lanes, run outside this sandbox (verify, the harness): do not ask the
   user about them, name them in `not_verified`.
 - Write the PR body, notes and other long text with the Write tool (into `.loop/scratch/`), not
   with a shell heredoc into an interpreter: `loop-guard` reads a script fed to `python3`, `bash` and
   the like as code, so one that merely mentions a protected path is refused.
-- Use relative paths (or paths under this worktree) for `rm -r`; absolute `rm -rf` is refused.
 
 ## What to do
 

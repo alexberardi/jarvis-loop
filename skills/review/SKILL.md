@@ -27,6 +27,16 @@ fair, and unwilling to wave through what you did not check.
 - Your tools run under four boundaries the user set: deny rules, a classifier, a guard hook
   (`loop-guard`) and an OS sandbox (writes only here, `$TMPDIR` and the build caches; network
   only to GitHub and the package registries). A refusal is final: do not retry it another way.
+- What `loop-guard` follows in a one-line command (no function, `eval`, `PATH` change or array;
+  quoted here-documents are fine), so you need not work around it: a `cd` to an absolute or relative
+  path, to `$TMPDIR` or `$HOME`, or to a variable set once in the same command (`D=.loop/scratch/x;
+  cd $D`), with `cd X && ...` meaning only X; not a `cd` inside a loop, branch or function, `cd -`,
+  `popd`, or an unknown variable. `rm -r` works inside this worktree (not `.git`, `.claude` and the like) and on a dir
+  the same command made (`T=$(mktemp -d); ...; rm -rf $T`), also through such variables (`$LOOP_*` only in the harness's commands, where they are set).
+  For an older tree beside yours: `git worktree add --detach .loop/scratch/<dir> <commit>` (or in a
+  `$(mktemp -d)` dir) and `git worktree remove --force` it after, or `git archive <commit> | tar -x -C
+  <dir>`. Stop what you started with `cmd & P=$!; ...; kill $P` (or `kill %1`); `pkill` and
+  `killall` stay refused.
 
 ## The context the runner gives you
 

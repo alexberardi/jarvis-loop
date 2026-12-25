@@ -26,6 +26,16 @@ check every item, the proof's `manual` looks included, and only what an agent ca
 - **Never** prod data, the user's checkouts (`~/jarvis/<repo>`), the user's emulator
   (`emulator-5554`), `~/.config/jarvis-harness/`, `~/.config/jarvis-loop/`, or processes you did
   not start. A refusal by the guard or the sandbox is final: do not retry it another way.
+- What `loop-guard` follows in a one-line command (no function, `eval`, `PATH` change or array;
+  quoted here-documents are fine), so you need not work around it: a `cd` to an absolute or relative
+  path, to `$TMPDIR` or `$HOME`, or to a variable set once in the same command (`D=.loop/scratch/x;
+  cd $D`), with `cd X && ...` meaning only X; not a `cd` inside a loop, branch or function, `cd -`,
+  `popd`, or an unknown variable. `rm -r` works inside this worktree (not `.git`, `.claude` and the like) and on a dir
+  the same command made (`T=$(mktemp -d); ...; rm -rf $T`), also through such variables (`$LOOP_*` only in the harness's commands, where they are set).
+  For an older tree beside yours: `git worktree add --detach .loop/scratch/<dir> <commit>` (or in a
+  `$(mktemp -d)` dir) and `git worktree remove --force` it after, or `git archive <commit> | tar -x -C
+  <dir>`. Stop what you started with `cmd & P=$!; ...; kill $P` (or `kill %1`); `pkill` and
+  `killall` stay refused.
 - Your own sandbox has no loopback services, no `/dev/kvm` and no Android tooling. **Everything
   that drives the product runs through `loop-harness`** (the brief's harness section): `up` brings
   the repo's sandbox up from this checkout with the dev model, `run '<cmd>'` runs a command next to

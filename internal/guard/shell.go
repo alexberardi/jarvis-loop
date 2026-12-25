@@ -58,6 +58,11 @@ type script struct {
 	segs  []segment
 	subs  []string
 	piped bool
+	// multiline: the script has a line break between commands (not a trailing one, not the start of
+	// a here-document body after a plain command) or a backslash continuation. text is the script
+	// without its here-document bodies.
+	multiline bool
+	text      string
 }
 
 // segment is one simple command: its words (with substitution markers), the text its
@@ -68,6 +73,11 @@ type segment struct {
 	targets []string
 	writes  []string
 	bodies  []heredocBody
+	// sep is the control operator before the command ("" at the start, ";", "\n", "&", "&&",
+	// "||", "|", "(", ")"), end the one after it, and paren how many ( it sits inside: what the
+	// guard needs to tell an assignment that always runs in this shell from one that may not.
+	sep, end string
+	paren    int
 }
 
 type heredocBody struct {
@@ -80,6 +90,9 @@ func parseScript(s string) (script, error) {
 	var sc script
 	if strings.IndexByte(s, 0) >= 0 {
 		return sc, errors.New("a NUL byte")
+	}
+	if strings.Contains(s, "((") && strings.Contains(s, "<<") {
+		return sc, errors.New("<< next to (( arithmetic") // a shift there, not a here-document
 	}
 	var (
 		subs     []string
@@ -97,6 +110,10 @@ func parseScript(s string) (script, error) {
 		hdStrip []bool
 		hdQuote []bool
 		hdSeg   []int
+		lastSep string
+		paren   int
+		lastTok byte     // the last character outside comments and blanks on the current line
+		bodies  [][2]int // here-document body ranges, cut from sc.text
 	)
 	endWord := func() {
 		if !inWord {
@@ -117,9 +134,24 @@ func parseScript(s string) (script, error) {
 	endSeg := func() {
 		endWord()
 		if len(words) > 0 || len(targets) > 0 || hasDoc {
-			sc.segs = append(sc.segs, segment{words: words, targets: targets, writes: writes})
+			sc.segs = append(sc.segs, segment{words: words, targets: targets, writes: writes, sep: lastSep, paren: paren})
 		}
 		words, targets, writes, hasDoc = nil, nil, nil, false
+	}
+	// endOp ends the command at a control operator.
+	endOp := func(op string) {
+		n := len(sc.segs)
+		endSeg()
+		if len(sc.segs) > n {
+			sc.segs[n].end = op
+		}
+		lastSep = op
+		switch op {
+		case "(":
+			paren++
+		case ")":
+			paren = max(paren-1, 0)
+		}
 	}
 	// closing finds the end of a $( ... ) starting after the "(" at i, honouring nesting and quotes.
 	closing := func(i int) (int, error) {
@@ -189,6 +221,9 @@ func parseScript(s string) (script, error) {
 
 	for i := 0; i < len(s); i++ {
 		ch := s[i]
+		if ch != ' ' && ch != '\t' && ch != '\r' && ch != '\n' && !(ch == '#' && !inWord) {
+			lastTok = ch
+		}
 		switch {
 		case ch == '\'':
 			end := strings.IndexByte(s[i+1:], '\'')
@@ -233,8 +268,13 @@ func parseScript(s string) (script, error) {
 				if s[i] != '\n' {
 					cur.WriteByte(s[i])
 					inWord = true
+				} else {
+					sc.multiline = true // a continuation
 				}
 			}
+		case ch == '$' && i+1 < len(s) && s[i+1] == '\'':
+			cur.WriteString("$'") // ANSI-C quoting: kept visible so no check reads it as plain text
+			inWord = true
 		case ch == '$' || ch == '`':
 			end, ok, err := substitution(i)
 			if err != nil {
@@ -252,10 +292,19 @@ func parseScript(s string) (script, error) {
 			}
 			i--
 		case ch == '\n':
-			endSeg()
+			// A line break that only starts here-document bodies after a plain command (not after
+			// ||, &&, | or an open parenthesis, which continue onto the next line) is part of one
+			// command line; any other one that is not trailing makes the script multi-line.
+			if (len(heredoc) == 0 || strings.IndexByte("|&(", lastTok) >= 0) && strings.TrimSpace(s[i:]) != "" {
+				sc.multiline = true
+			}
+			lastTok = 0
+			bodyStart := i + 1
+			endOp("\n")
 			// Take the bodies of here-documents opened on the line just ended: they are not words.
 			for k, delim := range heredoc {
 				var text strings.Builder
+				closed := false
 				for {
 					j := strings.IndexByte(s[i+1:], '\n')
 					line := s[i+1:]
@@ -267,26 +316,37 @@ func parseScript(s string) (script, error) {
 					}
 					if j < 0 {
 						i = len(s)
+						closed = line == delim
 						break
 					}
 					i += j + 1
 					if line == delim {
+						closed = true
 						break
 					}
 					text.WriteString(line + "\n")
 				}
+				if !closed {
+					return sc, errors.New("a here-document without its closing " + delim)
+				}
 				sg := &sc.segs[hdSeg[k]]
 				sg.bodies = append(sg.bodies, heredocBody{text: text.String(), quoted: hdQuote[k]})
 			}
+			if len(heredoc) > 0 {
+				bodies = append(bodies, [2]int{bodyStart, min(i+1, len(s))})
+				if strings.TrimSpace(s[min(i+1, len(s)):]) != "" {
+					sc.multiline = true // commands after the body, on the next line
+				}
+			}
 			heredoc, hdStrip, hdQuote, hdSeg = nil, nil, nil, nil
-		case ch == '|' && i+1 < len(s) && s[i+1] == '|':
-			endSeg()
+		case (ch == '|' || ch == '&') && i+1 < len(s) && s[i+1] == ch:
+			endOp(s[i : i+2])
 			i++
 		case ch == ';' || ch == '&' || ch == '|' || ch == '(' || ch == ')':
 			if ch == '|' {
 				sc.piped = true
 			}
-			endSeg()
+			endOp(string(ch))
 		case ch == '<' || ch == '>':
 			// Process substitution: check the inner command.
 			if i+1 < len(s) && s[i+1] == '(' {
@@ -295,6 +355,10 @@ func parseScript(s string) (script, error) {
 					return sc, err
 				}
 				subs = append(subs, s[i+2:end])
+				// The shell passes it as a word (a /dev/fd path): keep a marker, so a program
+				// reading it as a script (bash <(…), source <(…)) is seen.
+				cur.WriteString("\x00" + strconv.Itoa(len(subs)-1) + "\x00")
+				inWord = true
 				i = end
 				continue
 			}
@@ -322,6 +386,9 @@ func parseScript(s string) (script, error) {
 				if delim == "" {
 					return sc, errors.New("here-document without a delimiter")
 				}
+				if strings.ContainsAny(s[i:j], "$`") {
+					return sc, errors.New("a here-document delimiter with $ or a backquote") // <<$'EOF' ends at EOF in bash
+				}
 				heredoc = append(heredoc, delim)
 				hdStrip = append(hdStrip, strip)
 				hdQuote = append(hdQuote, delim != s[i:j])
@@ -348,5 +415,13 @@ func parseScript(s string) (script, error) {
 	}
 	endSeg()
 	sc.subs = subs
+	var text strings.Builder
+	prev := 0
+	for _, b := range bodies {
+		text.WriteString(s[prev:b[0]])
+		prev = b[1]
+	}
+	text.WriteString(s[min(prev, len(s)):])
+	sc.text = text.String()
 	return sc, nil
 }

@@ -27,8 +27,7 @@ own; tests prove each one.
      `gh pr merge`, `gh pr review --approve`, `gh repo delete`, `gh api` with `-X DELETE|PUT|PATCH`
      on repo settings, `git push` (all of it: the runner pushes), `gh pr create|edit` (the runner
      opens the PR), `adb` (all; emulator work comes via the harness scripts, which pass `-s`),
-     `sudo`, `pkexec`, `systemctl`, `kill`/`pkill`/`killall` of anything except `kill -0 <pid>`
-     (a liveness check; cleanup is the runner's),
+     `sudo`, `pkexec`, `systemctl`, `pkill`/`killall`, and `kill` of anything but the run's own processes (`$!`, a job, a descendant pid; since 2026-12-24),
      `rm -rf` outside the worktree, `curl|wget` to the loopd address, `ssh`, `scp`.
    - Fallback documented and selectable (`--mode strict`): `dontAsk` + an allowlist (go, npm/npx in
      the worktree, git, gh pr view/checks, the harness scripts), for when auto mode is
