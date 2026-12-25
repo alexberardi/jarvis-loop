@@ -270,6 +270,11 @@ func TestValidateReview(t *testing.T) {
 		{"bounce", `{"outcome":"bounce","notes":"x.go:3: test the empty case.","review":"Changes needed."}`, "", "Changes needed."},
 		{"bounce: the notes are the review", `{"outcome":"bounce","notes":"x.go:3: test the empty case."}`, "", "x.go:3: test the empty case."},
 		{"bounce without notes", `{"outcome":"bounce","review":"no"}`, "notes are required", ""},
+		{"bounce with a question", `{"outcome":"bounce","notes":"n","question":"Cache or re-read?","decision_kind":"design"}`, "", "n"},
+		{"fixed", `{"outcome":"fixed","summary":"test the empty case","review":"**Fixed and sent for a check.**"}`, "", "**Fixed and sent for a check.**"},
+		{"fixed with two lines", `{"outcome":"fixed","summary":"a\nb","review":"r"}`, "one line", ""},
+		{"fixed without a review", `{"outcome":"fixed","summary":"s"}`, "review (the PR comment", ""},
+		{"fixed with notes", `{"outcome":"fixed","summary":"s","review":"r","notes":"n"}`, `field "notes"`, ""},
 		{"a GitHub approval is not a field", `{"outcome":"approved","summary":"s","review":"r","approve":true}`, "unknown field", ""},
 		{"a question is not a review outcome", `{"outcome":"question","question":"?"}`, "not an outcome of review", ""},
 		{"a build field", `{"outcome":"approved","summary":"s","review":"r","pr_body":"x"}`, `field "pr_body"`, ""},
@@ -334,5 +339,35 @@ func TestBounceUnfiled(t *testing.T) {
 	}
 	if !strings.Contains(b.Review, "turned this approval into a bounce") || !strings.HasSuffix(b.Review, "**Approved.**") {
 		t.Fatalf("review %q", b.Review)
+	}
+}
+
+func TestCheckReviewCap(t *testing.T) {
+	bounce := Result{Outcome: "bounce", Notes: "n"}
+	asks := Result{Outcome: "bounce", Notes: "n", Question: "Keep the cache?", DecisionKind: "design"}
+	cases := []struct {
+		name    string
+		r       Result
+		bounces int
+		fixHead bool
+		err     string
+	}{
+		{"first bounce", bounce, 0, false, ""},
+		{"second bounce", bounce, 1, false, ""},
+		{"third generic bounce", bounce, 2, false, "no generic bounce"},
+		{"third bounce asks", asks, 2, false, ""},
+		{"a question with an unknown kind", Result{Outcome: "bounce", Notes: "n", Question: "q", DecisionKind: "mood"}, 3, false, "decision_kind"},
+		{"approve past the cap", Result{Outcome: "approved"}, 4, false, ""},
+		{"fix past the cap", Result{Outcome: OutcomeFixed}, 4, false, ""},
+		{"fix of a fix", Result{Outcome: OutcomeFixed}, 0, true, "never fixed by the next review"},
+		{"approve a fix", Result{Outcome: "approved"}, 0, true, ""},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			err := CheckReviewCap(c.r, c.bounces, c.fixHead)
+			if c.err == "" && err != nil || c.err != "" && (err == nil || !strings.Contains(err.Error(), c.err)) {
+				t.Fatalf("err %v, want %q", err, c.err)
+			}
+		})
 	}
 }

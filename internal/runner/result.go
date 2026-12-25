@@ -32,6 +32,9 @@ type Result struct {
 	Evidence    []Evidence `json:"evidence,omitempty"`
 	NeedsReview bool       `json:"needs_review,omitempty"`
 	Question    string     `json:"question,omitempty"`
+	// DecisionKind (review's bounce past the cap): what the question asks the user to decide
+	// (pipeline.DecisionKinds).
+	DecisionKind string `json:"decision_kind,omitempty"`
 	// NeedsQA (triage's reproduced, review's approved): once merged, the item waits in qa for the
 	// user's own check (docs/decisions/2026-10-15-qa.md).
 	NeedsQA bool `json:"needs_qa,omitempty"`
@@ -179,6 +182,11 @@ const OutcomeReadyForPR = "ready_for_pr"
 // reports loopd's routed, and the item is triaged again with that repo checked out.
 const OutcomeRouted = "routed"
 
+// OutcomeFixed is a review that made the small, mechanical changes it would have asked for
+// itself, in its worktree: the runner commits and pushes them, and the new head goes back to
+// review for another agent's check of that delta (reviewfix.go).
+const OutcomeFixed = "fixed"
+
 // OutcomeWait is a build or review agent parking its item until other work is done: the runner
 // reports loopd's wait, and loopd moves the item back once that work is merged.
 const OutcomeWait = "wait"
@@ -191,7 +199,7 @@ const MaxWaits = 20
 var StageOutcomes = map[string][]string{
 	StageTriage: {"reproduced", OutcomeRouted, "not_reproducible", "question"},
 	StageBuild:  {OutcomeReadyForPR, "question", OutcomeWait},
-	StageReview: {"approved", "bounce", OutcomeWait},
+	StageReview: {"approved", OutcomeFixed, "bounce", OutcomeWait},
 	StageQA:     {"verified", "reopen", "needs_user"},
 }
 
@@ -205,7 +213,8 @@ var outcomeFields = map[string][]string{
 	OutcomeWait:        {"on", "prs", "reason"},
 	"not_reproducible": {"summary", "notes", "evidence", "not_verified"},
 	"approved":         {"summary", "review", "head_sha", "evidence", "not_verified", "needs_review", "needs_qa", "ask_steps"},
-	"bounce":           {"notes", "review", "head_sha", "evidence", "ask_steps"},
+	"bounce":           {"notes", "review", "head_sha", "evidence", "ask_steps", "question", "decision_kind"},
+	OutcomeFixed:       {"summary", "review", "head_sha", "evidence", "not_verified"},
 	"verified":         {"summary", "evidence", "not_verified"},
 	"reopen":           {"summary", "failing_step", "evidence", "not_verified"},
 	"needs_user":       {"summary", "category", "reason", "evidence", "not_verified"},
@@ -558,7 +567,17 @@ func ValidateReview(raw []byte, head string) (Result, error) {
 		if !textOK(r.Review, MaxReview) {
 			return r, fmt.Errorf("review (the PR comment) is required (at most %d characters)", MaxReview)
 		}
+	case OutcomeFixed:
+		if !oneLineOK(r.Summary, MaxFixSubject) {
+			return r, fmt.Errorf("summary is required: one line, the fix's commit subject (at most %d characters)", MaxFixSubject)
+		}
+		if !textOK(r.Review, MaxReview) {
+			return r, fmt.Errorf("review (the PR comment: what you checked, and what you fixed) is required (at most %d characters)", MaxReview)
+		}
 	case "bounce":
+		if r.Question != "" && !textOK(r.Question, MaxSummary) {
+			return r, fmt.Errorf("question is at most %d characters", MaxSummary)
+		}
 		if !textOK(r.Notes, MaxNotes) {
 			return r, fmt.Errorf("notes are required: what the build agent must change (at most %d characters)", MaxNotes)
 		}
@@ -570,4 +589,26 @@ func ValidateReview(raw []byte, head string) (Result, error) {
 		}
 	}
 	return r, checkEvidenceEntries(r)
+}
+
+// MaxFixSubject bounds a review fix's summary, its commit subject.
+const MaxFixSubject = 200
+
+// CheckReviewCap checks a valid review result against the item's history: a head that is the
+// previous review's own fix is approved or bounced, never fixed again; and past
+// pipeline.BounceCap bounces a bounce asks the user one question with a decision kind
+// (docs/decisions/2026-12-24-review-finishes.md).
+func CheckReviewCap(r Result, bounces int, fixHead bool) error {
+	if fixHead && r.Outcome == OutcomeFixed {
+		return fmt.Errorf("this head is the previous review's own fix: approve it or bounce it; a fix is never fixed by the next review")
+	}
+	if r.Outcome != "bounce" || bounces < pipeline.BounceCap {
+		return nil
+	}
+	if strings.TrimSpace(r.Question) == "" || !slices.Contains(pipeline.DecisionKinds, r.DecisionKind) {
+		return fmt.Errorf("the item was sent back %d times: no generic bounce now. If what is left is small and mechanical, make the change yourself and return %q; "+
+			"if it is a real problem, return bounce with question (one specific question the user can answer, with your recommendation) and decision_kind (%s)",
+			bounces, OutcomeFixed, strings.Join(pipeline.DecisionKinds, ", "))
+	}
+	return nil
 }

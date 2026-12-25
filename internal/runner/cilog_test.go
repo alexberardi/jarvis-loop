@@ -310,3 +310,19 @@ func TestTriageOfMainRedAttachesTheCILog(t *testing.T) {
 		t.Fatalf("second triage: evidence %d, log calls %v; log:\n%s", len(d.Evidence), gh.logCalls, g.logs.String())
 	}
 }
+
+func TestCIFirstFailure(t *testing.T) {
+	log := "CI failure on abc1234: ci\nCommit: abc (o/r)\nFailing tests: TestLand, TestHold\nCut from gh run view\n\n######## ci (run 9)\n==== job: test ====\nok  \tx/a\t0.1s\n--- FAIL: TestLand (0.00s)\n    land_test.go:42: got merged, want held\nFAIL\tx/runner\t1.2s\n"
+	got := CIFirstFailure(log)
+	for _, want := range []string{"Failing tests: TestLand, TestHold", "--- FAIL: TestLand (0.00s)", "land_test.go:42: got merged, want held"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("missing %q in:\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, "ok  \tx/a") {
+		t.Fatalf("kept lines before the failure:\n%s", got)
+	}
+	if got := CIFirstFailure("CI failure on abc\nFailing tests: none recognized\n==== job: x ====\nsomething broke\n"); got != "" {
+		t.Fatalf("no failure line: %q", got)
+	}
+}

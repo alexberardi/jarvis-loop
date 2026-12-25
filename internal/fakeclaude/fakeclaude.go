@@ -147,8 +147,11 @@ const (
 	Approve      = "approve"       // approved, with a review for the PR comment
 	Bounce       = "bounce"        // bounce, with notes naming the changed file
 	ReviewCommit = "review_commit" // tries to commit a fixup (the guard refuses), then approves
-	ApproveHold  = "approve_hold"  // approved, with needs_review (content a path rule cannot see)
-	ApproveQA    = "approve_qa"    // approved, with needs_qa (the user should check it once merged)
+	// ReviewFix adds the missing test itself (feature_test.txt, uncommitted) and returns fixed; a
+	// review of that fix (the brief says the head is the previous review's own fix) approves.
+	ReviewFix   = "review_fix"
+	ApproveHold = "approve_hold" // approved, with needs_review (content a path rule cannot see)
+	ApproveQA   = "approve_qa"   // approved, with needs_qa (the user should check it once merged)
 	// ApproveToolState is approve, with a tool's own state left in .loop/evidence/.claude/ (as on
 	// #26); ApproveNamesDir also names that directory as evidence, which the runner refuses;
 	// ApproveNamesDirOnce names it only until the runner's one retry.
@@ -218,7 +221,7 @@ const (
 
 var stagePlays = map[string][]string{
 	"triage": {Reproduce, Duplicate, NotRepro, TriageQuestion, TriageBadRepo, Route, Hang, UsageLimit, Exit3, Background},
-	"review": {Approve, Bounce, ReviewCommit, ApproveHold, ApproveQA, ApproveToolState, ApproveNamesDir, ApproveNamesDirOnce, ApproveUndone, ApproveFiled, Hang, UsageLimit, Exit3, Background},
+	"review": {Approve, Bounce, ReviewCommit, ReviewFix, ApproveHold, ApproveQA, ApproveToolState, ApproveNamesDir, ApproveNamesDirOnce, ApproveUndone, ApproveFiled, Hang, UsageLimit, Exit3, Background},
 	// Plan personas.
 	"product":     {PlanBrief, PlanEscape, PlanWait, Hang, UsageLimit, Exit3},
 	"engineering": {PlanBlueprint, BackToBrief, PlanCycle, PlanKeep, PlanUnanswered, PlanEscape, PlanWait, Hang, UsageLimit, Exit3},
@@ -970,10 +973,21 @@ func (f *fake) review(play string, brief []byte) int {
 	}
 	f.write(".loop/evidence/review-check.txt", fmt.Sprintf("re-ran the checks at the head; the diff has %d lines\n", strings.Count(string(diff), "\n")))
 	var r map[string]any
-	if play == Bounce {
+	fixHead := strings.Contains(string(brief), "This head is the previous review's own fix")
+	switch {
+	case play == ReviewFix && !fixHead:
+		f.write("feature_test.txt", "the empty case\n")
+		f.bash("git status --short")
+		r = map[string]any{"outcome": "fixed", "summary": "add the empty-case test",
+			"review":   "**Fixed it myself.** The change is right; only the empty case was untested, so I added that test.",
+			"evidence": []any{map[string]string{"file": "evidence/review-check.txt", "label": "review check"}}}
+	case play == Bounce:
 		r = map[string]any{"outcome": "bounce", "notes": "`" + file + ":1`: add a test for the empty case.",
 			"review": "Changes needed: the empty case is not tested.", "evidence": []any{map[string]string{"file": "evidence/review-check.txt", "label": "review check"}}}
-	} else {
+		if strings.Contains(string(brief), "Bounce cap") {
+			r["question"], r["decision_kind"] = "Should the empty case return an error or an empty list? I recommend an empty list.", "design"
+		}
+	default:
 		r = map[string]any{"outcome": "approved", "summary": "The tests cover " + file + " and fail without it.",
 			"review":   "**Approved.** The tests cover `" + file + "`; re-ran the checks at the head.",
 			"evidence": []any{map[string]string{"file": "evidence/review-check.txt", "label": "review check"}}}

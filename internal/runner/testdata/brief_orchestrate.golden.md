@@ -66,7 +66,9 @@ are sure the kind fits.
    (then it is a process issue as well, below).
 4. **`bounce`**: the review bounce limit (the second bounce) with concrete must-fix notes: "Go on
    with the reviewer's notes: fix each must-fix point, then open the PR again." Once per item; the
-   next limit on the same item is the user's.
+   next limit on the same item is the user's. A question that starts "Review asks (design|scope|product):"
+   is a review's decision past the bounce cap: never answer it with `bounce`; answer only from
+   history or a plan that settles it, else it is the user's.
 5. **`red_ci`**: CI failed on a head: the build changed nothing ("CI failed on abc1234 and the
    build changed nothing"), or land found it red at the bounce limit ("CI failed on `abc1234`: …",
    the failing job's log attached). The first time on a head: answer that land reads CI again

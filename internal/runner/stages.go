@@ -363,6 +363,7 @@ func (r *Runner) prepareReview(ctx context.Context, ru *run, info *RunInfo) erro
 	if it.BounceCount > 0 {
 		r.reviewContext(ctx, ru, info, filepath.Join(".loop", "context", "previous-reviews.md"), "")
 	}
+	r.reviewerFixContext(ctx, ru, info)
 	r.answersContext(ctx, ru, info, filepath.Join(".loop", "context", "answers.md"))
 	r.planContext(ctx, ru, info)
 	r.goalContext(ctx, ru, info)
@@ -688,6 +689,10 @@ func (r *Runner) reportReview(ctx context.Context, ru *run, out outcome, raw []b
 		r.advance(ctx, ru, OutcomeWait, r.metrics(ru, out, WaitFields(v)), nil)
 		return
 	}
+	if err := CheckReviewCap(v, it.BounceCount, ru.fixHead); err != nil {
+		r.reject(ctx, ru, out, err.Error())
+		return
+	}
 	if r.VerifyPR != nil {
 		info, err := r.VerifyPR(ctx, ru.repo.Slug, it.PR)
 		if err != nil {
@@ -740,6 +745,17 @@ func (r *Runner) reportReview(ctx context.Context, ru *run, out outcome, raw []b
 		r.reject(ctx, ru, out, "evidence: "+err.Error())
 		return
 	}
+	var fix reviewerFix
+	if v.Outcome == OutcomeFixed {
+		var reject string
+		if fix, reject, err = r.commitReviewerFix(ctx, ru, v); err != nil {
+			r.fail(ctx, ru, out, "the review's fix: "+err.Error())
+			return
+		} else if reject != "" {
+			r.reject(ctx, ru, out, reject)
+			return
+		}
+	}
 	body := filepath.Join(ru.dir, "review-comment.md")
 	if err := os.WriteFile(body, []byte(ReviewComment(v, it, files, evidenceLabels(v), r.runStats(ru, out))), 0o600); err != nil {
 		r.fail(ctx, ru, out, err.Error())
@@ -764,9 +780,20 @@ func (r *Runner) reportReview(ctx context.Context, ru *run, out outcome, raw []b
 		fields["second_opinion"] = so.Status
 		if so.Bounced {
 			fields["second_opinion"], fields["notes"] = "bounce", SecondOpinionNotes(so)
+			capBounce(fields, Result{}, it.BounceCount)
 			r.advance(ctx, ru, "bounce", r.metrics(ru, out, fields), nil)
 			return
 		}
+	}
+	if v.Outcome == OutcomeFixed {
+		// The fix is a new head: another agent reviews it (loopd makes the fixer its builder).
+		fields["head_sha"], fields["notes"] = fix.Head, clip(fmt.Sprintf("Review fixed it itself (`%s` → `%s`): %s", short7(it.HeadSHA), short7(fix.Head), v.Summary), MaxNotes)
+		fields[pipeline.FieldReviewerFix], fields[pipeline.FieldFixedFrom] = "true", it.HeadSHA
+		if len(v.NotVerified) > 0 {
+			fields["not_verified"] = clip(strings.Join(v.NotVerified, "; "), 1000)
+		}
+		r.advance(ctx, ru, string(pipeline.BackToReview), r.metrics(ru, out, fields), fix.Paths)
+		return
 	}
 	if v.Outcome == "approved" {
 		fields["summary"], fields["head_sha"] = clip(v.Summary, 2000), it.HeadSHA
@@ -789,6 +816,7 @@ func (r *Runner) reportReview(ctx context.Context, ru *run, out outcome, raw []b
 		}
 	} else {
 		fields["notes"] = clip(v.Notes, MaxNotes)
+		capBounce(fields, v, it.BounceCount)
 	}
 	r.advance(ctx, ru, v.Outcome, r.metrics(ru, out, fields), nil)
 }
@@ -798,8 +826,11 @@ func (r *Runner) reportReview(ctx context.Context, ru *run, out outcome, raw []b
 func ReviewComment(v Result, it Item, evidence []EvidenceFile, labels map[string]string, st RunStats) string {
 	var b strings.Builder
 	verdict := "approved"
-	if v.Outcome == "bounce" {
+	switch v.Outcome {
+	case "bounce":
 		verdict = "changes requested"
+	case OutcomeFixed:
+		verdict = "fixed by the review (another review checks the fix before land)"
 	}
 	fmt.Fprintf(&b, "## Loop review: %s\n\n%s\n", verdict, strings.TrimSpace(v.Review))
 	if v.Outcome == "bounce" && strings.TrimSpace(v.Notes) != strings.TrimSpace(v.Review) {

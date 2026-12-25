@@ -344,3 +344,30 @@ func MainRedCommit(it Item, slug string) string {
 	}
 	return m[2]
 }
+
+// ciFirstLines is how many lines of the first failure CIFirstFailure keeps.
+const ciFirstLines = 20
+
+// CIFirstFailure is where a build after red CI starts: the ci-failure.log's "Failing tests:"
+// line, then the first failure's first lines (from the first failing line, CIFailure's windows
+// keep the lines before it too). "" when the log names no failure.
+func CIFirstFailure(log string) string {
+	lines := strings.Split(log, "\n")
+	var out []string
+	for _, l := range lines {
+		if strings.HasPrefix(l, "Failing tests: ") {
+			out = append(out, l)
+			break
+		}
+	}
+	for i, l := range lines {
+		if _, ok := failLine(l); ok {
+			out = append(out, lines[i:min(len(lines), i+ciFirstLines)]...)
+			break
+		}
+	}
+	if len(out) < 2 {
+		return ""
+	}
+	return strings.TrimRight(strings.Join(out, "\n"), "\n")
+}

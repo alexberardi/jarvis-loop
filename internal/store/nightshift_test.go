@@ -176,7 +176,8 @@ func TestNightBounceLimitOncePerNight(t *testing.T) {
 	if len(rb) != 1 || !strings.Contains(str(rb[0].Data, "notes"), "still: fix the nil check") {
 		t.Fatalf("rebuild with the review notes: %+v", rb)
 	}
-	// Bounced again the same night: it waits for the next night.
+	// Bounced again the same night: past the bounce cap, the review asks the user a question,
+	// which the night shift never answers (docs/decisions/2026-12-24-review-finishes.md).
 	ctx := context.Background()
 	for _, st := range []struct {
 		agent string
@@ -185,7 +186,8 @@ func TestNightBounceLimitOncePerNight(t *testing.T) {
 		paths []string
 	}{
 		{"builder", pipeline.PROpened, map[string]string{"repo": "o/r", "pr": "7", "branch": "loop/1-x", "head_sha": shaA}, []string{"M x.go"}},
-		{"reviewer", pipeline.Bounce, map[string]string{"notes": "and the error message"}, nil},
+		{"reviewer", pipeline.Bounce, map[string]string{"notes": "and the error message",
+			"question": "Wrap the error or return it as is? I recommend wrapping it.", "decision_kind": "design"}, nil},
 	} {
 		if c, _ := s.Claim(ctx, runner, pipeline.ClaimRequest{Runner: runner, Agent: st.agent}); c == nil {
 			t.Fatalf("claim %s", st.agent)
@@ -205,8 +207,12 @@ func TestNightBounceLimitOncePerNight(t *testing.T) {
 	}
 	clk.Advance(24 * time.Hour) // the next night
 	tick(t, s)
-	if st := stage(t, s, it.ID); st != pipeline.Build {
-		t.Fatalf("next night: %s", st)
+	if st := stage(t, s, it.ID); st != pipeline.NeedsYou {
+		t.Fatalf("next night the review's question was acted on: %s", st)
+	}
+	stayed := nightEvents(t, s, it.ID, KindOrchNightStayed)
+	if len(stayed) == 0 || !strings.Contains(str(stayed[len(stayed)-1].Data, "why"), "decision question") {
+		t.Fatalf("stayed %+v", stayed)
 	}
 }
 

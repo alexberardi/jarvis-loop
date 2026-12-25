@@ -612,6 +612,11 @@ func ApplyAdvance(it Item, a Advance, now time.Time) (Transition, error) {
 		if err != nil {
 			return Transition{}, err
 		}
+		if it.BounceCount >= BounceCap && it.BuiltBy != BuilderQwen {
+			if notes, err = cappedBounce(it, f); err != nil {
+				return Transition{}, err
+			}
+		}
 		bounceBuild(it.BuiltBy == BuilderQwen, notes)
 		if it.BuiltBy == BuilderQwen && it.Builder != BuilderClaude {
 			var n Note
@@ -741,6 +746,11 @@ func ApplyAdvance(it Item, a Advance, now time.Time) (Transition, error) {
 		paths, err := needPaths()
 		if err != nil {
 			return Transition{}, err
+		}
+		if f[FieldReviewerFix] == "true" {
+			if err := applyReviewerFix(&it, a, from); err != nil {
+				return Transition{}, err
+			}
 		}
 		voidApproval(&it, data, head)
 		it.HeadSHA = head
