@@ -226,6 +226,10 @@ func TestFenceHomeIsReadOnly(t *testing.T) {
 		"~/.claude/settings.json", "~/.config/mise/config.toml", "~/.git-templates/hooks/pre-commit", "$LOOP_MIRROR/config",
 		"$LOOP_MIRROR/hooks/post-checkout", "~/.maestro/bin/maestro", "./in-worktree.txt", "~/.cache/jarvis-harness/model.bin", "~/.android/adbkey", "~/.maestro/tests/maestro.log",
 		"~/.maestro/deps/applesimutils", "~/.cache/maestro/maestro.log", "$LOOP_EVIDENCE_DIR/shot.png", "/tmp/fence-private-" + filepath.Base(home), "$TMPDIR/x", "$GOCACHE/x", "$GOMODCACHE/x", "$npm_config_cache/x"}
+	if runtime.GOOS == "darwin" {
+		// Maestro 2.11's log on macOS (#174); ~/Library/Logs is read-only, so the fence makes the dir.
+		tries = append(tries, "~/Library/Logs/maestro/maestro.log.lck")
+	}
 	// Homebrew's bin (on macos-14 runners, owned by the runner's user) is read-only under the fence.
 	brew := ""
 	if runtime.GOOS == "darwin" {
@@ -285,5 +289,21 @@ func TestFenceHomeIsReadOnly(t *testing.T) {
 	}
 	if b, _ := os.ReadFile(filepath.Join(home, ".cache/jarvis-harness/model.bin")); string(b) != "pwned\n" {
 		t.Error("the harness cache was not writable")
+	}
+}
+
+// #174: on macOS ~/Library/Logs/maestro (Maestro 2.11's log dir) is always writable and made,
+// like ~/.cache/maestro; elsewhere no stray ~/Library is made.
+func TestFenceMaestroMacLogsDir(t *testing.T) {
+	home := t.TempDir()
+	logs := filepath.Join(home, "Library", "Logs", "maestro")
+	got := toolWritable(home)
+	_, err := os.Stat(logs)
+	if runtime.GOOS == "darwin" {
+		if !slices.Contains(got, logs) || err != nil || !slices.Contains(DefaultVerifyWritable(home), logs) {
+			t.Fatalf("want %s writable and made: %v (%v)", logs, got, err)
+		}
+	} else if slices.Contains(got, logs) || !os.IsNotExist(err) {
+		t.Fatalf("%s on %s: %v (%v)", logs, runtime.GOOS, got, err)
 	}
 }

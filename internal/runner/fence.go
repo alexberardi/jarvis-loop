@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 )
 
@@ -38,26 +39,36 @@ func DefaultVerifyMask(home string) []string {
 // DefaultVerifyWritable are the paths under home fenced commands may write besides their own
 // working dirs, the runner's fence caches and a private /tmp: the harness's cache (models, the
 // mobile build dir and the emulator's AVD), ~/.android (adb's key and the emulator's state) and
-// ~/.maestro and ~/.cache/maestro (Maestro's logs and driver state).
+// Maestro's dirs (toolWritable's: its logs and driver state).
 // Toolchain caches are not shared with the user's: Go, npm, pip and Gradle get the runner's own
 // (fenceCacheEnv), so fenced code cannot poison what the user's unfenced builds read.
 func DefaultVerifyWritable(home string) []string {
-	return []string{filepath.Join(home, ".cache", "jarvis-harness"), filepath.Join(home, ".android"), filepath.Join(home, ".maestro"),
-		filepath.Join(home, ".cache", "maestro")}
+	return append([]string{filepath.Join(home, ".cache", "jarvis-harness"), filepath.Join(home, ".android")}, maestroDirs(home)...)
+}
+
+// maestroDirs are where Maestro writes at startup: ~/.maestro (deps and logs, #139), ~/.cache/maestro
+// (logs, #165) and, on macOS, ~/Library/Logs/maestro (Maestro 2.11's log and its .lck, #174).
+func maestroDirs(home string) []string {
+	dirs := []string{filepath.Join(home, ".maestro"), filepath.Join(home, ".cache", "maestro")}
+	if runtime.GOOS == "darwin" {
+		dirs = append(dirs, filepath.Join(home, "Library", "Logs", "maestro"))
+	}
+	return dirs
 }
 
 // toolWritable are the paths fenced commands may always write, whatever verify_writable says:
-// ~/.maestro, where Maestro writes its deps and logs at startup (#139: a verify_writable without
-// it left every flow dying with "Read-only file system"), and ~/.cache/maestro, where it writes
-// its logs (#165). installReadOnly keeps its install read-only.
-// ~/.cache/maestro is made here: the fences bind only what exists, and ~/.cache is read-only in
-// them, so Maestro could not make it itself on a runner where it never ran unfenced.
+// maestroDirs (#139: a verify_writable without ~/.maestro left every flow dying with "Read-only
+// file system"). installReadOnly keeps its install read-only.
+// The log dirs are made here: the fences bind only what exists, and ~/.cache and ~/Library/Logs are
+// read-only in them, so Maestro could not make them itself on a runner where it never ran unfenced.
 func toolWritable(home string) []string {
-	cache := filepath.Join(home, ".cache", "maestro")
-	if filepath.IsAbs(cache) {
-		_ = os.MkdirAll(cache, 0o700) // a failure only leaves it unbound, as before
+	dirs := maestroDirs(home)
+	for _, d := range dirs[1:] {
+		if filepath.IsAbs(d) {
+			_ = os.MkdirAll(d, 0o700) // a failure only leaves it unbound, as before
+		}
 	}
-	return []string{filepath.Join(home, ".maestro"), cache}
+	return dirs
 }
 
 // installReadOnly are the programs inside the writable paths, read-only again: Maestro's own
