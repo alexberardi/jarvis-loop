@@ -28,10 +28,10 @@ unclear, stop and ask (outcome `question`) instead of guessing.
 - What `loop-guard` follows, so you need not work around it: a `cd` to an absolute or relative
   path, to `$TMPDIR` or `$HOME`, or to a variable set once in the same command (`D=.loop/scratch/x;
   cd $D`), with `cd X && ...` meaning only X; not a `cd` inside a loop, branch or function, `cd -`,
-  `popd`, or an unknown variable. `rm -r` works inside this worktree and under `$TMPDIR/<dir>`,
-  including through such variables (`$LOOP_*` only in the harness's commands, where they are set).
-  For an older tree beside yours: `git worktree add --detach .loop/scratch/<dir> <commit>` (or
-  under `$TMPDIR`) and `git worktree remove --force` it after, or `git archive <commit> | tar -x -C
+  `popd`, or an unknown variable. `rm -r` works inside this worktree (not `.git`, `.claude` and the like) and on a dir
+  the same command made (`T=$(mktemp -d); ...; rm -rf $T`), also through such variables (`$LOOP_*` only in the harness's commands, where they are set).
+  For an older tree beside yours: `git worktree add --detach .loop/scratch/<dir> <commit>` (or in a
+  `$(mktemp -d)` dir) and `git worktree remove --force` it after, or `git archive <commit> | tar -x -C
   <dir>`. Stop what you started with `cmd & P=$!; ...; kill $P` (or `kill %1`); `pkill` and
   `killall` stay refused.
 

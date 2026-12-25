@@ -34,7 +34,10 @@ type shellState struct {
 	all, dirs  []string
 	chain      []string
 	chainParen int
-	moved      bool
+	// orSeen: an || came earlier in the current and-or list, so a later `&&` may follow a command
+	// that never ran.
+	orSeen bool
+	moved  bool
 	// vars are the variables this script set unconditionally (no &&, ||, pipe, subshell, loop or
 	// branch around the assignment), exactly once: every value each can have. bg are the ones set to
 	// $!, a pid this script started.
@@ -78,7 +81,7 @@ func newScope(raw string, sc script, parent *scope) scope {
 		}
 		s.spelled[raw[i:j]]++
 	}
-	if strings.Contains(raw, "((") {
+	if strings.Contains(raw, "((") || s.spelled["IFS"] > 0 {
 		s.noExpand = true
 	}
 	for _, sg := range sc.segs {
@@ -163,6 +166,24 @@ func cdUnfollowable(sc script) bool {
 	return false
 }
 
+// definesHarness reports a script that defines a function or alias named loop-harness, which would
+// run in place of the broker with the agent's own variables.
+func definesHarness(sc script) bool {
+	for i, sg := range sc.segs {
+		w := sg.words
+		if len(w) > 0 && w[len(w)-1] == "loop-harness" && sg.end == "(" && i+1 < len(sc.segs) && sc.segs[i+1].sep == ")" {
+			return true
+		}
+		for j, a := range w {
+			if a == "function" && j+1 < len(w) && strings.HasPrefix(w[j+1], "loop-harness") ||
+				j > 0 && w[0] == "alias" && strings.HasPrefix(a, "loop-harness=") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func hasCd(sc script) bool {
 	for _, sg := range sc.segs {
 		if w := stripWrappers(leading(sg.words)); len(w) > 0 && slices.Contains([]string{"cd", "pushd", "popd"}, filepath.Base(unmark(w[0]))) {
@@ -229,8 +250,12 @@ func (c *Config) expand(w string, st *shellState) ([]string, bool) {
 	if strings.ContainsAny(w, "\x00`") {
 		return nil, false
 	}
-	if strings.HasPrefix(w, "~") && (st.sc.noExpand || st.sc.spelled["HOME"] > 0) {
-		return nil, false // ~ is $HOME, which the script set
+	if strings.HasPrefix(w, "~") {
+		// Only ~ and ~/ are $HOME; ~-, ~+ and ~user are other directories.
+		if w != "~" && !strings.HasPrefix(w, "~/") || st.sc.noExpand || st.sc.spelled["HOME"] > 0 || c.Home == "" {
+			return nil, false
+		}
+		w = c.Home + w[1:]
 	}
 	outs := []string{""}
 	for i := 0; i < len(w); {
@@ -253,6 +278,12 @@ func (c *Config) expand(w string, st *shellState) ([]string, bool) {
 		if !ok {
 			return nil, false
 		}
+		for _, v := range vals {
+			// Unquoted, the shell splits a value on whitespace and globs it: not one path.
+			if strings.ContainsAny(v, " \t\n*?[") {
+				return nil, false
+			}
+		}
 		var next []string
 		for _, o := range outs {
 			for _, v := range vals {
@@ -263,9 +294,6 @@ func (c *Config) expand(w string, st *shellState) ([]string, bool) {
 			return nil, false
 		}
 		outs, i = next, i+n
-	}
-	for k := range outs {
-		outs[k] = c.expandHome(outs[k])
 	}
 	return outs, true
 }
@@ -308,6 +336,12 @@ func (c *Config) assign(sg segment, depth int, subs []string, st *shellState) {
 
 // next sets the directories the command sg runs in.
 func (st *shellState) next(sg segment) {
+	switch sg.sep {
+	case "", ";", "\n", "&", "(":
+		st.orSeen = false // a new and-or list
+	case "||":
+		st.orSeen = true
+	}
 	if sg.sep != "&&" || sg.paren != st.chainParen {
 		st.chain = nil
 	}
@@ -318,7 +352,8 @@ func (st *shellState) next(sg segment) {
 }
 
 // cd follows a cd or pushd (popd and anything it cannot resolve: moved). andThen: the next
-// command runs only if this cd succeeded (`cd X && ...`).
+// command runs only if this cd ran in this shell and succeeded (`cd X && ...` with no || before it
+// in the list, no pipe, no !, no wrapper): only then are the old directories dropped for it.
 func (c *Config) cd(name string, args []string, andThen bool, paren int, st *shellState) {
 	if name == "popd" {
 		st.moved = true
@@ -371,6 +406,11 @@ func (c *Config) cd(name string, args []string, andThen bool, paren int, st *she
 	}
 	if len(st.all) > maxDirs {
 		st.moved = true
+	}
+	for _, d := range add {
+		if strings.HasPrefix(d, tmpRoot) {
+			andThen = false // if TMPDIR is unset, cd $TMPDIR goes home or nowhere
+		}
 	}
 	if andThen && !st.moved && len(add) > 0 {
 		st.chain, st.chainParen = add, paren
@@ -552,8 +592,13 @@ func (c *Config) checkWorktree(rest []string, gitDirs []string, ok bool, target 
 		return refuse("git worktree " + sub + " is the runner's")
 	}
 	wt := realRoot(c.Worktree)
+	for _, v := range []string{"GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR"} {
+		if st.sc.spelled[v] > 0 || os.Getenv(v) != "" {
+			ok = false
+		}
+	}
 	if !ok {
-		return refuse("the guard cannot tell which repository this git runs in")
+		return refuse("the guard cannot tell which repository this git runs in (no -C to an unknown dir, --git-dir, GIT_DIR, GIT_WORK_TREE or GIT_COMMON_DIR)")
 	}
 	for _, d := range gitDirs {
 		if !within(c.resolve(d, ""), wt) {
@@ -588,7 +633,9 @@ func (c *Config) checkWorktree(rest []string, gitDirs []string, ok bool, target 
 	for _, v := range vals {
 		for _, d := range gitDirs {
 			p := c.resolve(v, d)
-			inside := inTmp(p) || p != wt && within(p, wt) && c.denyWriteRel(p) == "" ||
+			// remove only a dir this command made in $TMPDIR, which other sessions share.
+			inTmpOK := inTmp(p) && (sub == "add" || within(p, mktempDir))
+			inside := inTmpOK || p != wt && within(p, wt) && c.denyWriteRel(p) == "" ||
 				p != realRoot(c.Scratch) && within(p, realRoot(c.Scratch))
 			if !inside {
 				return refuse("the directory " + display(p) + " is not inside this run's worktree (outside its protected paths), scratch dir or $TMPDIR")

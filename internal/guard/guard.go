@@ -481,9 +481,14 @@ func (c *Config) checkScript(script string, from *shellState, target string, dep
 			if dir == "" {
 				dir = c.Worktree
 			}
-			return &shellState{dirs: []string{dir}, sc: scope{harness: true}}
+			// A fresh shell in the fence, but if this one can assign unseen it may also hand it
+			// something else than its text says.
+			return &shellState{dirs: []string{dir}, sc: scope{harness: true, noExpand: st.sc.noExpand}}
 		}
 		return &shellState{dirs: st.all, moved: st.moved, sc: st.sc}
+	}
+	if definesHarness(sc) {
+		return deny(RuleNever, target, "loop-harness is the runner's broker: do not define a function or alias by that name; call loop-harness itself")
 	}
 	kw := 0
 	st.dirs = st.all
@@ -542,13 +547,19 @@ func (c *Config) checkScript(script string, from *shellState, target string, dep
 		case "loop-harness":
 			// The runner runs it in the worktree, outside the agent's sandbox (the harness broker):
 			// the same rules as any script, with the variables the runner sets there.
+			// Only the bare name is the broker on PATH; any other path is just a program.
 			if len(argv) > 2 && argv[1] == "run" {
-				if d := c.checkScript(strings.Join(argv[2:], " "), child(true), target, depth+1); d.Deny {
+				if d := c.checkScript(strings.Join(argv[2:], " "), child(argv[0] == "loop-harness"), target, depth+1); d.Deny {
 					return d
 				}
 			}
 		case "cd", "pushd", "popd":
-			c.cd(name, rawArgv[1:], sg.end == "&&", sg.paren, st)
+			// Words before cd other than builtin/command: !, a wrapper (env cd runs /usr/bin/cd).
+			plainCd := sg.sep != "|" && sg.sep != "||" && !st.orSeen && sg.end == "&&"
+			for _, w := range raw[:len(raw)-len(rawArgv)] {
+				plainCd = plainCd && (w == "builtin" || w == "command")
+			}
+			c.cd(name, rawArgv[1:], plainCd, sg.paren, st)
 		}
 		if d := c.checkArgv(name, argv, rawArgv, st, target); d.Deny {
 			return d
@@ -956,7 +967,23 @@ func checkGH(args []string, target string) Decision {
 
 // ---- rm ----
 
-const rmHow = "; rm -r works on paths inside this worktree, its scratch dir and $TMPDIR/<dir>: name one absolute, relative to a directory the guard can follow (cd to an absolute or relative path, or $TMPDIR), or through a variable it knows ($TMPDIR, $HOME, $PWD, a variable this command sets once such as D=.loop/scratch/x, and the LOOP_* ones under loop-harness run)"
+const rmHow = "; rm -r works on paths inside this worktree (not its protected paths), its scratch dir, and a dir this same command made with T=$(mktemp -d) (other $TMPDIR dirs are shared with other sessions): name one absolute, relative to a directory the guard can follow, or through a variable it knows ($HOME, $PWD, a variable this command sets once such as D=.loop/scratch/x, and the LOOP_* ones under loop-harness run)"
+
+// holdsProtected is the protected path (worktree-relative) that removing r would take with it: r is
+// one, lies under one, or contains one (the worktree itself included). "" when none.
+func (c *Config) holdsProtected(r string) string {
+	wt := realRoot(c.Worktree)
+	if !within(r, wt) {
+		return ""
+	}
+	for _, pre := range c.denyPrefixes() {
+		p := filepath.Join(wt, pre)
+		if within(p, r) || within(r, p) {
+			return pre
+		}
+	}
+	return ""
+}
 
 func (c *Config) checkRm(raw []string, st *shellState, target string) Decision {
 	recursive := false
@@ -975,7 +1002,19 @@ func (c *Config) checkRm(raw []string, st *shellState, target string) Decision {
 		}
 	}
 	if !recursive {
-		return Decision{} // single files: the sandbox's write boundary decides
+		// Single files: the sandbox's write boundary decides, but not inside the protected paths.
+		for _, p := range paths {
+			if vals, ok := c.expand(p, st); ok {
+				for _, e := range vals {
+					for _, dir := range st.dirs {
+						if (!st.moved || filepath.IsAbs(e)) && c.denyWriteRel(c.resolve(e, dir)) != "" {
+							return deny(RuleWriteProtected, target, "rm of "+unmark(p)+", a protected path"+protectedHow)
+						}
+					}
+				}
+			}
+		}
+		return Decision{}
 	}
 	roots := c.writeRoots("")
 	for _, p := range paths {
@@ -995,12 +1034,16 @@ func (c *Config) checkRm(raw []string, st *shellState, target string) Decision {
 			}
 			for _, dir := range st.dirs {
 				r := c.resolve(e, dir)
-				ok := inTmp(r)
+				// $TMPDIR is shared by every session on the box: only a dir this command made.
+				ok := within(r, mktempDir)
 				for _, root := range roots {
 					ok = ok || within(r, root)
 				}
 				if !ok {
 					return deny(RuleRmOutside, target, "rm -r outside the worktree ("+display(r)+")"+rmHow)
+				}
+				if pre := c.holdsProtected(r); pre != "" {
+					return deny(RuleRmOutside, target, "rm -r of "+display(r)+" would remove "+pre+protectedHow)
 				}
 			}
 		}

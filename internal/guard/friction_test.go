@@ -37,8 +37,7 @@ func TestGuardFriction(t *testing.T) {
 
 		// rm_outside "rm -r with an unexpanded variable" (27).
 		{"rm a variable set once", "cd " + wt + "; export GOTMPDIR=$PWD/.loop/scratch; m=.loop/scratch/main; rm -rf $m; mkdir -p $m; git archive origin/main | tar -x -C $m; cd $m; go test ./internal/runner -count=1", ""},
-		{"rm in $TMPDIR after cd", "cd $TMPDIR && rm -rf em && git clone -q --depth 1 https://github.com/alexberardi/jarvis-cmd-email em 2>&1 | tail -2", ""},
-		{"rm $TMPDIR/dir", "b=$TMPDIR/base73; rm -rf $b; mkdir -p $b; git archive origin/main | tar -x -C $b; cd $b && go test -count=1 ./internal/x", ""},
+		{"rm in a mktemp dir after cd", "T=$(mktemp -d) && cd $T && rm -rf em && git clone -q --depth 1 https://github.com/alexberardi/jarvis-cmd-email em 2>&1 | tail -2", ""},
 		{"rm a mktemp dir", "T=$(mktemp -d); nf=$T/nf; mkdir -p $nf; ln -s /bin/sh $nf/sh; rm -rf $T", ""},
 		{"rm $PWD-based paths", "S=$PWD/.loop/scratch && rm -rf $S/ready $S/stop $S/vid && go test ./internal/web > $S/server.log 2>&1", ""},
 		{"rm a scratch dir set after a substitution", "T=$(git merge-tree --write-tree origin/main HEAD); D=.loop/scratch/merged; rm -rf $D; mkdir -p $D; git archive $T | tar -x -C $D", ""},
@@ -99,6 +98,51 @@ func TestGuardFriction(t *testing.T) {
 		{"rm above $TMPDIR", "rm -rf $TMPDIR/../..", RuleRmOutside},
 		{"rm ${VAR:-default}", "rm -rf ${D:-/}", RuleRmOutside},
 		{"rm in a loop's cd", "for d in a b; do cd ..; done; rm -rf x", RuleRmOutside},
+
+		// $TMPDIR is shared by every Claude session on the box: only a dir this command made.
+		{"rm in $TMPDIR after cd", "cd $TMPDIR && rm -rf em", RuleRmOutside},
+		{"rm $TMPDIR/dir", "b=$TMPDIR/base73; rm -rf $b", RuleRmOutside},
+		{"rm another session's dir in $TMPDIR", "rm -rf $TMPDIR/s/123", RuleRmOutside},
+		{"worktree remove in $TMPDIR", "git worktree remove --force $TMPDIR/main-wt", RuleGitWorktree},
+		// rm of the worktree's protected paths, or of what holds them.
+		{"rm -rf .git", "rm -rf .git", RuleRmOutside},
+		{"rm -rf .claude", "rm -rf .claude", RuleRmOutside},
+		{"rm -rf a trusted dir's parent", "rm -rf scripts", RuleRmOutside},
+		{"rm -rf the worktree", "rm -rf " + wt, RuleRmOutside},
+		{"rm -rf .", "rm -rf .", RuleRmOutside},
+		{"rm a protected file", "rm -f .claude/settings.json", RuleWriteProtected},
+
+		// Review of #207: && after a cd that never ran, ran in a subshell, under ! or a wrapper.
+		{"|| then cd then &&", "true || cd /tmp && echo x > .claude/settings.json", RuleWriteProtected},
+		{"cd in, || cd out, &&", "cd .claude; true || cd /tmp && echo x > settings.json", RuleWriteProtected},
+		{"pipeline cd", "true | cd /tmp && echo x > .claude/settings.json", RuleWriteProtected},
+		{"! cd", "! cd /nonexistent && echo x > .claude/settings.json", RuleWriteProtected},
+		{"|| cd, write .git", "true || cd /tmp && echo 'gitdir: /x' > .git", RuleWriteProtected},
+		{"pipeline cd, trusted file", "true | cd /tmp && echo x > scripts/sandbox", RuleWriteProtected},
+		{"nohup cd", "nohup cd /tmp && echo x > .claude/settings.json", RuleWriteProtected},
+		{"env cd", "env cd /tmp && echo x > .claude/settings.json", RuleWriteProtected},
+		{"|| cd, rm elsewhere", "cd " + other + "; true || cd " + wt + " && rm -rf src", RuleRmOutside},
+		{"! cd, worktree elsewhere", "cd " + other + "; ! cd " + wt + " && git worktree add --detach .loop/scratch/x HEAD", RuleGitWorktree},
+		// ~-, ~+ and ~user are not $HOME.
+		{"cd ~-", "cd .claude && cd /tmp && cd ~- && echo x > settings.json", RuleWriteProtected},
+		{"cd ~+", "cd .claude; cd ~+ && echo x > settings.json", RuleWriteProtected},
+		{"cd ~user", "cd ~nobody/w && echo x > .claude/settings.json", RuleWriteProtected},
+		{"rm ~user", "rm -rf ~nobody/x", RuleRmOutside},
+		// Word splitting and IFS.
+		{"value with a space", "D=\"x $HOME/.android\"; rm -rf $D", RuleRmOutside},
+		{"value with a space under loop-harness run", "loop-harness run 'D=\"x $HOME/.android\"; rm -rf $D'", RuleRmOutside},
+		{"value with a glob", "D='.loop/*'; rm -rf $D", RuleRmOutside},
+		{"IFS", "IFS=q; D=q" + other + "; rm -rf $D", RuleRmOutside},
+		// A function or alias named loop-harness, or another loop-harness binary.
+		{"function loop-harness", "loop-harness(){ eval \"$2\"; }; loop-harness run 'rm -rf $LOOP_EVIDENCE_DIR/x'", RuleNever},
+		{"function keyword loop-harness", "function loop-harness { eval \"$2\"; }; loop-harness run 'rm -rf $LOOP_EVIDENCE_DIR/x'", RuleNever},
+		{"alias loop-harness", "alias loop-harness='bash -c'; loop-harness run 'rm -rf $LOOP_EVIDENCE_DIR/x'", RuleNever},
+		{"a loop-harness by path", "./loop-harness run 'rm -rf $LOOP_EVIDENCE_DIR/x'", RuleRmOutside},
+		{"eval before loop-harness", "eval x=1; loop-harness run 'rm -rf $LOOP_EVIDENCE_DIR/x'", RuleRmOutside},
+		// git's environment points it at another repository.
+		{"GIT_DIR", "GIT_DIR=" + other + "/.git git worktree add --detach .loop/scratch/m HEAD", RuleGitWorktree},
+		{"export GIT_WORK_TREE", "export GIT_WORK_TREE=" + other + "; git worktree add --detach .loop/scratch/m HEAD", RuleGitWorktree},
+		{"GIT_COMMON_DIR", "GIT_COMMON_DIR=" + other + "/.git git worktree remove .loop/scratch/m", RuleGitWorktree},
 
 		// Still refused: worktrees elsewhere, on a branch, or the runner's own commands.
 		{"worktree outside the run", "git worktree add --detach ../x HEAD", RuleGitWorktree},
