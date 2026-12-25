@@ -221,6 +221,17 @@ func TestReviewBriefIndependent(t *testing.T) {
 	if strings.Contains(b, "I made it perfect") || !strings.Contains(b, "your approval merges it") {
 		t.Fatalf("independent review brief:\n%s", b)
 	}
+	// It is a security review: the checklist, and needs_review only for the user's own decisions.
+	for _, w := range []string{"Independent security review", "**Authn/authz**", "IDOR", "**Secrets and tokens:**", "never in URLs",
+		"**Input from outside**", "QR codes", "**SSRF:**", "**Permissions added**", "app.json", "revert or mutation check",
+		"**Code you cannot run**", "`file:line`", "Do not set `security_review`", "Never set `needs_review` because a change is sensitive"} {
+		if !strings.Contains(b, w) {
+			t.Errorf("independent review brief lacks %q", w)
+		}
+	}
+	if strings.Contains(plain, "Independent security review") || !strings.Contains(plain, "`security_review: true` on an approval") {
+		t.Fatalf("plain review brief:\n%s", plain)
+	}
 }
 
 // On a Mac, an item that needs the emulator or a Mac is told not to boot the emulator in its own
@@ -292,7 +303,7 @@ func TestReviewBriefCapAndFix(t *testing.T) {
 			r := ri
 			r.ReviewerFix, r.ReviewerFixFrom, r.Independent = ReviewerFixFile, strings.Repeat("b", 40), true
 			return r
-		}(), "Independent review of a held change", "This head is the previous review"},
+		}(), "Independent security review of a held change", "This head is the previous review"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

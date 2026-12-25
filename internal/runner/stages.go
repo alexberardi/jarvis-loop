@@ -732,6 +732,7 @@ func (r *Runner) reportReview(ctx context.Context, ru *run, out outcome, raw []b
 			v = BounceUnfiled(v, unfiled)
 		}
 	}
+	v = RouteSecurityReview(v, ru.cfg.IndependentHoldReview, ru.independent)
 	if ru.carry != nil && v.Outcome == "approved" {
 		// The runner's own file (an agent's file of that name is replaced): the delta loopd decides on.
 		p := filepath.Join(ru.wt, ".loop", "evidence", ApprovalDeltaFile)
@@ -807,6 +808,9 @@ func (r *Runner) reportReview(ctx context.Context, ru *run, out outcome, raw []b
 		if v.NeedsReview {
 			fields["needs_review"] = "true"
 		}
+		if v.SecurityReview {
+			fields["security_review"], fields["security_why"] = "true", clip(oneLine(v.SecurityWhy), 300)
+		}
 		if ru.independent {
 			fields["independent"] = "true"
 		}
@@ -826,6 +830,22 @@ func (r *Runner) reportReview(ctx context.Context, ru *run, out outcome, raw []b
 		capBounce(fields, v, it)
 	}
 	r.advance(ctx, ru, v.Outcome, r.metrics(ru, out, fields), nil)
+}
+
+// RouteSecurityReview settles an approval's security_review against the runner's config
+// (docs/decisions/2026-12-25-security-review-approves-content-holds.md): with
+// independent_hold_review on, it goes to loopd, which sends the item to an independent review; off,
+// it holds for the user as needs_review; on an independent review it is dropped, since that review
+// is the security review.
+func RouteSecurityReview(v Result, independentOn, independent bool) Result {
+	if v.Outcome != "approved" || !v.SecurityReview {
+		return v
+	}
+	if independent || !independentOn || v.NeedsReview {
+		v.NeedsReview = v.NeedsReview || !independent
+		v.SecurityReview, v.SecurityWhy = false, ""
+	}
+	return v
 }
 
 // ReviewComment is the PR comment a review run posts: the verdict, the agent's review, and a
@@ -858,6 +878,13 @@ func ReviewComment(v Result, it Item, evidence []EvidenceFile, labels map[string
 	}
 	if v.Outcome == "approved" && v.NeedsReview {
 		b.WriteString("\n**Marked needs review:** the merge waits for the user's approval.\n")
+	}
+	if v.Outcome == "approved" && v.SecurityReview {
+		why := ""
+		if w := oneLine(v.SecurityWhy); w != "" {
+			why = " (" + w + ")"
+		}
+		b.WriteString("\n**Marked for a security review**" + why + ": an independent review checks it before the merge.\n")
 	}
 	fmt.Fprintf(&b, "\n---\n\nReviewed `%s` for loop item #%d by a jarvis-loop review agent, not the one that built it. This is a comment, not a GitHub approval.\n", it.HeadSHA, it.ID)
 	if len(evidence) > 0 {

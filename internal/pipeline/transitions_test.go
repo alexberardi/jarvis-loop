@@ -924,3 +924,90 @@ func TestIndependentReviewApprovesHold(t *testing.T) {
 		}
 	}
 }
+
+// TestSecurityReviewGoesToIndependentReview: a plain review's security_review (the runner sends it
+// only with independent_hold_review on) holds the item and sends it back to review, where the
+// independent review's approval merges it; needs_review still goes to the user
+// (docs/decisions/2026-12-25-security-review-approves-content-holds.md).
+func TestSecurityReviewGoesToIndependentReview(t *testing.T) {
+	for _, c := range []struct {
+		name      string
+		f         map[string]string
+		userAt    string // the user's approval, for this head
+		wantStage Stage
+		wantHold  string // "" not held
+	}{
+		{"security review: back to review, held for content", map[string]string{"security_review": "true", "security_why": "adds an authenticated /api route"},
+			"", Review, "content: adds an authenticated /api route"},
+		{"no why", map[string]string{"security_review": "true"}, "", Review, "content: marked for a security review"},
+		{"needs review wins: the user", map[string]string{"security_review": "true", "needs_review": "true"}, "", Land, "review: marked needs review"},
+		{"needs review alone: the user", map[string]string{"needs_review": "true"}, "", Land, "review: marked needs review"},
+		{"an independent review's own security_review is ignored", map[string]string{"security_review": "true", "independent": "true"}, "", Land, ""},
+		{"the user approved this head already", map[string]string{"security_review": "true"}, sha1, Land, ""},
+		{"false", map[string]string{"security_review": "false"}, "", Land, ""},
+	} {
+		it := item(Review)
+		if c.userAt != "" {
+			it.Approval = &Approval{By: "U1", HeadSHA: c.userAt, At: t0}
+		}
+		f := map[string]string{"summary": "ok", "head_sha": sha1}
+		for k, v := range c.f {
+			f[k] = v
+		}
+		tr, err := ApplyAdvance(it, Advance{Outcome: Approved, Fields: f, Agent: "reviewer"}, t0)
+		wantCode(t, err, "")
+		if tr.Item.Stage != c.wantStage || tr.Item.HoldReason != c.wantHold {
+			t.Fatalf("%s: stage %s hold %q", c.name, tr.Item.Stage, tr.Item.HoldReason)
+		}
+		if c.wantHold != "" && tr.Item.Risk != RiskHold {
+			t.Fatalf("%s: risk %q", c.name, tr.Item.Risk)
+		}
+		if c.userAt == "" && tr.Item.Approval != nil {
+			t.Fatalf("%s: approval recorded %+v", c.name, tr.Item.Approval)
+		}
+	}
+	if _, err := ApplyAdvance(item(Review), Advance{Outcome: Approved, Agent: "reviewer",
+		Fields: map[string]string{"summary": "ok", "head_sha": sha1, "security_review": "yes"}}, t0); err == nil {
+		t.Fatal("security_review: yes accepted")
+	}
+}
+
+// TestSecurityReviewThenIndependentApprovalMerges: the whole path in loopd. The plain review marks
+// security_review, the independent review of the same head approves, its approval is recorded for
+// that head and the merge gate takes it; an independent review that wants a person (needs_review:
+// a product question) records none, and land holds for the user.
+func TestSecurityReviewThenIndependentApprovalMerges(t *testing.T) {
+	for _, c := range []struct {
+		name        string
+		needsReview string
+		wantApprove bool
+	}{
+		{"independent approves", "", true},
+		{"independent asks the user a product question", "true", false},
+	} {
+		tr, err := ApplyAdvance(item(Review), Advance{Outcome: Approved, Agent: "reviewer-1",
+			Fields: map[string]string{"summary": "ok", "head_sha": sha1, "security_review": "true", "security_why": "stores a camera password"}}, t0)
+		wantCode(t, err, "")
+		if tr.Item.Stage != Review {
+			t.Fatalf("%s: first review → %s", c.name, tr.Item.Stage)
+		}
+		tr, err = ApplyAdvance(tr.Item, Advance{Outcome: Approved, Agent: "reviewer-2",
+			Fields: map[string]string{"summary": "secure", "head_sha": sha1, "independent": "true", "needs_review": c.needsReview}}, t0)
+		wantCode(t, err, "")
+		it := tr.Item
+		if it.Stage != Land || (it.Approval != nil) != c.wantApprove {
+			t.Fatalf("%s: stage %s approval %+v", c.name, it.Stage, it.Approval)
+		}
+		err = checkMerge(&it, sha1, nil)
+		if c.wantApprove {
+			if err != nil || it.Approval.By != "agent:reviewer-2" {
+				t.Fatalf("%s: merge gate %v, approval %+v", c.name, err, it.Approval)
+			}
+			if err := checkMerge(&it, sha2, nil); err == nil {
+				t.Fatalf("%s: merge gate lets another head through", c.name)
+			}
+		} else {
+			wantCode(t, err, CodeApprovalRequired)
+		}
+	}
+}

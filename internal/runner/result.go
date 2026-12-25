@@ -31,7 +31,12 @@ type Result struct {
 	NotVerified []string   `json:"not_verified,omitempty"`
 	Evidence    []Evidence `json:"evidence,omitempty"`
 	NeedsReview bool       `json:"needs_review,omitempty"`
-	Question    string     `json:"question,omitempty"`
+	// SecurityReview (a review's approval): a content risk (auth, tokens, secrets, permissions, new
+	// hosts, what a merge ships) for an independent security review, not the user; SecurityWhy is
+	// that risk in one line (docs/decisions/2026-12-25-security-review-approves-content-holds.md).
+	SecurityReview bool   `json:"security_review,omitempty"`
+	SecurityWhy    string `json:"security_why,omitempty"`
+	Question       string `json:"question,omitempty"`
 	// DecisionKind (review's bounce past the cap): what the question asks the user to decide
 	// (pipeline.DecisionKinds).
 	DecisionKind string `json:"decision_kind,omitempty"`
@@ -143,7 +148,7 @@ func BounceUnfiled(v Result, unfiled []AskStep) Result {
 	}
 	v.Outcome, v.Notes = "bounce", b.String()
 	v.Review = "**The runner turned this approval into a bounce:** steps of the ask are not done and not filed.\n\n" + strings.TrimSpace(v.Review)
-	v.NeedsReview, v.NeedsQA, v.Summary, v.NotVerified = false, false, "", nil
+	v.NeedsReview, v.SecurityReview, v.SecurityWhy, v.NeedsQA, v.Summary, v.NotVerified = false, false, "", false, "", nil
 	return v
 }
 
@@ -215,9 +220,9 @@ var outcomeFields = map[string][]string{
 	OutcomeRouted:      {"repo", "why"},
 	OutcomeWait:        {"on", "prs", "reason"},
 	"not_reproducible": {"summary", "notes", "evidence", "not_verified"},
-	"approved":         {"summary", "review", "head_sha", "evidence", "not_verified", "needs_review", "needs_qa", "ask_steps"},
+	"approved":         {"summary", "review", "head_sha", "evidence", "not_verified", "needs_review", "security_review", "security_why", "needs_qa", "ask_steps"},
 	"bounce":           {"notes", "review", "head_sha", "evidence", "ask_steps", "question", "decision_kind"},
-	OutcomeFixed:       {"summary", "review", "head_sha", "evidence", "not_verified", "needs_review", "needs_qa", "ask_steps", "new_files"},
+	OutcomeFixed:       {"summary", "review", "head_sha", "evidence", "not_verified", "needs_review", "security_review", "needs_qa", "ask_steps", "new_files"},
 	"verified":         {"summary", "evidence", "not_verified"},
 	"reopen":           {"summary", "failing_step", "evidence", "not_verified"},
 	"needs_user":       {"summary", "category", "reason", "evidence", "not_verified"},
@@ -635,6 +640,8 @@ func CheckReviewCap(r Result, c ReviewCheck) error {
 			return fmt.Errorf("the item is on the hold list: a review never fixes a held PR itself; approve it or bounce it")
 		case r.NeedsReview:
 			return fmt.Errorf("a change that needs a person's review is not fixed by review: approve with needs_review instead, or bounce")
+		case r.SecurityReview:
+			return fmt.Errorf("a change that needs a security review is not fixed by review: approve with security_review instead, or bounce")
 		}
 	}
 	if r.Outcome != "bounce" || c.Qwen || c.Bounces < pipeline.BounceCap {

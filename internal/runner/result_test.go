@@ -263,6 +263,8 @@ func TestValidateReview(t *testing.T) {
 	}{
 		{"approved", `{"outcome":"approved","summary":"Tests fail without the fix.","review":"**Approved.** Ran the check."}`, "", "**Approved.** Ran the check."},
 		{"approved, needs qa", `{"outcome":"approved","summary":"s","review":"r","needs_qa":true}`, "", "r"},
+		{"approved, security review", `{"outcome":"approved","summary":"s","review":"r","security_review":true,"security_why":"adds an authenticated route"}`, "", "r"},
+		{"security review on a bounce", `{"outcome":"bounce","notes":"n","security_review":true}`, `field "security_review"`, ""},
 		{"needs qa on a bounce", `{"outcome":"bounce","notes":"n","needs_qa":true}`, `field "needs_qa"`, ""},
 		{"approved for the head", `{"outcome":"approved","summary":"s","review":"r","head_sha":"` + headSHA + `"}`, "", "r"},
 		{"approved for another head", `{"outcome":"approved","summary":"s","review":"r","head_sha":"` + otherSHA + `"}`, "not the reviewed commit", ""},
@@ -369,6 +371,7 @@ func TestCheckReviewCap(t *testing.T) {
 		{"fix of a held item", fixed, ReviewCheck{Held: true}, "hold list"},
 		{"held bounce past the cap asks", asks, ReviewCheck{Held: true, Bounces: 2}, ""},
 		{"fix that needs a person", Result{Outcome: OutcomeFixed, NeedsReview: true}, ReviewCheck{}, "approve with needs_review"},
+		{"fix that needs a security review", Result{Outcome: OutcomeFixed, SecurityReview: true}, ReviewCheck{}, "approve with security_review"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -377,5 +380,38 @@ func TestCheckReviewCap(t *testing.T) {
 				t.Fatalf("err %v, want %q", err, c.err)
 			}
 		})
+	}
+}
+
+// TestRouteSecurityReview: a plain review's security_review goes to loopd only with
+// independent_hold_review on; off, it holds for the user as needs_review; an independent review's
+// own is dropped (it is the security review).
+func TestRouteSecurityReview(t *testing.T) {
+	sec := Result{Outcome: "approved", SecurityReview: true, SecurityWhy: "new /api route"}
+	both := sec
+	both.NeedsReview = true
+	for _, c := range []struct {
+		name                    string
+		v                       Result
+		on, independent         bool
+		wantSecurity, wantNeeds bool
+	}{
+		{"on: to the independent review", sec, true, false, true, false},
+		{"off: to the user", sec, false, false, false, true},
+		{"an independent review's own: dropped", sec, true, true, false, false},
+		{"needs review too: the user", both, true, false, false, true},
+		{"independent with a product question keeps it", both, true, true, false, true},
+		{"a bounce is untouched", Result{Outcome: "bounce", Notes: "n"}, true, false, false, false},
+	} {
+		got := RouteSecurityReview(c.v, c.on, c.independent)
+		if got.SecurityReview != c.wantSecurity || got.NeedsReview != c.wantNeeds {
+			t.Errorf("%s: security %v needs %v", c.name, got.SecurityReview, got.NeedsReview)
+		}
+		if !got.SecurityReview && got.SecurityWhy != "" {
+			t.Errorf("%s: why kept: %q", c.name, got.SecurityWhy)
+		}
+	}
+	if s := ReviewComment(sec, Item{ID: 1, HeadSHA: "abc"}, nil, nil, RunStats{}); !strings.Contains(s, "**Marked for a security review** (new /api route): an independent review") {
+		t.Fatalf("comment:\n%s", s)
 	}
 }

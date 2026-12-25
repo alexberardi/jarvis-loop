@@ -589,7 +589,11 @@ func ApplyAdvance(it Item, a Advance, now time.Time) (Transition, error) {
 			return Transition{}, err
 		}
 		nr, _ := needsReview(f) // checked by reviewApproves
-		if n := carryApproval(&it, f, nr, func(p []ChangedPath) []HoldMatch { return MatchHoldRules(a.HoldRules, ruleRepo, p) }); n != nil {
+		security, err := securityReview(it, f, nr)
+		if err != nil {
+			return Transition{}, err
+		}
+		if n := carryApproval(&it, f, nr || security != "", func(p []ChangedPath) []HoldMatch { return MatchHoldRules(a.HoldRules, ruleRepo, p) }); n != nil {
 			tr.Also = append(tr.Also, *n)
 		}
 		qa, err := f.needsQA()
@@ -607,6 +611,12 @@ func ApplyAdvance(it Item, a Advance, now time.Time) (Transition, error) {
 		it.NeedsQA = it.NeedsQA || qa
 		it.Summary = summary
 		it.Stage = Land
+		if security != "" {
+			// Held for the content risk; the next review of this head is the independent one.
+			raiseRisk(&it, []string{security})
+			it.Stage = Review
+			data["security_review_held"] = true
+		}
 	case Bounce:
 		notes, err := f.need("notes")
 		if err != nil {

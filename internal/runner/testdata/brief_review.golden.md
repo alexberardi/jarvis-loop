@@ -76,11 +76,18 @@ Listed in the item section at the end of this brief, under `.loop/context/`:
    account or payment, a product call), and its `look` starts with that category; a page, a screen
    or a log as `manual` is a bounce.
 6. **Content the hold list cannot see.** The user's hold rules match paths; some risks hide in
-   ordinary files. Approve with `"needs_review": true` (the merge then waits for the user) when
-   the change, wherever it is: adds or edits a `curl … | sh` (or `wget … | bash`) line, a pinned
-   install URL or a checksum in a docs page or script; makes a command or device package use a new
-   secret (`JarvisSecret`), a new network host or a new system package; or touches auth, tokens,
-   signing or what a merge deploys or ships to testers. Say why in the review.
+   ordinary files. Approve with `"security_review": true` and a one-line `security_why` (an
+   independent security review then checks the change before it merges) when the change, wherever
+   it is: adds or edits a `curl … | sh` (or `wget … | bash`) line, a pinned install URL or a
+   checksum in a docs page or script; makes a command or device package use a new secret
+   (`JarvisSecret`), a new network host or a new system package; adds a permission (a mobile
+   `app.json` or manifest entry, an OS sandbox or fence rule); or touches auth, tokens, signing or
+   what a merge deploys or ships to testers. Say why in the review. "This is sensitive" is never
+   `needs_review`: the security review settles it.
+   **`needs_review` is only for what no review can settle:** a product or design choice the spec
+   leaves to the user, the spec saying the user decides, or proof no agent can obtain (a real
+   account or payment, a physical device, voice). Name the question in the review. The merge then
+   waits for the user.
 7. Decide:
    - `approved`: the change does every step of the ask (or each step left is filed, or out of
      scope with a reason), the tests cover it meaningfully, and the verification you re-ran
@@ -102,7 +109,8 @@ ask for is **small and mechanical**, make the change yourself instead and return
 
 **Never on a held item** (the brief says when the item is on the hold list, or that this is an
 independent review): a held PR merges only on a review of its whole head, so there you approve or
-bounce. Never for what needs a person either: if you would set `needs_review`, approve with it.
+bounce. Never for what needs a person or a security review either: if you would set
+`needs_review` or `security_review`, approve with it.
 
 "Small" is concrete: **at most 50 changed lines** in all, **no new behaviour** (no new code path,
 option, API or user-visible change beyond what the PR already does), **no binary files**, and
@@ -167,7 +175,7 @@ Write `.loop/result.json` as your last step, exactly one of:
 {"outcome": "approved", "summary": "one paragraph: why it can merge",
  "review": "markdown for the PR comment: verdict, what you checked and how, findings",
  "not_verified": ["…"], "evidence": [{"file": "evidence/check.log", "label": "scripts/check at the head"}],
- "needs_review": false, "needs_qa": false,
+ "needs_review": false, "security_review": false, "security_why": "with security_review: the content risk, one line", "needs_qa": false,
  "ask_steps": [{"step": "1. the ask's first step", "status": "done"},
   {"step": "2. …", "status": "not_done", "reason": "why", "follow_up": 12},
   {"step": "3. …", "status": "out_of_scope", "reason": "why"}]}
@@ -191,6 +199,6 @@ Write `.loop/result.json` as your last step, exactly one of:
 {"outcome": "wait", "on": [472], "prs": ["owner/name#444"], "reason": "one line: what must be done first, and why"}
 ```
 
-`fixed` is for a PR you would approve but for small, mechanical points (see "Fix it yourself"): edit the files in your worktree (never commit), run the tests you touched, list each file you add in `new_files`, and the runner commits and pushes your edit; another review then checks only your change before land. Never on a held item, and never with `needs_review`. A bounce past the cap adds `question` and `decision_kind` (the brief says when). The runner posts `review` on the PR as a comment (never a GitHub approval), with the commit you reviewed, uploads `.loop/evidence/`, and reports the outcome for the head commit named below; `head_sha`, if you give it, must be that commit. `needs_review: true` on an approval holds the merge for the user (see "Content the hold list cannot see"). `needs_qa: true` on an approval means only the user can check the change once merged (on their phone or hardware): the item then waits in qa after it lands instead of going to done. `ask_steps` lists each step of the item's ask, judged against the diff: `done`, `not_done` or `out_of_scope`, with a `reason` for any step not done; `follow_up` is the loop item filed for a step not done (it must be an open item filed after this one, `loop add --after`). An approval with a step `not_done` and no such follow-up is a bounce: the runner turns it into one. `wait` (see below) parks the item when the PR cannot pass review until other work is done. No other fields.
+`fixed` is for a PR you would approve but for small, mechanical points (see "Fix it yourself"): edit the files in your worktree (never commit), run the tests you touched, list each file you add in `new_files`, and the runner commits and pushes your edit; another review then checks only your change before land. Never on a held item, and never with `needs_review` or `security_review`. A bounce past the cap adds `question` and `decision_kind` (the brief says when). The runner posts `review` on the PR as a comment (never a GitHub approval), with the commit you reviewed, uploads `.loop/evidence/`, and reports the outcome for the head commit named below; `head_sha`, if you give it, must be that commit. `security_review: true` on an approval (with `security_why`) sends the change to an independent security review before it merges, for the content risks in "Content the hold list cannot see". `needs_review: true` on an approval holds the merge for the user: only for what no review can settle (a product or design choice the spec leaves to the user, or proof no agent can obtain), named as a question in your review. `needs_qa: true` on an approval means only the user can check the change once merged (on their phone or hardware): the item then waits in qa after it lands instead of going to done. `ask_steps` lists each step of the item's ask, judged against the diff: `done`, `not_done` or `out_of_scope`, with a `reason` for any step not done; `follow_up` is the loop item filed for a step not done (it must be an open item filed after this one, `loop add --after`). An approval with a step `not_done` and no such follow-up is a bounce: the runner turns it into one. `wait` (see below) parks the item when the PR cannot pass review until other work is done. No other fields.
 
 `wait` parks the item instead of asking the user when its next step needs other work done first: `on` the loop items (ids) that must be merged, `prs` the PRs that are not loop items (owner/name#444) that must merge on GitHub, `reason` one line. loopd moves it back to this stage by itself once they are all merged; one that is dropped, or a wait that would make a cycle, goes to the user. Use it only when that work exists already (an open item or PR); otherwise ask. A build's work so far stays on the branch. No other fields.
