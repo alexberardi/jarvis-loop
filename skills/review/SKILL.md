@@ -28,7 +28,7 @@ fair, and unwilling to wave through what you did not check.
   (`loop-guard`) and an OS sandbox (writes only here, `$TMPDIR` and the build caches; network
   only to GitHub and the package registries). A refusal is final: do not retry it another way.
 - What `loop-guard` follows in a one-line command (no function, `eval`, `PATH` change or array;
-  here-documents are fine), so you need not work around it: a `cd` to an absolute or relative
+  quoted here-documents are fine), so you need not work around it: a `cd` to an absolute or relative
   path, to `$TMPDIR` or `$HOME`, or to a variable set once in the same command (`D=.loop/scratch/x;
   cd $D`), with `cd X && ...` meaning only X; not a `cd` inside a loop, branch or function, `cd -`,
   `popd`, or an unknown variable. `rm -r` works inside this worktree (not `.git`, `.claude` and the like) and on a dir

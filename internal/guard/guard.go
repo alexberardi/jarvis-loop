@@ -495,7 +495,12 @@ func (c *Config) checkScript(script string, from *shellState, target string, dep
 	}
 	kw := 0
 	st.dirs = st.all
-	for _, sg := range sc.segs {
+	for si, sg := range sc.segs {
+		for _, b := range sg.bodies {
+			if !b.quoted && (strings.Contains(b.text, "$(") || strings.Contains(b.text, "`")) {
+				return deny(RuleUnparseable, target, "an unquoted here-document runs the $( ) and backquotes in its body, which the guard does not follow; quote the delimiter (<<'EOF') so the body is plain text, or write the file with the Write tool")
+			}
+		}
 		st.next(sg)
 		opens, closes := nesting(sg.words)
 		c.assign(sg, kw+opens, sc.subs, st)
@@ -531,15 +536,45 @@ func (c *Config) checkScript(script string, from *shellState, target string, dep
 		}
 		switch name {
 		case "bash", "sh", "zsh", "dash", "ksh":
-			for i := 1; i+1 < len(argv); i++ {
-				if strings.HasPrefix(argv[i], "-") && strings.Contains(argv[i], "c") && !strings.HasPrefix(argv[i], "--") {
+			script, file := false, false
+			for i := 1; i < len(argv); i++ {
+				if strings.HasPrefix(argv[i], "-") && strings.Contains(argv[i], "c") && !strings.HasPrefix(argv[i], "--") && i+1 < len(argv) {
+					if strings.Contains(rawArgv[i+1], "\x00") {
+						return deny(RuleUnparseable, target, name+" -c with a substitution in its script runs text the guard cannot see; write the script out and run that file, or split the call")
+					}
 					if d := c.checkScript(argv[i+1], child(false), target, depth+1); d.Deny {
 						return d
 					}
+					script = true
 					break
+				}
+				file = file || !strings.HasPrefix(argv[i], "-")
+			}
+			if script || file {
+				break
+			}
+			// The shell reads its script from stdin: a here-document is checked as that script; a
+			// pipe is too when the command before it is a cat of a here-document, otherwise refused.
+			bodies := sg.bodies
+			if len(bodies) == 0 && sg.sep == "|" && si > 0 {
+				if prev := sc.segs[si-1]; len(prev.words) > 0 && prev.words[0] == "cat" {
+					bodies = prev.bodies
+				}
+				if len(bodies) == 0 {
+					return deny(RuleUnparseable, target, "a shell reading its script from a pipe runs text the guard cannot see; write the script to a file in .loop/scratch and run that file")
+				}
+			}
+			for _, b := range bodies {
+				if d := c.checkScript(b.text, child(false), target, depth+1); d.Deny {
+					return d
 				}
 			}
 		case "eval":
+			for _, w := range rawArgv[1:] {
+				if strings.Contains(w, "\x00") {
+					return deny(RuleUnparseable, target, "eval of a substitution runs text the guard cannot see; run the commands directly")
+				}
+			}
 			if d := c.checkScript(strings.Join(argv[1:], " "), child(false), target, depth+1); d.Deny {
 				return d
 			}
@@ -548,6 +583,15 @@ func (c *Config) checkScript(script string, from *shellState, target string, dep
 			st.moved = true
 		case "trap":
 			if len(argv) > 2 {
+				body, err := parseScript(argv[1])
+				writes := err != nil || hasCd(body)
+				for _, b := range body.segs {
+					w := stripWrappers(b.words)
+					writes = writes || len(b.writes) > 0 || len(w) > 0 && slices.Contains([]string{"rm", "rmdir", "unlink", "shred", "mv", "cp", "tee", "ln", "find", "git"}, filepath.Base(unmark(w[0])))
+				}
+				if writes {
+					return deny(RuleUnparseable, target, "a trap that changes directory or writes runs at a time the guard cannot place; do the cleanup as a plain command at the end of the call")
+				}
 				later = append(later, argv[1])
 			}
 		case "loop-harness":

@@ -27,7 +27,7 @@ check every item, the proof's `manual` looks included, and only what an agent ca
   (`emulator-5554`), `~/.config/jarvis-harness/`, `~/.config/jarvis-loop/`, or processes you did
   not start. A refusal by the guard or the sandbox is final: do not retry it another way.
 - What `loop-guard` follows in a one-line command (no function, `eval`, `PATH` change or array;
-  here-documents are fine), so you need not work around it: a `cd` to an absolute or relative
+  quoted here-documents are fine), so you need not work around it: a `cd` to an absolute or relative
   path, to `$TMPDIR` or `$HOME`, or to a variable set once in the same command (`D=.loop/scratch/x;
   cd $D`), with `cd X && ...` meaning only X; not a `cd` inside a loop, branch or function, `cd -`,
   `popd`, or an unknown variable. `rm -r` works inside this worktree (not `.git`, `.claude` and the like) and on a dir

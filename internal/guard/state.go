@@ -78,12 +78,28 @@ func simple(raw string, sc script) bool {
 			return false
 		}
 	}
-	for _, tok := range nameRe.FindAllString(r, -1) {
-		if slices.Contains(unsimpleNames, tok) {
-			return false
+	// Bash removes quotes and backslashes before it reads a name (export P"ATH"=x, ha''sh): look at
+	// the text without them, and at the parsed words.
+	for _, t := range []string{dequote(r)} {
+		for _, tok := range nameRe.FindAllString(t, -1) {
+			if slices.Contains(unsimpleNames, tok) {
+				return false
+			}
 		}
 	}
 	for i, sg := range sc.segs {
+		for _, w := range sg.words {
+			for _, tok := range nameRe.FindAllString(unmark(w), -1) {
+				if slices.Contains(unsimpleNames, tok) {
+					return false
+				}
+			}
+		}
+		for _, b := range sg.bodies {
+			if !b.quoted && strings.ContainsAny(b.text, "`") || !b.quoted && strings.Contains(b.text, "$(") {
+				return false // an unquoted here-document runs its substitutions
+			}
+		}
 		if sg.end == "(" && i+1 < len(sc.segs) && sc.segs[i+1].sep == ")" {
 			return false // a function definition
 		}
@@ -105,8 +121,28 @@ func simple(raw string, sc script) bool {
 			continue
 		}
 		switch filepath.Base(unmark(argv[0])) {
-		case "alias", "eval", "source", ".", "exec":
+		case "alias", "eval", "source", ".", "exec", "trap", "shopt",
+			// builtins that set a variable by a name the guard would have to read (declare -n,
+			// printf -v, read): only a plain `export NAME=value` stays.
+			"declare", "typeset", "readonly", "local", "read", "mapfile", "readarray", "getopts":
 			return false
+		case "set":
+			if !safeSet(argv[1:]) {
+				return false // set -o posix, shell options, positional parameters
+			}
+		case "printf":
+			for _, a := range argv[1:] {
+				if strings.HasPrefix(a, "-v") {
+					return false
+				}
+			}
+		case "export":
+			for _, a := range argv[1:] {
+				name, _, _ := strings.Cut(a, "=")
+				if nameRe.FindString(name) != name || name == "" {
+					return false // an option, or a name that is not plain
+				}
+			}
 		case "cd", "pushd", "popd":
 			for _, p := range prefix {
 				if !slices.Contains(kwOther, p) && !slices.Contains(kwOpen, p) && !slices.Contains(kwClose, p) && p != "builtin" && p != "command" {
@@ -124,6 +160,26 @@ func simple(raw string, sc script) bool {
 
 var nameRe = regexp.MustCompile(`[A-Za-z_][A-Za-z0-9_]*`)
 
+// safeSet allows only the set options that cannot change a path: -e, -u, -x, -v and -o pipefail
+// (and their + forms), as in set -euo pipefail.
+func safeSet(args []string) bool {
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if len(a) < 2 || (a[0] != '-' && a[0] != '+') || strings.Trim(a[1:], "euxvo") != "" {
+			return false
+		}
+		if strings.Contains(a, "o") {
+			if i++; i >= len(args) || !slices.Contains([]string{"pipefail", "errexit", "nounset", "xtrace"}, args[i]) || strings.Count(a, "o") > 1 {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// dequote drops quotes and backslashes, as bash does before it reads a name.
+func dequote(s string) string { return strings.NewReplacer("'", "", "\"", "", "\\", "").Replace(s) }
+
 // newScope reads a script's raw text and parsed commands.
 func newScope(raw string, sc script, parent *scope) scope {
 	s := scope{spelled: map[string]int{}}
@@ -134,6 +190,7 @@ func newScope(raw string, sc script, parent *scope) scope {
 		s.noExpand, s.harness, s.strict = parent.noExpand, parent.harness, parent.strict
 	}
 	s.strict = s.strict || !simple(raw, sc)
+	raw = dequote(raw) // export "D"=/ and D''=/ assign D too
 	for _, m := range nameRe.FindAllStringIndex(raw, -1) {
 		i, j := m[0], m[1]
 		if i > 0 {

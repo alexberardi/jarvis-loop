@@ -91,6 +91,9 @@ func parseScript(s string) (script, error) {
 	if strings.IndexByte(s, 0) >= 0 {
 		return sc, errors.New("a NUL byte")
 	}
+	if strings.Contains(s, "((") && strings.Contains(s, "<<") {
+		return sc, errors.New("<< next to (( arithmetic") // a shift there, not a here-document
+	}
 	var (
 		subs     []string
 		words    []string
@@ -301,6 +304,7 @@ func parseScript(s string) (script, error) {
 			// Take the bodies of here-documents opened on the line just ended: they are not words.
 			for k, delim := range heredoc {
 				var text strings.Builder
+				closed := false
 				for {
 					j := strings.IndexByte(s[i+1:], '\n')
 					line := s[i+1:]
@@ -312,13 +316,18 @@ func parseScript(s string) (script, error) {
 					}
 					if j < 0 {
 						i = len(s)
+						closed = line == delim
 						break
 					}
 					i += j + 1
 					if line == delim {
+						closed = true
 						break
 					}
 					text.WriteString(line + "\n")
+				}
+				if !closed {
+					return sc, errors.New("a here-document without its closing " + delim)
 				}
 				sg := &sc.segs[hdSeg[k]]
 				sg.bodies = append(sg.bodies, heredocBody{text: text.String(), quoted: hdQuote[k]})
@@ -372,6 +381,9 @@ func parseScript(s string) (script, error) {
 				delim := strings.NewReplacer("'", "", "\"", "", "\\", "").Replace(s[i:j])
 				if delim == "" {
 					return sc, errors.New("here-document without a delimiter")
+				}
+				if strings.ContainsAny(s[i:j], "$`") {
+					return sc, errors.New("a here-document delimiter with $ or a backquote") // <<$'EOF' ends at EOF in bash
 				}
 				heredoc = append(heredoc, delim)
 				hdStrip = append(hdStrip, strip)

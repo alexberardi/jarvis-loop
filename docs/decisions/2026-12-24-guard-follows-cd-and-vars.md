@@ -26,9 +26,16 @@ a `$(mktemp -d)` dir, detached worktrees in the run's area, and kill of the run'
   - a line break between commands (a trailing one, and the break that starts a here-document body
     after a plain command, are fine; an opener line ending in `||`, `&&`, `|` or `(` is not), a
     backslash continuation, `|&`;
-  - a function definition, `function`, `alias`, `eval`, `source`/`.`, `exec`;
+  - a function definition, `function`, `alias`, `eval`, `source`/`.`, `exec`, `trap`, `shopt`;
+  - builtins that set a variable by a name the guard would have to read: `declare`, `typeset`,
+    `readonly`, `local`, `read`, `mapfile`/`readarray`, `getopts`, `printf -v`, and `export` with an
+    option or a name that is not a plain identifier (plain `export NAME=value` passes);
+  - `set` with anything but `-e`, `-u`, `-x`, `-v` and `-o pipefail` (and their `+` forms), so
+    `set -euo pipefail` passes and `set -o posix` or `set -- …` does not;
   - the names `PATH`, `IFS`, `CDPATH`, `hash`, `enable` anywhere (they change which program a name
-    runs or how words split);
+    runs or how words split), read on the text with `'`, `"` and `\` removed and on the parsed words,
+    as bash does for names (`export P"ATH"=…`, `ha''sh`);
+  - an unquoted here-document whose body holds `$(` or a backquote;
   - an array assignment `X=(`, ANSI-C quoting `$'…'`;
   - `command`/`builtin` with options, anything but `builtin`/`command` (`env`, `nohup`, an
     assignment) before a cd, a cd with more than one word or with an option (bare `cd -` and `popd`
@@ -107,6 +114,13 @@ a `$(mktemp -d)` dir, detached worktrees in the run's area, and kill of the run'
   (paths from input); `git clean -x`/`-X` is refused (it deletes the ignored `.loop/`); `mv` of a
   protected path is refused. `command -p cd` / `command -- cd` are read as cd (the flags used to hide
   it). A write target in `$'…'` is refused on any reading.
+- **Code the guard cannot place is refused** (round 3; also on main): a `trap` whose body changes
+  directory or writes (it runs at a time the guard cannot place); an unquoted here-document whose
+  body holds `$(` or a backquote (they run; quote the delimiter); a here-document without its closing
+  delimiter, or with `$` or a backquote in the delimiter (`<<$'EOF'` ends at `EOF` in bash); `<<` in a
+  command with `((` (a shift there, not a here-document); `eval` or `bash -c` of a substitution. A
+  shell reading its script from stdin (`bash <<'EOF'`, `cat <<'EOF' | sh`) has the here-document
+  checked as a script; any other pipe into a shell is refused.
 
 ## Evidence
 
