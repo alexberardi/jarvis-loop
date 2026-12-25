@@ -150,28 +150,31 @@ func errf(code, format string, args ...any) *Error {
 
 // Item is one unit of work.
 type Item struct {
-	ID           int64     `json:"id"`
-	Title        string    `json:"title"`
-	Ask          string    `json:"ask"`
-	Repo         string    `json:"repo"`
-	Source       string    `json:"source"`
-	Priority     string    `json:"priority"`
-	Stage        Stage     `json:"stage"`
-	ReturnStage  Stage     `json:"return_stage,omitempty"`
-	Question     string    `json:"question,omitempty"`
-	Area         string    `json:"area,omitempty"`
-	Size         string    `json:"size,omitempty"`
-	Risk         string    `json:"risk"`
-	HoldReason   string    `json:"hold_reason,omitempty"`
-	Resources    []string  `json:"resources"`
-	BounceCount  int       `json:"bounce_count"`
-	PR           int       `json:"pr,omitempty"`
-	Branch       string    `json:"branch,omitempty"`
-	HeadSHA      string    `json:"head_sha,omitempty"`
-	BuilderAgent string    `json:"builder_agent,omitempty"`
-	MergeSHA     string    `json:"merge_sha,omitempty"`
-	Summary      string    `json:"summary,omitempty"`
-	Approval     *Approval `json:"approval,omitempty"`
+	ID           int64    `json:"id"`
+	Title        string   `json:"title"`
+	Ask          string   `json:"ask"`
+	Repo         string   `json:"repo"`
+	Source       string   `json:"source"`
+	Priority     string   `json:"priority"`
+	Stage        Stage    `json:"stage"`
+	ReturnStage  Stage    `json:"return_stage,omitempty"`
+	Question     string   `json:"question,omitempty"`
+	Area         string   `json:"area,omitempty"`
+	Size         string   `json:"size,omitempty"`
+	Risk         string   `json:"risk"`
+	HoldReason   string   `json:"hold_reason,omitempty"`
+	Resources    []string `json:"resources"`
+	BounceCount  int      `json:"bounce_count"`
+	PR           int      `json:"pr,omitempty"`
+	Branch       string   `json:"branch,omitempty"`
+	HeadSHA      string   `json:"head_sha,omitempty"`
+	BuilderAgent string   `json:"builder_agent,omitempty"`
+	// SecurityAgent is the agent whose review set security_review: the independent review of the
+	// content hold must be another agent's (claim skips it, loopd refuses its approval).
+	SecurityAgent string    `json:"security_agent,omitempty"`
+	MergeSHA      string    `json:"merge_sha,omitempty"`
+	Summary       string    `json:"summary,omitempty"`
+	Approval      *Approval `json:"approval,omitempty"`
 	// Trust is verify's refusal of a trusted-file change and the approver's OK for it (trust.go).
 	Trust *Trust `json:"trust,omitempty"`
 	// NeedsQA: once merged, the item waits in qa for the user's check instead of going to done.
@@ -610,7 +613,12 @@ func ApplyAdvance(it Item, a Advance, now time.Time) (Transition, error) {
 		// A held item's independent review (the runner left out the builder's summary and PR
 		// body) approves the merge in the user's place, unless the reviewer itself wants a person
 		// (docs/decisions/2026-12-22-independent-review-approves-holds.md).
-		if strings.TrimSpace(a.Fields["independent"]) == "true" && it.Risk == RiskHold && !nr &&
+		independent := strings.TrimSpace(a.Fields["independent"]) == "true"
+		if independent && a.Agent != "" && a.Agent == it.SecurityAgent {
+			// Agent ids are per claim, so another claim (another agent) can always take it.
+			return Transition{}, errf(CodeSameAgent, "the agent that asked for the security review cannot be that review")
+		}
+		if independent && it.Risk == RiskHold && !nr &&
 			(it.Approval == nil || it.Approval.HeadSHA != it.HeadSHA) {
 			it.Approval = &Approval{By: "agent:" + a.Agent, Words: "independent review approved", HeadSHA: it.HeadSHA, At: now}
 			data["independent_approval"] = true
@@ -621,6 +629,7 @@ func ApplyAdvance(it Item, a Advance, now time.Time) (Transition, error) {
 		if security != "" {
 			// Held for the content risk; the next review of this head is the independent one.
 			raiseRisk(&it, []string{security})
+			it.SecurityAgent = a.Agent
 			it.Stage = Review
 			data["security_review_held"] = true
 		}

@@ -360,11 +360,12 @@ func (r *Runner) prepareReview(ctx context.Context, ru *run, info *RunInfo) erro
 			fmt.Sprintf("what changed since the user approved `%s` (loopd carries the approval to this head only if it is merges of %s alone)", short7(it.Approval.HeadSHA), ru.repo.Base),
 			ApprovalDeltaDoc(*ru.carry, it.Approval.By, ru.repo.Base))
 	}
-	if it.BounceCount > 0 {
-		r.reviewContext(ctx, ru, info, filepath.Join(".loop", "context", "previous-reviews.md"), "")
-	}
 	if !ru.independent {
-		// An independent review judges the whole head, never only a review's fix.
+		// An independent review judges the whole head on its own: no earlier review's notes, and
+		// never only a review's fix.
+		if it.BounceCount > 0 {
+			r.reviewContext(ctx, ru, info, filepath.Join(".loop", "context", "previous-reviews.md"), "")
+		}
 		r.reviewerFixContext(ctx, ru, info)
 	}
 	r.answersContext(ctx, ru, info, filepath.Join(".loop", "context", "answers.md"))

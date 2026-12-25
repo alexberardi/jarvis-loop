@@ -281,6 +281,30 @@ func TestTriageDuplicate(t *testing.T) {
 	}
 }
 
+// An independent security review (#181) sees the build's evidence but none of the flagging review's,
+// and keeps the one-line security_why in its hold reason.
+func TestIndependentReviewLeavesOutReviewEvidence(t *testing.T) {
+	g := newRig(t, fakeclaude.Good)
+	g.r.Cfg.IndependentHoldReview = true
+	id := g.toReview("Add a feature")
+	g.stages(StageReview)
+	g.script(id, StageReview, fakeclaude.ApproveSecurity, "")
+	g.runOnce()
+	if d := g.item(id); d.Item.Stage != pipeline.Review || d.Item.HoldReason != "content: adds an authenticated route" {
+		t.Fatalf("flag: %s %q; log:\n%s", d.Item.Stage, d.Item.HoldReason, g.logs.String())
+	}
+	g.script(id, StageReview, fakeclaude.ApproveSecurity, "")
+	g.runOnce()
+	if d := g.item(id); d.Item.Stage != pipeline.Land || d.Item.Approval == nil {
+		t.Fatalf("independent: %s %+v; log:\n%s", d.Item.Stage, d.Item.Approval, g.logs.String())
+	}
+	brief := g.read(filepath.Join(g.lastRun(id, StageReview), "brief.md"))
+	if !strings.Contains(brief, "Independent security review") || !strings.Contains(brief, "content: adds an authenticated route") ||
+		!strings.Contains(brief, "1-repro.txt") || strings.Contains(brief, "review-check") {
+		t.Fatalf("brief:\n%s", brief[strings.Index(brief, ItemHeading):])
+	}
+}
+
 // The review agent holds content a path rule cannot see: approved with needs_review reaches loopd
 // as a hold (the merge waits for the user), and the PR comment says so.
 func TestReviewNeedsReviewHolds(t *testing.T) {

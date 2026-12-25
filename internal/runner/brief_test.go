@@ -229,7 +229,8 @@ func TestReviewBriefIndependent(t *testing.T) {
 			t.Errorf("independent review brief lacks %q", w)
 		}
 	}
-	if strings.Contains(plain, "Independent security review") || !strings.Contains(plain, "`security_review: true` on an approval") {
+	if strings.Contains(plain, "Independent security review") || !strings.Contains(plain, "`security_review: true` on an approval") ||
+		!strings.Contains(plain, "`independent_hold_review` off it holds the merge for the user") {
 		t.Fatalf("plain review brief:\n%s", plain)
 	}
 }

@@ -478,7 +478,7 @@ func choose(c Control, items []Item, deps map[int64]Stage, live []LiveLease, req
 			continue
 		}
 		// 5. Review independence.
-		if it.Stage == Review && it.BuilderAgent != "" && it.BuilderAgent == req.Agent {
+		if it.Stage == Review && req.Agent != "" && (it.BuilderAgent == req.Agent || it.SecurityAgent == req.Agent) {
 			continue
 		}
 		if best == nil || before(*it, *best) {

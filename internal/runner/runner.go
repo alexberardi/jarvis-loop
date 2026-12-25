@@ -2075,9 +2075,21 @@ func (r *Runner) runStats(ru *run, out outcome) RunStats {
 // directory under the working directory) for the agent to read. A failure is reported in the
 // brief, not fatal.
 func (r *Runner) fetchEvidence(ctx context.Context, ru *run, rel string) ([]TriageFile, string) {
-	evs, err := r.Client.Evidence(ctx, ru.item.ID)
+	d, err := r.Client.Detail(ctx, ru.item.ID)
 	if err != nil {
 		return nil, err.Error()
+	}
+	evs := d.Evidence
+	if ru.independent {
+		// An independent review sees none of an earlier review's evidence (#181): only its
+		// one-line security_why, in the hold reason.
+		review := map[string]bool{}
+		for _, e := range d.Events {
+			if l, _ := e.Data["lease"].(string); e.Kind == "claimed" && e.From == StageReview && l != "" {
+				review[l] = true
+			}
+		}
+		evs = slices.DeleteFunc(slices.Clone(evs), func(e EvidenceInfo) bool { return review[e.LeaseID] })
 	}
 	if len(evs) == 0 {
 		return nil, ""

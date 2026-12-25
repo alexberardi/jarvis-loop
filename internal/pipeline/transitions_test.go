@@ -962,11 +962,10 @@ func TestSecurityReviewGoesToIndependentReview(t *testing.T) {
 	}{
 		{"security review: back to review, held for content", map[string]string{"security_review": "true", "security_why": "adds an authenticated /api route"},
 			"", Review, "content: adds an authenticated /api route"},
-		{"no why", map[string]string{"security_review": "true"}, "", Review, "content: marked for a security review"},
-		{"needs review wins: the user", map[string]string{"security_review": "true", "needs_review": "true"}, "", Land, "review: marked needs review"},
+		{"needs review wins: the user", map[string]string{"security_review": "true", "security_why": "x", "needs_review": "true"}, "", Land, "review: marked needs review"},
 		{"needs review alone: the user", map[string]string{"needs_review": "true"}, "", Land, "review: marked needs review"},
-		{"an independent review's own security_review is ignored", map[string]string{"security_review": "true", "independent": "true"}, "", Land, ""},
-		{"the user approved this head already", map[string]string{"security_review": "true"}, sha1, Land, ""},
+		{"an independent review's own security_review is ignored", map[string]string{"security_review": "true", "security_why": "x", "independent": "true"}, "", Land, ""},
+		{"the user approved this head already", map[string]string{"security_review": "true", "security_why": "x"}, sha1, Land, ""},
 		{"false", map[string]string{"security_review": "false"}, "", Land, ""},
 	} {
 		it := item(Review)
@@ -993,6 +992,63 @@ func TestSecurityReviewGoesToIndependentReview(t *testing.T) {
 		Fields: map[string]string{"summary": "ok", "head_sha": sha1, "security_review": "yes"}}, t0); err == nil {
 		t.Fatal("security_review: yes accepted")
 	}
+	for _, why := range []string{"", "  "} {
+		_, err := ApplyAdvance(item(Review), Advance{Outcome: Approved, Agent: "reviewer",
+			Fields: map[string]string{"summary": "ok", "head_sha": sha1, "security_review": "true", "security_why": why}}, t0)
+		wantCode(t, err, CodeInvalidField)
+	}
+}
+
+// TestSecurityReviewBypassProbes (#181): the ways past the content hold that the review of #226
+// probed by hand. The flag is on sha1, made by agent r1.
+func TestSecurityReviewBypassProbes(t *testing.T) {
+	flagged := func(t *testing.T) Item {
+		t.Helper()
+		tr, err := ApplyAdvance(item(Review), Advance{Outcome: Approved, Agent: "r1",
+			Fields: map[string]string{"summary": "ok", "head_sha": sha1, "security_review": "true", "security_why": "stores a camera password"}}, t0)
+		wantCode(t, err, "")
+		if tr.Item.SecurityAgent != "r1" || tr.Item.Stage != Review {
+			t.Fatalf("flag: stage %s security agent %q", tr.Item.Stage, tr.Item.SecurityAgent)
+		}
+		return tr.Item
+	}
+	t.Run("an approval for another head is refused", func(t *testing.T) {
+		_, err := ApplyAdvance(flagged(t), Advance{Outcome: Approved, Agent: "r2",
+			Fields: map[string]string{"summary": "ok", "head_sha": sha2, "independent": "true"}}, t0)
+		wantCode(t, err, CodeSHAMismatch)
+	})
+	t.Run("a plain approval is stopped at the merge gate", func(t *testing.T) {
+		tr, err := ApplyAdvance(flagged(t), Advance{Outcome: Approved, Agent: "r2",
+			Fields: map[string]string{"summary": "ok", "head_sha": sha1}}, t0)
+		wantCode(t, err, "")
+		it := tr.Item
+		if it.Stage != Land || it.Approval != nil {
+			t.Fatalf("stage %s approval %+v", it.Stage, it.Approval)
+		}
+		wantCode(t, checkMerge(&it, sha1, nil), CodeApprovalRequired)
+	})
+	t.Run("the flagging agent cannot be the independent review", func(t *testing.T) {
+		_, err := ApplyAdvance(flagged(t), Advance{Outcome: Approved, Agent: "r1",
+			Fields: map[string]string{"summary": "ok", "head_sha": sha1, "independent": "true"}}, t0)
+		wantCode(t, err, CodeSameAgent)
+		tr, err := ApplyAdvance(flagged(t), Advance{Outcome: Approved, Agent: "r2",
+			Fields: map[string]string{"summary": "ok", "head_sha": sha1, "independent": "true"}}, t0)
+		wantCode(t, err, "")
+		if tr.Item.Approval == nil || tr.Item.Approval.By != "agent:r2" {
+			t.Fatalf("approval %+v", tr.Item.Approval)
+		}
+	})
+	t.Run("a second flag on a held item does not send it back to review", func(t *testing.T) {
+		// A plain review of a held item (the user approved an older head): the flag holds nothing more.
+		it := flagged(t)
+		tr, err := ApplyAdvance(it, Advance{Outcome: Approved, Agent: "r2",
+			Fields: map[string]string{"summary": "ok", "head_sha": sha1, "security_review": "true", "security_why": "again"}}, t0)
+		wantCode(t, err, "")
+		if tr.Item.Stage != Land || tr.Item.HoldReason != it.HoldReason || tr.Item.SecurityAgent != "r1" {
+			t.Fatalf("stage %s hold %q security agent %q", tr.Item.Stage, tr.Item.HoldReason, tr.Item.SecurityAgent)
+		}
+		wantCode(t, checkMerge(&tr.Item, sha1, nil), CodeApprovalRequired)
+	})
 }
 
 // TestSecurityReviewThenIndependentApprovalMerges: the whole path in loopd. The plain review marks

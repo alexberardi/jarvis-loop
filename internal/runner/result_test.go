@@ -264,6 +264,7 @@ func TestValidateReview(t *testing.T) {
 		{"approved", `{"outcome":"approved","summary":"Tests fail without the fix.","review":"**Approved.** Ran the check."}`, "", "**Approved.** Ran the check."},
 		{"approved, needs qa", `{"outcome":"approved","summary":"s","review":"r","needs_qa":true}`, "", "r"},
 		{"approved, security review", `{"outcome":"approved","summary":"s","review":"r","security_review":true,"security_why":"adds an authenticated route"}`, "", "r"},
+		{"security review with no why", `{"outcome":"approved","summary":"s","review":"r","security_review":true,"security_why":" "}`, "security_why is required", ""},
 		{"security review on a bounce", `{"outcome":"bounce","notes":"n","security_review":true}`, `field "security_review"`, ""},
 		{"needs qa on a bounce", `{"outcome":"bounce","notes":"n","needs_qa":true}`, `field "needs_qa"`, ""},
 		{"approved for the head", `{"outcome":"approved","summary":"s","review":"r","head_sha":"` + headSHA + `"}`, "", "r"},

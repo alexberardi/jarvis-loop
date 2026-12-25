@@ -580,6 +580,9 @@ func ValidateReview(raw []byte, head string) (Result, error) {
 		if !textOK(r.Review, MaxReview) {
 			return r, fmt.Errorf("review (the PR comment) is required (at most %d characters)", MaxReview)
 		}
+		if r.SecurityReview && strings.TrimSpace(r.SecurityWhy) == "" {
+			return r, fmt.Errorf("security_why is required with security_review: the content risk, one line")
+		}
 	case OutcomeFixed:
 		if !oneLineOK(r.Summary, MaxFixSubject) {
 			return r, fmt.Errorf("summary is required: one line, the fix's commit subject (at most %d characters)", MaxFixSubject)
