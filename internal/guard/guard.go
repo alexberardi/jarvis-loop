@@ -1414,12 +1414,12 @@ var wrappers = map[string]wrapperSpec{
 			"--nonblock": false, "--nb": false, "--unlock": false, "--close": false, "--no-fork": false, "--verbose": false, "--command": true}},
 	"env": {args: "uCS", flags: "i0v", refuse: []string{"-S", "--split-string"}, chdir: []string{"-C", "--chdir"},
 		long: map[string]bool{"--unset": true, "--chdir": true, "--split-string": true, "--ignore-environment": false, "--null": false, "--debug": false}},
-	"time":    {args: "fo", flags: "pavq", long: map[string]bool{"--format": true, "--output": true, "--append": false, "--verbose": false, "--quiet": false, "--portability": false}},
-	"watch":   {args: "nq", flags: "tbegcxpdwC", long: map[string]bool{"--interval": true, "--no-title": false, "--beep": false, "--errexit": false, "--chgexit": false, "--color": false, "--exec": false, "--precise": false, "--differences": false}},
-	"setsid":  {flags: "cfw", long: map[string]bool{"--ctty": false, "--fork": false, "--wait": false}},
-	"exec":    {args: "a", flags: "cl"},
-	"nohup":   {},
-	"noglob":  {},
+	"time":   {args: "fo", flags: "pavq", long: map[string]bool{"--format": true, "--output": true, "--append": false, "--verbose": false, "--quiet": false, "--portability": false}},
+	"watch":  {args: "nq", flags: "tbegcxpdwC", long: map[string]bool{"--interval": true, "--no-title": false, "--beep": false, "--errexit": false, "--chgexit": false, "--color": false, "--exec": false, "--precise": false, "--differences": false}},
+	"setsid": {flags: "cfw", long: map[string]bool{"--ctty": false, "--fork": false, "--wait": false}},
+	"exec":   {args: "a", flags: "cl"},
+	"nohup":  {},
+	"noglob": {},
 }
 
 // notWrappers run the command after them in a way the guard does not follow (another namespace,
