@@ -1101,3 +1101,33 @@ func TestVerifyBaseRunRunsTheSetup(t *testing.T) {
 		t.Fatalf("the base run did not pass; log:\n%s", g.logs.String())
 	}
 }
+
+// A base result cached by a run without the repo's setup (before #163) is not reused once the repo
+// has one: the base runs again, set up, and the change's failure stays the change's.
+func TestVerifyBaseCacheFromBeforeTheSetupIsNotReused(t *testing.T) {
+	g := newRig(t, fakeclaude.Good)
+	g.passThroughFence()
+	g.verifyRepo(VerifyStep{Name: "unit tests", Run: `test -f .loop/scratch/setup-done || exit 1; test ! -f feature.txt`})
+	id := g.toBuild("Add a feature")
+	g.runOnce() // no setup: the base fails too, and that result is cached
+	if d := g.item(id); d.Item.Stage != pipeline.Review {
+		t.Fatalf("first item: %s; log:\n%s", d.Item.Stage, g.logs.String())
+	}
+	// Park the red-main finding it filed, so the next run takes the second item.
+	if c, err := g.st.Claim(g.ctx, "devbox", pipeline.ClaimRequest{Runner: "devbox", Agent: "triager", Stages: []pipeline.Stage{pipeline.Triage}}); err != nil || c == nil {
+		t.Fatalf("finding's triage claim %v %v", c, err)
+	} else if _, err := g.st.Advance(g.ctx, "devbox", c.Item.ID, pipeline.Question, map[string]string{"question": "parked"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	rc := g.r.Cfg.Repos["demo"]
+	rc.Setup = []string{"mkdir -p .loop/scratch && touch .loop/scratch/setup-done"}
+	g.r.Cfg.Repos["demo"] = rc
+	id2 := g.toBuild("Add another feature")
+	g.runOnce()
+	if d := g.item(id2); d.Item.Stage != pipeline.Build || d.Item.BounceCount != 1 {
+		t.Fatalf("second item: %s bounces %d; log:\n%s", d.Item.Stage, d.Item.BounceCount, g.logs.String())
+	}
+	if ev := g.advanced(id2); ev.Outcome != "verify_failed" || ev.Data[pipeline.FieldFailsOnMain] != nil {
+		t.Fatalf("second item's event %s %+v", ev.Outcome, ev.Data)
+	}
+}

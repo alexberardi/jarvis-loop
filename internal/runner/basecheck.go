@@ -111,7 +111,8 @@ func (r *Runner) checkBase(ctx context.Context, ru *run, st VerifyStep, head, di
 		lg.Warn("verify: no merge base to check the failure on", "err", err)
 		return nil
 	}
-	sum := sha256.Sum256([]byte(st.Run))
+	// The setup is in the key: a result from a base run without it (before #163) is not reused.
+	sum := sha256.Sum256([]byte(st.Run + "\x00" + strings.Join(ru.repo.Setup, "\n")))
 	cache := filepath.Join(r.cfgOf(ru).WorkRoot, "verify-base", Slug(ru.repo.Slug), fmt.Sprintf("%s-%s-%s.json", mb, Slug(st.Name), hex.EncodeToString(sum[:4])))
 	var b baseRun
 	raw, err := os.ReadFile(cache)
