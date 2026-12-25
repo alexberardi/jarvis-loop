@@ -859,3 +859,42 @@ func TestLoopVerifyGateStaysHeld(t *testing.T) {
 		t.Fatal("the list before 2026-12-18 is not recognised as built in")
 	}
 }
+
+// git diff --name-status C-quotes a path with non-ASCII bytes, a tab, a newline or a quote
+// (`A	".github/workflows/c\303\251.yml"`); a quoted path must hold exactly as its plain form.
+func TestQuotedPathsHoldLikePlain(t *testing.T) {
+	for _, c := range []struct{ repo, line, plain, rule string }{
+		{LoopRepo, `A	".github/workflows/c\303\251.yml"`, "A\t.github/workflows/cé.yml", "ci"},
+		{LoopRepo, `A	"internal/guard/g\303\251.go"`, "A\tinternal/guard/gé.go", "guard"},
+		{LoopRepo, `A	"cmd/loop-guard/\303\251.go"`, "A\tcmd/loop-guard/é.go", "guard"},
+		{LoopRepo, `A	"internal/runner/land_\303\251.go"`, "A\tinternal/runner/land_é.go", "land"},
+		{LoopRepo, `A	"internal/slack/approve_\303\251.go"`, "A\tinternal/slack/approve_é.go", "slack-approver"},
+		{LoopRepo, `D	"internal/x/\303\251_test.go"`, "D\tinternal/x/é_test.go", "deleted-test"},
+		{LoopRepo, `R100	"scenarios/\303\251.json"	"docs/\303\251.json"`, "R100\tscenarios/é.json\tdocs/é.json", "scenario-removed"},
+		{LoopRepo, `A	".github/workflows/a\tb.yml"`, "A\t.github/workflows/a\tb.yml", "ci"},
+		{ServerRepo, `A	".github/workflows/\303\251.yml"`, "A\t.github/workflows/é.yml", "ci"},
+		{ServerRepo, `A	"internal/update/\303\251.go"`, "A\tinternal/update/é.go", "update"},
+		{NodeMobileRepo, `A	".github/\303\251.yml"`, "A\t.github/é.yml", "ci"},
+	} {
+		paths, err := ParseChangedPaths([]string{c.line})
+		if err != nil {
+			t.Errorf("%s: %v", c.line, err)
+			continue
+		}
+		m := MatchHoldRules(DefaultHoldRules(), c.repo, paths)
+		if len(m) == 0 || m[0].Rule != c.rule {
+			t.Errorf("%s in %s matched %v, want rule %q", c.line, c.repo, m, c.rule)
+		}
+		if !strings.Contains(c.plain, "\tb.yml") { // a real tab in a plain line splits the path
+			want, _ := ParseChangedPaths([]string{c.plain})
+			if !slices.Equal(paths, want) {
+				t.Errorf("%s parsed %+v, plain form %+v", c.line, paths, want)
+			}
+		}
+	}
+	for _, bad := range []string{`A	".github/x`, `A	"a\q"`, `A	"../\303\251"`} {
+		if _, err := ParseChangedPaths([]string{bad}); err == nil {
+			t.Errorf("ParseChangedPaths(%q) accepted", bad)
+		}
+	}
+}

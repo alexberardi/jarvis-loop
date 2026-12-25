@@ -74,6 +74,7 @@ func TestValidateResult(t *testing.T) {
 		{"uncommitted changes", goodResult(), func(f *GitFacts) { f.Dirty = []string{" M internal/x.go", "?? notes.md"} }, []string{"after.txt"}, "uncommitted"},
 		{"no change at all", goodResult(), func(f *GitFacts) { f.ChangedPaths = nil }, []string{"after.txt"}, "no commits"},
 		{"brief committed", goodResult(), func(f *GitFacts) { f.ChangedPaths = append(f.ChangedPaths, "A\t.loop/brief.md") }, []string{"after.txt"}, ".loop"},
+		{"brief committed, quoted", goodResult(), func(f *GitFacts) { f.ChangedPaths = append(f.ChangedPaths, `A	".loop/a\"b.md"`) }, []string{"after.txt"}, ".loop"},
 		{"no evidence", goodResult(), nil, nil, "evidence"},
 		{"a tool's state dir and a dotfile are skipped", goodResult(), nil, []string{"after.txt", ".claude/", ".DS_Store"}, ""},
 		{"skipped entries are not evidence", goodResult(), nil, []string{".claude/", ".DS_Store"}, "at least one evidence file"},

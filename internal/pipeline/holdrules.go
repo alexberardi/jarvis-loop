@@ -5,6 +5,7 @@ import (
 	"path"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -527,6 +528,14 @@ func ParseChangedPaths(lines []string) ([]ChangedPath, error) {
 		}
 		var paths []string
 		for _, p := range parts[1:] {
+			// git C-quotes a path with non-ASCII bytes, a tab, a newline or a quote: `"c\303\251.yml"`.
+			if strings.HasPrefix(p, `"`) {
+				u, err := strconv.Unquote(p)
+				if err != nil {
+					return nil, errf(CodeInvalidField, "changed path %q: bad quoted path", line)
+				}
+				p = u
+			}
 			c := path.Clean(p)
 			if path.IsAbs(c) || c == ".." || strings.HasPrefix(c, "../") || c == "." {
 				return nil, errf(CodeInvalidField, "changed path %q: paths must be inside the repo", line)

@@ -366,7 +366,7 @@ func (g Git) Facts(ctx context.Context, mirror, wt, base, branch string) (GitFac
 	if rh, err := g.run(ctx, mirror, "rev-parse", "--verify", "-q", "refs/remotes/origin/"+branch); err == nil {
 		f.RemoteHead = rh
 	}
-	diff, err := g.run(ctx, wt, "diff", "--name-status", "-M", "refs/remotes/origin/"+base+"...HEAD")
+	diff, err := g.run(ctx, wt, "-c", "core.quotePath=false", "diff", "--name-status", "-M", "refs/remotes/origin/"+base+"...HEAD")
 	if err != nil {
 		return f, err
 	}
@@ -516,7 +516,7 @@ func (g Git) MergePaths(ctx context.Context, mirror, merge string) ([]string, er
 }
 
 func (g Git) diffPaths(ctx context.Context, mirror string, revs ...string) ([]string, error) {
-	out, err := g.run(ctx, mirror, append([]string{"diff", "--name-status", "-M"}, revs...)...)
+	out, err := g.run(ctx, mirror, append([]string{"-c", "core.quotePath=false", "diff", "--name-status", "-M"}, revs...)...)
 	if err != nil {
 		return nil, err
 	}
