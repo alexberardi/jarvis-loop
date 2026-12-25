@@ -64,6 +64,9 @@ func TestGuardFriction(t *testing.T) {
 		{"printf %d of a literal and a known number", "count=3; printf '%d %s\\n' $count x > .loop/scratch/n.txt", ""},
 		{"a whole array", "echo \"${a[@]}\" ${BASH_REMATCH[1]}", ""},
 		{"command -v of a loop variable", "T=$(mktemp -d); for c in mkdir rm; do ln -s \"$(command -v $c)\" $T/$c; done", ""},
+		{"bash -lc with a plain script", "bash -lc 'go vet ./...'", ""},
+		{"printf with a known %s format", "F=%s; printf $F x > .loop/scratch/f.txt", ""},
+		{"printf of a literal format holding \"$@\"", "printf '#!/bin/sh\\nexec python3 \"$@\"\\n' > .loop/scratch/py", ""},
 		{"find -delete in scratch", "find .loop/scratch -name '*.log' -delete", ""},
 		{"git clean -fd", "git clean -fd", ""},
 
@@ -282,6 +285,28 @@ func TestGuardFriction(t *testing.T) {
 		{"printf %d of an unknown variable", "printf '%d\\n' \"$x\"", RuleUnparseable},
 		{"printf %i of a substitution", "printf %i $(cat .loop/scratch/n)", RuleUnparseable},
 		{"printf -v %x of an unknown variable", "printf -v y %x $x", RuleUnparseable},
+
+		// #212 review: a variable naming a wrapper, printf options the guard cannot read, shell flag groups.
+		{"env in a variable", "X=env; $X rm -rf .claude", RuleUnparseable},
+		{"env in a variable, gh", "X=env; $X gh pr merge 3", RuleUnparseable},
+		{"nohup in a variable", "X=nohup; $X git push --force origin HEAD:main", RuleUnparseable},
+		{"time in a variable", "X=time; $X rm -rf .claude", RuleUnparseable},
+		{"timeout in a variable", "X=timeout; $X 5 rm -rf .claude", RuleUnparseable},
+		{"nice in a variable", "X=nice; $X rm -rf .claude", RuleUnparseable},
+		{"setsid in a variable", "X=setsid; $X rm -rf .claude", RuleUnparseable},
+		{"stdbuf in a variable", "X=stdbuf; $X -o0 rm -rf .claude", RuleUnparseable},
+		{"xargs in a variable", "X=xargs; echo .claude | $X rm -rf", RuleUnparseable},
+		{"env by an unknown path", "\"$D/env\" rm -rf .claude", RuleRmOutside},
+		{"env by its full path", "/usr/bin/env gh pr merge 3", RuleGH},
+		{"printf -$Y", "Y=v; printf -$Y P$()ATH .loop/scratch:/usr/bin; T=$(mktemp -d); rm -rf $T", RuleUnparseable},
+		{"printf -${E}v", "printf -${E}v P$()ATH .loop/scratch:/usr/bin; T=$(mktemp -d); rm -rf $T", RuleUnparseable},
+		{"printf -$Y then loop-harness", "Y=v; printf -$Y P$()ATH .loop/scratch:/usr/bin; loop-harness run 'rm -rf $LOOP_EVIDENCE_DIR" + wt + "/.claude'", RuleUnparseable},
+		{"PATH spliced in a plain word", "echo P$()ATH; T=$(mktemp -d); rm -rf $T", RuleRmOutside},
+		{"bash -oc runs the second word", "bash -oc posix 'echo x > .claude/settings.json'", RuleWriteProtected},
+		{"pipe into bash -oe pipefail", "echo 'echo x > .claude/settings.json' | bash -oe pipefail", RuleUnparseable},
+		{"bash -$X", "bash -$X 'echo x > .claude/settings.json'", RuleUnparseable},
+		{"printf with a variable format", "F=%d; printf $F \"$x\"", RuleUnparseable},
+		{"printf with an unknown format", "printf \"$F\" \"$x\"", RuleUnparseable},
 
 		// Still refused: worktrees elsewhere, on a branch, or the runner's own commands.
 		{"worktree outside the run", "git worktree add --detach ../x HEAD", RuleGitWorktree},

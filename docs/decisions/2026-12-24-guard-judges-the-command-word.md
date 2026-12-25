@@ -26,7 +26,24 @@ of them is a builtin the allowlist judges by name (`cd`, `export`, `declare`, `h
 …). Spliced names (`h$()ash`) still fail it, as before. `command -v`/`-V` only looks a name up, so
 it runs nothing (`command -v $c` in a loop stays allowed).
 
+**Wrappers** (review of #212): when the program a command word resolves to is a wrapper (`env`,
+`nohup`, `time`, `timeout`, `nice`, `setsid`, `stdbuf`, `xargs`, …), the wrapper is dropped and the
+next word is resolved the same way, so `"$D/env" rm -rf .claude` and `/usr/bin/env gh pr merge` are
+judged as rm and gh. The `$NAME` entry to the allowlist also refuses a value that is a wrapper (or
+`sudo`/`doas`), so `X=env; $X rm …` gets the strict reading and is refused as an unreadable name.
+
 Also:
+
+- `printf` with an option the guard cannot read (`printf -$Y`, `printf -${E}v`) fails the
+  allowlist and turns expansion off: it may be `-v` and assign `PATH`. The allowlist's name check also
+  drops empty expansions inside any word (`echo P$()ATH` names `PATH`).
+- `printf` whose format is a variable the guard cannot read, or whose known value has an integer
+  conversion, is refused (`F=%d; printf $F "$x"`). `$@`, `$1`, `$#` and the like do not count: a
+  literal `'…"$@"…'` format reads the same once the parser drops its quotes.
+- The shell options are read as bash does: every `o`/`O` in a flag group takes the next word
+  (`-oe pipefail`, `-oc posix '…'`), as do `--init-file`/`--rcfile`; then the first other word is the
+  `-c` script or the script file, unless `-s` reads it from stdin. An option word the guard cannot
+  read (`bash -$X`) is refused.
 
 - The stdin-shell check skips the argument of bash's `-o`, `-O`, `--init-file` and `--rcfile` (and
   a combined flag ending in `o`, such as `-euo pipefail`). So `… | bash -o posix` and

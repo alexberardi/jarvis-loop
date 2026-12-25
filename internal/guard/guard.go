@@ -525,7 +525,35 @@ func (c *Config) checkScript(script string, from *shellState, target string, dep
 				continue
 			}
 		}
-		rawArgv := stripWrappers(raw)
+		// The command word, resolved to the program it runs (commandName); when that is a wrapper
+		// ($X with X=env, /usr/bin/env), the wrapper is dropped and the next word resolved.
+		var rawArgv []string
+		var name string
+		for round := 0; ; round++ {
+			rawArgv = stripWrappers(raw)
+			if len(rawArgv) == 0 {
+				break
+			}
+			n, how := c.commandName(rawArgv[0], st)
+			if how != "" {
+				return deny(RuleUnparseable, target, how)
+			}
+			name = filepath.Base(n)
+			if name == rawArgv[0] || !isWrapper(name) {
+				if strings.ContainsAny(rawArgv[0], "$`\x00") {
+					// A value the guard knows: judge the command as the program it runs.
+					if vals, ok := c.expand(rawArgv[0], st); ok {
+						rawArgv = append([]string{vals[0]}, rawArgv[1:]...)
+					}
+				}
+				break
+			}
+			if round > 4 {
+				return deny(RuleUnparseable, target, "too many wrappers around the command"+literalCmd)
+			}
+			raw = slices.Clone(raw)
+			raw[len(raw)-len(rawArgv)] = name
+		}
 		if len(rawArgv) == 0 {
 			continue
 		}
@@ -533,18 +561,6 @@ func (c *Config) checkScript(script string, from *shellState, target string, dep
 		for i, w := range rawArgv {
 			argv[i] = unmark(w)
 		}
-		name, how := c.commandName(rawArgv[0], st)
-		if how != "" {
-			return deny(RuleUnparseable, target, how)
-		}
-		if strings.ContainsAny(rawArgv[0], "$`\x00") {
-			// A value the guard knows: judge the command as the program it runs.
-			if vals, ok := c.expand(rawArgv[0], st); ok {
-				rawArgv = append([]string{vals[0]}, rawArgv[1:]...)
-				argv[0] = vals[0]
-			}
-		}
-		name = filepath.Base(name)
 		if d := c.checkArithmetic(sg, name, argv, rawArgv, st, target); d.Deny {
 			return d
 		}
@@ -586,33 +602,50 @@ func (c *Config) checkScript(script string, from *shellState, target string, dep
 		}
 		switch name {
 		case "bash", "sh", "zsh", "dash", "ksh":
-			script, file := false, false
+			// Options come first: each o/O in a flag group (-euo pipefail, -oc posix) and
+			// --init-file/--rcfile take the next argument; then the first other word is the -c
+			// script, or the script file, unless -s reads it from stdin.
+			script, file, cFlag, sFlag := false, false, false, false
 			for i := 1; i < len(argv); i++ {
-				if slices.Contains([]string{"-o", "+o", "-O", "+O", "--init-file", "--rcfile"}, argv[i]) ||
-					len(argv[i]) > 2 && (argv[i][0] == '-' || argv[i][0] == '+') && argv[i][1] != '-' && strings.ContainsAny(argv[i][len(argv[i])-1:], "oO") {
-					i++ // the option's argument (-o posix, -O extglob, -euo pipefail), not the script
+				a := argv[i]
+				if spliced(rawArgv[i]) && strings.HasPrefix(unmark(rawArgv[i]), "-") {
+					return deny(RuleUnparseable, target, name+" with an option the guard cannot read ("+a+")"+literalCmd)
+				}
+				if a == "--init-file" || a == "--rcfile" {
+					i++
 					continue
 				}
-				if argv[i] == "-s" || (strings.HasPrefix(argv[i], "-") && !strings.HasPrefix(argv[i], "--") && strings.Contains(argv[i], "s")) {
-					break // the script is read from stdin; the rest are its arguments
+				if a == "--" {
+					i++
+				} else if len(a) > 1 && (a[0] == '-' || a[0] == '+') && a[1] != '-' {
+					cFlag = cFlag || strings.Contains(a, "c")
+					sFlag = sFlag || strings.Contains(a, "s")
+					i += strings.Count(a, "o") + strings.Count(a, "O")
+					continue
+				} else if strings.HasPrefix(a, "--") {
+					continue
 				}
-				if strings.HasPrefix(argv[i], "-") && strings.Contains(argv[i], "c") && !strings.HasPrefix(argv[i], "--") && i+1 < len(argv) {
-					if strings.ContainsAny(rawArgv[i+1], "$`\x00") {
+				if i >= len(argv) {
+					break
+				}
+				if cFlag {
+					if strings.ContainsAny(rawArgv[i], "$`\x00") {
 						return deny(RuleUnparseable, target, name+" -c with $ or a substitution in its script runs text the guard cannot see (the outer or the inner shell expands it); run the commands directly, or write the script to a file in .loop/scratch and run that file")
 					}
-					if d := c.checkScript(argv[i+1], child(false), target, depth+1); d.Deny {
+					if d := c.checkScript(argv[i], child(false), target, depth+1); d.Deny {
 						return d
 					}
 					script = true
-					break
-				}
-				if !strings.HasPrefix(argv[i], "-") {
+				} else if !sFlag {
 					if strings.ContainsAny(rawArgv[i], "$`\x00") {
 						return deny(RuleUnparseable, target, name+" of a substitution or a variable runs text the guard cannot see (bash <(…) runs its output); name the script file literally")
 					}
 					file = !stdinPath(argv[i])
-					break // the script file; the rest are its arguments
 				}
+				break // the rest are the script's arguments
+			}
+			if cFlag && !script {
+				break // -c with no script word: nothing to run
 			}
 			if script || file {
 				break
@@ -753,6 +786,9 @@ func isSink(sg segment) bool {
 
 var shells = []string{"bash", "sh", "zsh", "dash", "ksh"}
 
+// isWrapper reports whether a command name runs the command after it (env, nohup, timeout, …).
+func isWrapper(name string) bool { return len(stripWrappers([]string{name, "x"})) < 2 }
+
 const literalCmd = "; spell the command literally (rm, gh, git), or keep the program's own name literal after the last / (\"$VENV/bin/python\")"
 
 // commandName is the program a command word runs, for the rules: the word itself; its value when
@@ -785,7 +821,8 @@ func (c *Config) commandName(w string, st *shellState) (string, string) {
 
 var (
 	subscriptExpr = regexp.MustCompile(`\$\{[!#]?[A-Za-z_][A-Za-z0-9_]*\[([^\]]*)\]`)
-	intFormat     = regexp.MustCompile(`%[-+ #0-9.*]*[diouxXc]`)
+	specialParam  = regexp.MustCompile(`\$[@*#?$!0-9-]`)
+	intFormat     = regexp.MustCompile(`%[-+ #0-9.*]*([diouxXc]|\(.*\)T)`) // %(fmt)T takes an integer too
 )
 
 // checkArithmetic refuses arithmetic on a value the guard cannot see: bash evaluates an array
@@ -816,6 +853,26 @@ func (c *Config) checkArithmetic(sg segment, name string, argv, rawArgv []string
 			if m[1] != "@" && m[1] != "*" && !numeric(m[1]) {
 				return deny(RuleUnparseable, target, "the array subscript ["+unmark(m[1])+"] is arithmetic on a value the guard cannot see"+how)
 			}
+		}
+	}
+	if name == "printf" {
+		for i := 1; i < len(rawArgv); i++ {
+			if rawArgv[i] == "-v" {
+				i++
+				continue
+			}
+			if rawArgv[i] == "--" || strings.HasPrefix(rawArgv[i], "-") && !spliced(rawArgv[i]) {
+				continue
+			}
+			// $@, $1, $# and the like are the shell's arguments or numbers (and a '…"$@"…' format
+			// is literal; the parser drops the quotes): only a variable can carry a format.
+			if f := specialParam.ReplaceAllString(rawArgv[i], ""); spliced(f) {
+				vals, ok := c.expand(f, st)
+				if !ok || slices.ContainsFunc(vals, func(v string) bool { return intFormat.MatchString(v) }) {
+					return deny(RuleUnparseable, target, "printf with a format the guard cannot read ("+unmark(rawArgv[i])+") may read its arguments as arithmetic"+how)
+				}
+			}
+			break // the format
 		}
 	}
 	if name == "printf" && slices.ContainsFunc(argv, intFormat.MatchString) {
