@@ -101,7 +101,8 @@ func simple(raw string, sc script) bool {
 			if slices.Contains([]string{"-eq", "-ne", "-lt", "-le", "-gt", "-ge"}, w) && slices.Contains(sg.words, "[[") {
 				return false // [[ … -eq … ]] reads its operands as arithmetic
 			}
-			for _, tok := range nameRe.FindAllString(unmark(w), -1) {
+			// Bash drops an empty expansion inside a word: P$()ATH and P${E}ATH name PATH.
+			for _, tok := range nameRe.FindAllString(braceRe.ReplaceAllString(markRe.ReplaceAllString(dequote(w), ""), ""), -1) {
 				if slices.Contains(unsimpleNames, tok) {
 					return false
 				}
@@ -132,7 +133,7 @@ func simple(raw string, sc script) bool {
 		if len(argv) == 0 {
 			continue
 		}
-		if spliced(argv[0]) {
+		if spliced(argv[0]) && !plainCommandVar(argv[0], sc) {
 			return false // the command name is an expansion
 		}
 		switch filepath.Base(unmark(argv[0])) {
@@ -147,8 +148,8 @@ func simple(raw string, sc script) bool {
 			}
 		case "printf":
 			for _, a := range argv[1:] {
-				if strings.HasPrefix(a, "-v") {
-					return false
+				if strings.HasPrefix(a, "-v") || strings.HasPrefix(a, "-") && spliced(a) {
+					return false // printf -v, or an option the guard cannot read (printf -$Y)
 				}
 			}
 		case "export":
@@ -172,6 +173,39 @@ func simple(raw string, sc script) bool {
 	}
 	return true
 }
+
+// vettedBuiltins are the names simple judges by the command word itself, so a variable that names
+// one would get past it.
+var vettedBuiltins = []string{"alias", "eval", "source", ".", "exec", "trap", "shopt", "declare", "typeset",
+	"readonly", "local", "read", "mapfile", "readarray", "getopts", "set", "printf", "export", "cd",
+	"pushd", "popd", "command", "builtin", "hash", "enable", "let", "function", "unset",
+	// wrappers: the command after them is what runs
+	"nice", "stdbuf", "ionice", "env", "xargs", "watch", "flock", "timeout", "nohup", "setsid", "noglob",
+	"time", "sudo", "doas"}
+
+// plainCommandVar reports whether a command word is exactly $NAME or ${NAME}, every assignment to
+// NAME in the script is a literal program name, and none is a builtin simple vets by name (X=gh;
+// $X …): the guard can then judge the command as that program.
+func plainCommandVar(w string, sc script) bool {
+	name, n := varRef(w)
+	if name == "" || n != len(w) {
+		return false
+	}
+	seen := false
+	for _, sg := range sc.segs {
+		for _, a := range sg.words {
+			if v, ok := strings.CutPrefix(a, name+"="); ok {
+				seen = true
+				if v == "" || spliced(v) || strings.ContainsAny(v, " \t*?[") || slices.Contains(vettedBuiltins, filepath.Base(v)) {
+					return false
+				}
+			}
+		}
+	}
+	return seen
+}
+
+var braceRe = regexp.MustCompile(`\$\{[^}]*\}`)
 
 var nameRe = regexp.MustCompile(`[A-Za-z_][A-Za-z0-9_]*`)
 
@@ -276,7 +310,14 @@ func newScope(raw string, sc script, parent *scope) scope {
 		switch unmark(w[0]) {
 		case "eval", "source", ".", "let":
 			s.noExpand = true
-		case "declare", "typeset", "local", "readonly", "export", "read", "mapfile", "readarray", "getopts", "unset", "printf":
+		case "printf":
+			// Only printf -v assigns (and simple refuses it); its other words are data.
+			for _, a := range w[1:] {
+				if strings.HasPrefix(a, "-v") || strings.HasPrefix(a, "-") && spliced(a) {
+					s.noExpand = true
+				}
+			}
+		case "declare", "typeset", "local", "readonly", "export", "read", "mapfile", "readarray", "getopts", "unset":
 			for _, a := range w[1:] {
 				name, _, _ := strings.Cut(a, "=")
 				if strings.ContainsAny(name, "$`\x00[") {
