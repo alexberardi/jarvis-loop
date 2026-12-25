@@ -115,7 +115,8 @@ type Options struct {
 	// SandboxBroken makes the runner's agent sandbox probe fail (#3): it claims no agent stage.
 	SandboxBroken bool
 	// MaestroHome gives the runner a fake HOME with ~/.maestro/deps, a verify_writable without
-	// ~/.maestro, and the mobile repo a "maestro flow" verify step that writes there (#139).
+	// ~/.maestro, and the mobile repo a "maestro flow" verify step that writes there and to
+	// ~/.cache/maestro/logs (#139, #165).
 	MaestroHome bool
 	// PythonBroken gives the demo repo a venv setup whose python's probe fails (#6): the runner
 	// claims none of its work.
@@ -469,7 +470,7 @@ func StartStack(opts Options) (st *Stack, err error) {
 		cfg.VerifyWritable = []string{filepath.Join(home, ".android")}
 		rc := cfg.Repos[MobileKey]
 		rc.Verify = append(rc.Verify, runner.VerifyStep{Name: "maestro flow",
-			Run: `printf 'deps\n' > "$HOME/.maestro/deps/applesimutils" && echo "maestro: 1 flow passed"`})
+			Run: `printf 'deps\n' > "$HOME/.maestro/deps/applesimutils" && mkdir -p "$HOME/.cache/maestro/logs" && printf 'log\n' > "$HOME/.cache/maestro/logs/maestro.log" && echo "maestro: 1 flow passed"`})
 		cfg.Repos[MobileKey] = rc
 	}
 	b, _ := json.MarshalIndent(cfg, "", "  ")

@@ -1,0 +1,50 @@
+{
+  "name": "maestro-cache-writable",
+  "about": "#165: after #139, Maestro still died in the fence: it writes its logs to ~/.cache/maestro/logs at startup, and ~/.cache is read-only there (#138's QA and #118's iOS verify failed every flow in seconds). The fence now makes ~/.cache/maestro writable whatever verify_writable says, and creates it first, since the fences bind only what exists and Maestro cannot make it under a read-only ~/.cache. Here the runner's HOME is a fake one with no ~/.cache at all, its verify_writable names only ~/.android, and the mobile repo's 'maestro flow' step writes ~/.cache/maestro/logs/maestro.log as Maestro does: it passes, and the item goes on to review. loop-harness run builds its fences the same way (fenceWith), so its Maestro flows get the same paths.",
+  "maestro_home": true,
+  "steps": [
+    {
+      "do": "add",
+      "item": "a",
+      "via": "slack",
+      "title": "maestro logs",
+      "text": "[mobile] show the pairing code larger"
+    },
+    {
+      "do": "triage",
+      "item": "a"
+    },
+    {
+      "do": "runner",
+      "claims": "a"
+    },
+    {
+      "do": "runner_idle"
+    }
+  ],
+  "expect": {
+    "stage": {
+      "a": "review"
+    },
+    "prs": 1,
+    "events": [
+      {
+        "item": "a",
+        "kind": "evidence",
+        "actor": "runner",
+        "data": {
+          "name": "^verify-\\d-maestro-flow\\.log$",
+          "label": "^runner verify \"maestro flow\": log, passed \\(0s\\)$"
+        },
+        "count": 1
+      }
+    ],
+    "no_events": [
+      {
+        "item": "a",
+        "kind": "advanced",
+        "outcome": "verify_failed"
+      }
+    ]
+  }
+}

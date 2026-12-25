@@ -56,7 +56,8 @@ type Scenario struct {
 	SandboxBroken bool `json:"sandbox_broken,omitempty"`
 	// MaestroHome: the runner's HOME is a fake one under the stack with ~/.maestro/deps, its
 	// verify_writable leaves ~/.maestro out (as the devbox's runner.json may, #139), and the mobile
-	// repo gets a "maestro flow" verify step that writes ~/.maestro/deps as Maestro does at startup.
+	// repo gets a "maestro flow" verify step that writes ~/.maestro/deps and ~/.cache/maestro/logs
+	// as Maestro does at startup (#165).
 	MaestroHome bool `json:"maestro_home,omitempty"`
 	// PythonBroken: the demo repo's setup makes a venv with a python whose probe fails as the
 	// devbox's mise python3.11 did (#6: No module named venv).
