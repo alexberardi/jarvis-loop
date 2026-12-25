@@ -1006,6 +1006,10 @@ func (s *Store) Claim(ctx context.Context, runnerName string, req pipeline.Claim
 				return err
 			}
 		}
+		// Every poll may queue a run for the e2e checks left waiting (#160), whoever polls.
+		if err := s.autoRegression(tx, cs, now); err != nil {
+			return err
+		}
 		var reg *pipeline.RegCandidate
 		if slices.Contains(req.Kinds, pipeline.WorkRegression) {
 			if reg, err = regCandidate(tx); err != nil {

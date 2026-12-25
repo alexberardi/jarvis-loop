@@ -140,3 +140,45 @@ func numID(v any) int64 {
 	}
 	return 0
 }
+
+// loopd queues a run itself (#160): once the last merge of an item whose e2e check waits has
+// settled, for the suite its tests need, only while a runner seen can take it, and not again for
+// items an earlier run already had the chance to decide.
+func TestAutoRegression(t *testing.T) {
+	s, clk := open(t)
+	ctx := context.Background()
+	mobile := proofQA(t, s, `[{"kind":"e2e","tests":[".maestro/schedules.yaml"]}]`)
+	// No runner with the emulator: nothing is queued, however long it waits.
+	clk.Advance(pipeline.AutoRegressionSettle)
+	if c := claimReg(t, s); c != nil {
+		t.Fatalf("claimed without a taker: %+v", c)
+	}
+	if open, _ := openRegression(s.r); open != nil {
+		t.Fatalf("queued without a taker: %+v", open)
+	}
+	// A burst of merges: the run waits until the last has settled.
+	proofQA(t, s, `[{"kind":"e2e","tests":["mobile: Routines"]}]`)
+	clk.Advance(pipeline.AutoRegressionSettle - time.Minute)
+	if c := claimReg(t, s, "emulator"); c != nil {
+		t.Fatalf("claimed before the merges settled: %+v", c)
+	}
+	clk.Advance(time.Minute)
+	c := claimReg(t, s, "emulator")
+	if c == nil || c.Reg == nil || c.Reg.Suite != pipeline.SuiteMobile || c.Reg.RequestedBy != "loopd" || c.Reg.Via != "auto" {
+		t.Fatalf("claim %+v", c)
+	}
+	reportRun(t, s, c.Reg.ID) // runs no flow of theirs: the checks still wait
+	if d, _ := s.GetItem(ctx, mobile.ID); d.Item.Stage != pipeline.QA {
+		t.Fatalf("decided by a run without its flow: %s", d.Item.Stage)
+	}
+	clk.Advance(time.Hour)
+	if c := claimReg(t, s, "emulator"); c != nil {
+		t.Fatalf("requeued for items the last run already had: %+v", c)
+	}
+	// A new merge after that run gets one, for its own tests.
+	proofQA(t, s, `[{"kind":"e2e","tests":["e2e/web/tests/inbox.spec.ts"]}]`)
+	clk.Advance(pipeline.AutoRegressionSettle)
+	if c := claimReg(t, s, "emulator"); c == nil || c.Reg == nil || c.Reg.Suite != pipeline.SuiteWeb {
+		t.Fatalf("after a new merge: %+v", c)
+	}
+}
