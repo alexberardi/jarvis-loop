@@ -952,7 +952,14 @@ func newLeaseID() (string, error) {
 // Claim gives runnerName the best waiting item (or, when req.Kinds has plan, a queued plan turn)
 // for req, or nil when there is nothing to do.
 func (s *Store) Claim(ctx context.Context, runnerName string, req pipeline.ClaimRequest) (*Claim, error) {
+	c, _, err := s.ClaimWhy(ctx, runnerName, req)
+	return c, err
+}
+
+// ClaimWhy is Claim, with, when it gives nothing, why (skipReasons; "": nothing waits).
+func (s *Store) ClaimWhy(ctx context.Context, runnerName string, req pipeline.ClaimRequest) (*Claim, string, error) {
 	var out *Claim
+	var why string
 	err := s.tx(ctx, func(tx *sql.Tx) error {
 		now := s.clock.Now()
 		if err := s.sweep(tx); err != nil {
@@ -1033,7 +1040,8 @@ func (s *Store) Claim(ctx context.Context, runnerName string, req pipeline.Claim
 		// A land item put back by ci_pending waits for its not-before time (pipeline.Ready).
 		w, ok := pipeline.ChooseWorkPaced(ctl, pace, pipeline.Ready(waiting, now), deps, snap, turns, orch, reg, cs.holds, req, cs.frozen)
 		if !ok {
-			return nil
+			why, err = skipReasons(tx, cs, pace, req, w.Held, now)
+			return err
 		}
 		if w.Reg != nil {
 			out, err = s.claimReg(tx, runnerName, req.Agent, *w.Reg)
@@ -1088,7 +1096,45 @@ func (s *Store) Claim(ctx context.Context, runnerName string, req pipeline.Claim
 		return s.event(tx, Event{ItemID: it.ID, Actor: "runner:" + runnerName, Kind: "claimed", From: string(it.Stage), To: string(it.Stage),
 			Data: data})
 	})
-	return out, err
+	return out, why, err
+}
+
+// maxSkipReasons caps skipReasons' items, so one poll's answer stays a line.
+const maxSkipReasons = 8
+
+// skipReasons is why a claim that got nothing left each waiting item in its stages (#172), as
+// the flow panel tells it (pipeline.WaitReason) with the asking runner's builders: "#12 build:
+// limit qwen:1; #13 review: ready". "ready" there means another runner's: its resources or repo.
+func skipReasons(tx *sql.Tx, cs claimState, pace pipeline.Pace, req pipeline.ClaimRequest, held string, now time.Time) (string, error) {
+	var out []string
+	if held != "" {
+		out = append(out, held)
+	}
+	if len(req.Kinds) > 0 && !slices.Contains(req.Kinds, pipeline.WorkItem) {
+		return strings.Join(out, "; "), nil
+	}
+	flagged, err := unservableMissing(tx)
+	if err != nil {
+		return "", err
+	}
+	items := slices.Clone(cs.waiting)
+	slices.SortFunc(items, func(a, b pipeline.Item) int { return int(a.ID - b.ID) })
+	n := 0
+	for _, it := range items {
+		if len(req.Stages) > 0 && !slices.Contains(req.Stages, it.Stage) {
+			continue
+		}
+		r := pipeline.WaitReason(cs.ctl, pace, it, cs.deps, cs.live, flagged[it.ID], cs.frozen, cs.holds, req.Builders, pipeline.ResourceOffers(cs.runners, now))
+		if r == "" {
+			continue
+		}
+		if n++; n > maxSkipReasons {
+			out = append(out, "...")
+			break
+		}
+		out = append(out, fmt.Sprintf("#%d %s: %s", it.ID, it.Stage, r))
+	}
+	return strings.Join(out, "; "), nil
 }
 
 // liveSnapshot is every running run as the claim rules count them: the item leases, then one per
@@ -1101,7 +1147,9 @@ func liveSnapshot(tx *sql.Tx) ([]pipeline.LiveLease, error) {
 	snap := make([]pipeline.LiveLease, len(live))
 	for i, l := range live {
 		snap[i] = pipeline.LiveLease{ItemID: l.ItemID, Runner: l.Runner, Stage: l.Stage, Resources: l.Resources,
-			Claude: l.Stage != pipeline.Land && l.Builder != pipeline.BuilderQwen, Qwen: l.Builder == pipeline.BuilderQwen}
+			Claude: pipeline.UsesClaude(pipeline.Item{Stage: l.Stage, Builder: l.Builder}),
+			// Only a build runs with qwen: a review or QA lease of a qwen-built item carries its builder too (#172).
+			Qwen: l.Stage == pipeline.Build && l.Builder == pipeline.BuilderQwen}
 	}
 	turnLeases, err := livePlanLeases(tx)
 	if err != nil {

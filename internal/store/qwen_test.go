@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"strings"
 	"testing"
@@ -150,5 +151,58 @@ func TestUsageQwenWeek(t *testing.T) {
 	want := pipeline.QwenWeek{Builds: 1, ReplacedUSD: 2.5, Reviewed: 1, FirstApproved: 1}
 	if rep.Qwen != want {
 		t.Fatalf("qwen week %+v, want %+v", rep.Qwen, want)
+	}
+}
+
+// #172: a review or QA run of a qwen-built item is a claude run, so it does not fill the qwen
+// limit: a builder=qwen build is still claimed by the qwen runner on its next poll.
+func TestQwenLimitIgnoresReviewAndQALeases(t *testing.T) {
+	for _, stage := range []pipeline.Stage{pipeline.Review, pipeline.QA} {
+		t.Run(string(stage), func(t *testing.T) {
+			s, _ := open(t)
+			ctx := context.Background()
+			r, q := add(t, s, "qwen-built, past build", "P1"), add(t, s, "qwen build", "P1")
+			triagedAs(t, s, r, "S", "")
+			triagedAs(t, s, q, "S", "")
+			if _, err := s.w.Exec(`UPDATE items SET builder = 'qwen', stage = ?, merge_sha = 'abc' WHERE id = ?`, string(stage), r.ID); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := s.SetBuilder(ctx, user, q.ID, "qwen"); err != nil {
+				t.Fatal(err)
+			}
+			c := claimReq(t, s, pipeline.ClaimRequest{Agent: "agent-1", Stages: []pipeline.Stage{stage}})
+			if c == nil || c.Item.ID != r.ID {
+				t.Fatalf("%s claim %+v", stage, c)
+			}
+			c2, err := s.Claim(ctx, "devbox", pipeline.ClaimRequest{Runner: "devbox", Agent: "agent-2", Builders: []string{pipeline.BuilderQwen}})
+			if err != nil || c2 == nil || c2.Item.ID != q.ID {
+				t.Fatalf("qwen build not claimed while only a %s run is live: %+v %v", stage, c2, err)
+			}
+		})
+	}
+}
+
+// #172: a claim that gets nothing says why each waiting item in its stages was left.
+func TestClaimWhySaysQwenLimit(t *testing.T) {
+	s, _ := open(t)
+	ctx := context.Background()
+	a, q := add(t, s, "qwen build running", "P1"), add(t, s, "qwen build waiting", "P1")
+	triagedAs(t, s, a, "S", "")
+	triagedAs(t, s, q, "S", "")
+	for _, it := range []pipeline.Item{a, q} {
+		if _, err := s.SetBuilder(ctx, user, it.ID, "qwen"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	qwen := []string{pipeline.BuilderQwen}
+	if c := claimReq(t, s, pipeline.ClaimRequest{Agent: "agent-1", Builders: qwen}); c == nil || c.Item.ID != a.ID {
+		t.Fatalf("first claim %+v", c)
+	}
+	c, why, err := s.ClaimWhy(ctx, "devbox", pipeline.ClaimRequest{Runner: "devbox", Agent: "agent-2", Builders: qwen, Stages: []pipeline.Stage{pipeline.Build}})
+	if err != nil || c != nil {
+		t.Fatalf("second claim %+v %v, want nothing", c, err)
+	}
+	if want := fmt.Sprintf("#%d build: limit qwen:1", q.ID); why != want {
+		t.Fatalf("why %q, want %q", why, want)
 	}
 }
