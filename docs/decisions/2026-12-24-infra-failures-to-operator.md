@@ -15,7 +15,9 @@ went to needs_you, then the orchestrator, then a ping.
 - **Infra failures are classified in code** (`pipeline.InfraClass`), on the runner's own text
   only (cut at `Last output:`, as `TransientClass`), after the transient retries:
   - `setup`: `the runner could not prepare the run: …` (prepare, setup, the fence, a missing
-    harness route) and `the runner's verify did not run: …`.
+    harness route) and `the runner's verify did not run: …`. That includes #546's `item #N needs
+    the emulator …` on a repo with no route to one: the fix is the runner's config (a harness or
+    a verify step), so it is the operator's (`scenarios/97-emulator-claim.json`).
   - `verify_config`: a runner.json verify step that failed **within 10 s with exit 126/127, or
     with the shell's own complaint that its command or a path it `cd`s to or lists is missing**
     (`bash: npx: command not found`, `script: line 4: cd: .sandbox/x: No such file or directory`,
@@ -33,9 +35,7 @@ went to needs_you, then the orchestrator, then a ping.
     `scenarios/114-review-head-moved.json`: no needs_you, no DM, no infra item). This class is
     only the rest: the runner could not read the new head's diff.
   - Not infra: a network or git-lock failure past its retries (as before), and `… have diverged;
-    reconcile them by hand` (someone else's commit on the branch is the user's call), and `item #N
-    needs the emulator …` on a repo with no route to one (whether the item needs it, `loop
-    resources`, is the user's call, as #546 decided; `scenarios/97-emulator-claim.json`).
+    reconcile them by hand` (someone else's commit on the branch is the user's call).
 - **The item never goes to needs_you for one.** loopd files a **P1 infra item** (`source` infra,
   in the loop's repo), one per cause: its title is the signature `infra: <class> on runner
   <runner>: <cause>` (the cause normalised as the orchestrator's failure signatures, a stale head

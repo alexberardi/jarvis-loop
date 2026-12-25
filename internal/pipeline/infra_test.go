@@ -27,8 +27,6 @@ func TestInfraClass(t *testing.T) {
 		{"the run hit the time cap (90 minutes); work so far is on loop/1-x", "", ""},
 		{"could not post the review on PR #4: exit status 1", "", ""},
 		{"the runner could not prepare the run: loop/1-shoot-dark-mode-too in the runner's mirror and on the remote have diverged; reconcile them by hand", "", ""},
-		// #546: whether the item needs the emulator is the user's call (loop resources), as before.
-		{"the runner could not prepare the run: item #2 needs the emulator, which no agent's sandbox can reach (no /dev/kvm, no emulator, maestro or adb), and x has neither a harness", "", ""},
 		{"the runner could not prepare the run: git fetch: Could not resolve host: github.com", "network", ""},
 	}
 	for _, c := range cases {
