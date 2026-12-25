@@ -554,7 +554,7 @@ func emulatorNote(stage string, r RunInfo) string {
 	b.WriteString("- **The emulator**: this item needs it, and your own sandbox cannot reach it — no `/dev/kvm`, no `emulator`, `maestro` or `adb` on PATH, and `adb` is refused outright (emulator work goes through the harness scripts, which pass the serial themselves). ")
 	switch {
 	case r.Harness != nil:
-		b.WriteString("Your way to it is `loop-harness` (just below): what it runs happens in the runner's fence, which has the host's devices, the Android SDK and the emulator.\n")
+		b.WriteString("Your way to it is `loop-harness` (just below): what it runs happens in the runner's fence, which has the host's devices, the Android SDK and the emulator. The runner has one emulator for all its runs: each of your harness commands waits its turn while another run's holds it (the wait does not count against your time cap), so keep emulator work in a few harness commands and never leave an emulator running after one (no `--keep`).\n")
 	case stage == StageTriage:
 		b.WriteString("A triage run has no way to it at all (the harness through the runner is build and review only), so do not try: say in your notes what could not be reproduced and name the commands a build would have to run.\n")
 	case stage == StageReview:

@@ -414,6 +414,7 @@ type run struct {
 	// lockWait (ns) is the time the run has waited for the verify lock; lockSince (unix ns) is
 	// when its current wait began (0: not waiting). loopd adds the wait to the run's cap (#119).
 	lockWait, lockSince int64 // sync/atomic: the agent heartbeat reads them
+	emuWaiting          int32 // sync/atomic: harness commands waiting for the emulator (holdEmulator)
 
 	// A plan turn's (plan.go): the plan and the turn (stage is the turn's persona), the session
 	// it resumes ("" for a new one) and its time cap (plan_turn_minutes).
@@ -1497,7 +1498,7 @@ func (r *Runner) runAgent(ctx context.Context, ru *run, brief string) (out outco
 			return out
 		case <-hb.C():
 			r.flushRefusals(ctx, ru)
-			stop, err := r.Client.Heartbeat(ctx, ru.lease, fmt.Sprintf("agent running: %d tool calls", out.stats.toolResults),
+			stop, err := r.Client.Heartbeat(ctx, ru.lease, ru.agentNote(out.stats.toolResults),
 				r.agentActivity(ru, &out.stats))
 			var ae *APIError
 			if err == nil && stop {

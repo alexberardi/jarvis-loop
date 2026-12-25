@@ -709,6 +709,46 @@ func TestGPUTotalMigration(t *testing.T) {
 	}
 }
 
+// Migration 0049 drops the old default per-runner emulator limit of 1 (#145: the runner locks the
+// emulator per harness command); another value the user set, and emulator_total, stay.
+func TestEmulatorLimitMigration(t *testing.T) {
+	for _, c := range []struct {
+		before  string
+		want    int
+		wantSet bool
+		wantTot int
+	}{
+		{`{"emulator":1,"emulator_total":2,"gpu":2}`, 0, false, 2},
+		{`{"emulator":2,"gpu":2}`, 2, true, 0},
+	} {
+		dir := t.TempDir()
+		clk := clock.NewFake(t0)
+		s, err := Open(dir, clk)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if ctl, _ := s.Control(context.Background()); ctl.Limits["emulator"] != 0 {
+			t.Fatalf("a fresh install has an emulator limit: %v", ctl.Limits)
+		}
+		if _, err := s.w.Exec(`DELETE FROM schema_migrations WHERE version = 49`); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.w.Exec(`UPDATE control SET limits = ?`, c.before); err != nil {
+			t.Fatal(err)
+		}
+		s.Close()
+		if s, err = Open(dir, clk); err != nil {
+			t.Fatal(err)
+		}
+		ctl, _ := s.Control(context.Background())
+		v, set := ctl.Limits["emulator"]
+		if v != c.want || set != c.wantSet || ctl.Limits["emulator_total"] != c.wantTot || ctl.Limits["gpu"] != 2 {
+			t.Errorf("%s: limits after %v", c.before, ctl.Limits)
+		}
+		s.Close()
+	}
+}
+
 // toDone takes an item through every stage, merged by runnerName.
 func toDone(t *testing.T, s *Store, runnerName string) pipeline.Item {
 	t.Helper()

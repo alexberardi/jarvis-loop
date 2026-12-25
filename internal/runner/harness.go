@@ -53,6 +53,7 @@ type harnessBroker struct {
 
 type harnessSession struct {
 	b     *harnessBroker
+	ru    *run // the agent's run: an emulator item's run and up take the emulator lock (holdEmulator)
 	token string
 	item  int64
 	wt    string
@@ -188,7 +189,7 @@ func (r *Runner) startHarness(ctx context.Context, ru *run) (*harnessSession, er
 			return nil, err
 		}
 	}
-	s := &harnessSession{b: r.broker(), token: hex.EncodeToString(tok), item: ru.item.ID, wt: wt,
+	s := &harnessSession{b: r.broker(), ru: ru, token: hex.EncodeToString(tok), item: ru.item.ID, wt: wt,
 		dir: dir, rmCheckout: rmCheckout,
 		logDir: filepath.Join(ru.scratch, "harness"), cfg: *ru.repo.Harness, fences: map[*fenceProc]bool{},
 		guard: gc, quit: make(chan struct{}),
@@ -651,6 +652,11 @@ func (s *harnessSession) oneShot(ctx context.Context, cmd string, client io.Writ
 func (s *harnessSession) run(cmd string, out io.Writer, gone <-chan struct{}) (int, error) {
 	s.op.Lock()
 	defer s.op.Unlock()
+	release, err := s.b.r.holdEmulator(s.ru, gone)
+	if err != nil {
+		return harness.ExitBroker, err
+	}
+	defer release()
 	s.mu.Lock()
 	k := s.keeper
 	s.mu.Unlock()
@@ -681,6 +687,12 @@ func (s *harnessSession) run(cmd string, out io.Writer, gone <-chan struct{}) (i
 func (s *harnessSession) up(out io.Writer, gone <-chan struct{}) (int, error) {
 	s.op.Lock()
 	defer s.op.Unlock()
+	// Held for up's own command only: the keeper it leaves is the stack, not the emulator.
+	release, err := s.b.r.holdEmulator(s.ru, gone)
+	if err != nil {
+		return harness.ExitBroker, err
+	}
+	defer release()
 	s.mu.Lock()
 	k := s.keeper
 	s.upCount++
