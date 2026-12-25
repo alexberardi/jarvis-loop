@@ -65,6 +65,8 @@ type Scenario struct {
 	// NodeBroken: the demo repo's setup runs npm under a mise node with no npm, as the devbox's
 	// node 24.21.0 (#90: Cannot find module npm-cli.js).
 	NodeBroken bool `json:"node_broken,omitempty"`
+	// AndroidBroken: the runner offers the emulator but its SDK has no NDK, as the mbp's (#175).
+	AndroidBroken bool `json:"android_broken,omitempty"`
 	// SetupBroken: the demo repo's setup fails with npm not found, as the devbox's did before the
 	// runner probed its node (#69).
 	SetupBroken bool `json:"setup_broken,omitempty"`

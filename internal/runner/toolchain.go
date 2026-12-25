@@ -5,11 +5,15 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/alexberardi/jarvis-loop/internal/pipeline"
 )
 
 // The runner's Go toolchain check (#591, docs/decisions/2026-10-23-proof-env-hardening.md): a
@@ -254,4 +258,70 @@ func (r *Runner) probeNode(ctx context.Context, spec string) string {
 func dirExists(path string) bool {
 	fi, err := os.Stat(path)
 	return err == nil && fi.IsDir()
+}
+
+// The runner's Android check (#175): a runner that offers the emulator takes Android builds,
+// reviews and QA, which need the APK built (an SDK with an NDK and build-tools, and java). The
+// mbp offered it without them and failed each such run. While the check fails, the runner claims
+// without the emulator capability, so that work is left to other runners; the config is unchanged.
+
+// androidBroken returns why the runner cannot build an Android app ("" when it can), checking it
+// at most every GoToolchainEvery (AndroidProbe, default probeAndroid).
+func (r *Runner) androidBroken(ctx context.Context) string {
+	probe := r.AndroidProbe
+	if probe == nil {
+		probe = r.probeAndroid
+	}
+	return r.recheck(ctx, &r.androidh, probe,
+		"android toolchain broken: emulator work is left to other runners", "android toolchain works again")
+}
+
+// claimConfig is cfg as a claim offers it: without the emulator capability (and only_resources
+// entry) while androidBroken; nil when only_resources named nothing else (an empty list would
+// mean everything). It probes only a runner that offers the emulator.
+func (r *Runner) claimConfig(ctx context.Context, cfg *Config) *Config {
+	emu := pipeline.ResourceEmulator
+	if !slices.Contains(cfg.Capabilities, emu) || r.androidBroken(ctx) == "" {
+		return cfg
+	}
+	c := *cfg
+	drop := func(s string) bool { return s == emu }
+	c.Capabilities = slices.DeleteFunc(slices.Clone(cfg.Capabilities), drop)
+	if len(cfg.OnlyResources) > 0 {
+		if c.OnlyResources = slices.DeleteFunc(slices.Clone(cfg.OnlyResources), drop); len(c.OnlyResources) == 0 {
+			return nil
+		}
+	}
+	return &c
+}
+
+// probeAndroid checks the SDK the harness uses ($ANDROID_HOME, else $ANDROID_SDK_ROOT, else the
+// platform default) has an NDK and build-tools, then runs `java -version` as the harness runs
+// commands (fenced, the runner's PATH with its mise shims). A non-zero exit is the problem.
+func (r *Runner) probeAndroid(ctx context.Context) string {
+	sdk := androidSDK(r.agentEnv(), runtime.GOOS)
+	for _, sub := range []string{"ndk", "build-tools"} {
+		if m, _ := filepath.Glob(filepath.Join(sdk, sub, "*")); len(m) == 0 {
+			return "no " + sub + " in " + sdk + ` (sdkmanager "ndk;<ver>" "build-tools;<ver>")`
+		}
+	}
+	dir := r.Config().WorkRoot
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return ""
+	}
+	out, err := r.shell(ctx, dir, "java -version", GoProbeTimeout)
+	return exitProblem("java", out, err)
+}
+
+// androidSDK is the Android SDK dir a command with env sees.
+func androidSDK(env []string, goos string) string {
+	for _, k := range []string{"ANDROID_HOME", "ANDROID_SDK_ROOT"} {
+		if v, _ := envLookup(env, k); v != "" {
+			return v
+		}
+	}
+	if goos == "darwin" {
+		return filepath.Join(envHome(env), "Library", "Android", "sdk")
+	}
+	return filepath.Join(envHome(env), "Android", "Sdk")
 }

@@ -141,6 +141,19 @@ worked while loopd was on the dev box, kept for a rollback.
    On the MBP, sleep stops it; its lease expires and the item goes back to waiting (the mini, if
    running, takes it). "Prevent automatic sleeping when the display is off" on power keeps it up.
 
+   **A Mac that offers `emulator`** must build the Android app in the runner's fence: an SDK with
+   an NDK and build-tools, and a java on the LaunchAgent's PATH.
+
+   ```sh
+   sdkmanager "ndk;<ver>" "build-tools;<ver>"     # the versions jarvis-node-mobile's android/ names
+   mise use -g java@17                             # a JDK; ~/.local/share/mise/shims on the plist's PATH
+   ```
+
+   Without them the runner logs `android toolchain broken: emulator work is left to other runners`
+   (WARN, with the problem: `no ndk in ...`, `no build-tools in ...`, or java's error) and claims
+   without `emulator` until an hourly recheck passes (`android toolchain works again`); with
+   `only_resources: ["emulator"]` it claims nothing meanwhile. runner.json is not changed (#175).
+
 ## 3. Check that it claims
 
 - `tail -f ~/Library/Logs/loop-runner.log` on the Mac: the fence probe passes and the runner polls.
@@ -154,8 +167,8 @@ worked while loopd was on the dev box, kept for a rollback.
 
 `active_agents` (default 4) and the per-stage and per-resource limits are **global**: loopd counts
 every live lease, whichever runner holds it, so the Macs' agents come out of the same budget as the
-dev box's. The `gpu` and `emulator` limits are not per runner either; the Macs offer neither, so
-that does not matter here. (An agent on a Mac cannot boot the Android emulator in its own Bash:
+dev box's. The `gpu` and `emulator` limits are not per runner either: a Mac that offers `emulator`
+(the mini, the mbp) shares the one `emulator` limit with the dev box. (An agent on a Mac cannot boot the Android emulator in its own Bash:
 Claude Code's seatbelt denies the sysctl `hw.cachelinesize`, so qemu dies with SIGILL on `ctr_el0`.
 It boots only from the repo's harness scripts (`loop-harness up`) or a verify step, in the runner's fence; do not add it to
 `excluded_commands`: [decision](../decisions/2026-12-23-qemu-sigill-agent-sandbox.md).) To allow one Mac item at a time across both Macs, set a `macos` limit

@@ -213,6 +213,7 @@ func newRig(t *testing.T, scenario string) *rig {
 	}
 	// The agents' sandbox works (fake claude runs unsandboxed): no real probe in unit tests.
 	r.SandboxProbe = func(context.Context) string { return "" }
+	r.AndroidProbe = func(context.Context) string { return "" } // nor of the host's Android SDK
 	os.MkdirAll(filepath.Join(root, "scripts"), 0o755)
 	st.SetRepos([]string{"alex/demo", "alex/other"})
 	// "GitHub": PRs are a test double; the PR check reads the bare remote.

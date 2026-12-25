@@ -326,3 +326,88 @@ exit 1
 		}
 	}
 }
+
+// A runner offering the emulator whose Android toolchain is broken (the mbp: no NDK, #175)
+// claims without the emulator, once a probe an hour, and offers it again once mended. With
+// only_resources ["emulator"] it claims nothing; a runner without the emulator never probes.
+func TestAndroidBrokenRunnerClaimsNoEmulatorWork(t *testing.T) {
+	g := newRig(t, fakeclaude.Good)
+	problem, probes := "no ndk in /Users/x/Library/Android/sdk", 0
+	g.r.AndroidProbe = func(context.Context) string { probes++; return problem }
+	cfg := *g.r.Cfg
+	cfg.Capabilities = []string{"gpu"}
+	if got := g.r.claimConfig(g.ctx, &cfg); got != &cfg || probes != 0 {
+		t.Fatalf("no emulator: probes %d, cfg changed %v", probes, got != &cfg)
+	}
+	cfg.Capabilities = []string{"emulator", "macos"}
+	cfg.OnlyResources = []string{"emulator", "macos"}
+	for range 2 {
+		got := g.r.claimConfig(g.ctx, &cfg)
+		if got == nil || !slices.Equal(got.Capabilities, []string{"macos"}) || !slices.Equal(got.OnlyResources, []string{"macos"}) {
+			t.Fatalf("broken: %+v", got)
+		}
+	}
+	if !slices.Equal(cfg.Capabilities, []string{"emulator", "macos"}) {
+		t.Fatalf("config changed: %v", cfg.Capabilities)
+	}
+	if n := strings.Count(g.logs.String(), `level=WARN msg="android toolchain broken: emulator work is left to other runners"`); probes != 1 || n != 1 {
+		t.Fatalf("probes %d, warnings %d; log:\n%s", probes, n, g.logs.String())
+	}
+	cfg.OnlyResources = []string{"emulator"}
+	if got := g.r.claimConfig(g.ctx, &cfg); got != nil {
+		t.Fatalf("only emulator: %+v, want no claim", got)
+	}
+	problem = ""
+	g.clk.Advance(GoToolchainEvery)
+	if got := g.r.claimConfig(g.ctx, &cfg); got != &cfg {
+		t.Fatalf("mended: %+v", got)
+	}
+	if !strings.Contains(g.logs.String(), `msg="android toolchain works again"`) {
+		t.Fatalf("no mended log:\n%s", g.logs.String())
+	}
+}
+
+func TestAndroidSDK(t *testing.T) {
+	for _, c := range []struct {
+		env        []string
+		goos, want string
+	}{
+		{[]string{"HOME=/h", "ANDROID_SDK_ROOT=/r", "ANDROID_HOME=/a"}, "linux", "/a"},
+		{[]string{"HOME=/h", "ANDROID_SDK_ROOT=/r"}, "darwin", "/r"},
+		{[]string{"HOME=/h"}, "darwin", "/h/Library/Android/sdk"},
+		{[]string{"HOME=/h", "ANDROID_HOME="}, "linux", "/h/Android/Sdk"},
+	} {
+		if got := androidSDK(c.env, c.goos); got != c.want {
+			t.Errorf("androidSDK(%v, %s) = %q, want %q", c.env, c.goos, got, c.want)
+		}
+	}
+}
+
+// The default Android probe: an SDK without an NDK or build-tools is broken, one with both runs
+// java fenced as the harness would, and a failing java is the problem.
+func TestProbeAndroid(t *testing.T) {
+	g := newRig(t, fakeclaude.Good)
+	if err := g.r.ProbeFence(); err != nil {
+		t.Fatalf("bubblewrap cannot run here (the runner needs it): %v", err)
+	}
+	sdk, bin := t.TempDir(), filepath.Join(g.r.Config().WorkRoot, "probe-java")
+	os.MkdirAll(bin, 0o755)
+	java := filepath.Join(bin, "java")
+	g.r.Env = prependPath(append(slices.Clone(g.r.Env), "ANDROID_HOME="+sdk), bin)
+	if got := g.r.probeAndroid(g.ctx); !strings.HasPrefix(got, "no ndk in "+sdk) {
+		t.Fatalf("empty SDK: %q", got)
+	}
+	os.MkdirAll(filepath.Join(sdk, "ndk", "27.1.12297006"), 0o755)
+	if got := g.r.probeAndroid(g.ctx); !strings.HasPrefix(got, "no build-tools in "+sdk) {
+		t.Fatalf("no build-tools: %q", got)
+	}
+	os.MkdirAll(filepath.Join(sdk, "build-tools", "35.0.0"), 0o755)
+	os.WriteFile(java, []byte("#!/bin/sh\necho 'mise ERROR No version is set for shim: java' >&2\nexit 1\n"), 0o755)
+	if got := g.r.probeAndroid(g.ctx); got != "mise ERROR No version is set for shim: java" {
+		t.Fatalf("broken java: %q", got)
+	}
+	os.WriteFile(java, []byte("#!/bin/sh\necho 'openjdk version \"17.0.12\"' >&2\n"), 0o755)
+	if got := g.r.probeAndroid(g.ctx); got != "" {
+		t.Fatalf("working: %q", got)
+	}
+}
