@@ -36,8 +36,9 @@ var infraFailures = []struct {
 }
 
 // notInfra are runner errors that are a decision about the item after all: a commit someone else
-// pushed to its branch (keep it or not) is the user's.
-var notInfra = regexp.MustCompile(`have diverged; reconcile them by hand`)
+// pushed to its branch (keep it or not), or an item that needs the emulator on a repo with no route
+// to one (does it really need it: loop resources, #546), is the user's.
+var notInfra = regexp.MustCompile(`have diverged; reconcile them by hand|^the runner could not prepare the run: item #\d+ needs the emulator`)
 
 // InfraClass is the infra class of a run failure's error, "" when it may be the item's. transient
 // is its TransientClass: an OOM kill gets here only once its retries are spent. Only the runner's

@@ -33,7 +33,9 @@ went to needs_you, then the orchestrator, then a ping.
     `scenarios/114-review-head-moved.json`: no needs_you, no DM, no infra item). This class is
     only the rest: the runner could not read the new head's diff.
   - Not infra: a network or git-lock failure past its retries (as before), and `… have diverged;
-    reconcile them by hand` (someone else's commit on the branch is the user's call).
+    reconcile them by hand` (someone else's commit on the branch is the user's call), and `item #N
+    needs the emulator …` on a repo with no route to one (whether the item needs it, `loop
+    resources`, is the user's call, as #546 decided; `scenarios/97-emulator-claim.json`).
 - **The item never goes to needs_you for one.** loopd files a **P1 infra item** (`source` infra,
   in the loop's repo), one per cause: its title is the signature `infra: <class> on runner
   <runner>: <cause>` (the cause normalised as the orchestrator's failure signatures, a stale head
