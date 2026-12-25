@@ -169,7 +169,8 @@ PR check, for runs with `tools/fakeclaude`
   [emulator claims](docs/decisions/2026-10-23-emulator-claims.md)).
 - **`land`:** lands approved items with no agent. It checks the gates from GitHub and git, runs
   `gh pr merge --squash --match-head-commit`, then waits for main's CI on the merge (`land_ci_wait`,
-  `land_main_wait`, default `"30m"`). Land has lanes of its own, `land_slots` (default 3) next to the
+  `land_main_wait`, default `"30m"`; a main run still queued or in progress then is watched up
+  to `land_main_give_up`, default `"3h"`). Land has lanes of its own, `land_slots` (default 3) next to the
   `slots` agent runs, so an approved item never waits for a build or for another item's CI
   ([06-land](docs/phases/06-land.md), [decision](docs/decisions/2026-10-15-land.md),
   [lane](docs/decisions/2026-10-16-land-lane.md),
