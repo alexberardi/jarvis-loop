@@ -102,11 +102,16 @@ func (r *Runner) mergeBase(ctx context.Context, mirror string, rc RepoConfig, wt
 	if err != nil {
 		return "", "", "", err
 	}
-	// The item's branch in the mirror moves to the merge only forward (it may be absent, or behind
-	// the PR's head when the build ran elsewhere).
+	// The item's branch in the mirror moves to the merge (it may be absent, or behind the PR's head
+	// when the build ran elsewhere). One that is not behind is a stale run's copy (another runner
+	// pushed the branch since): the PR's head is the record, so it is kept under BackupRef and
+	// replaced, as AddWorktree does; the non-forced push still refuses a remote that moved on.
 	ref := "refs/heads/" + branch
 	if r.Git.hasRef(ctx, mirror, ref) && !r.Git.isAncestor(ctx, mirror, ref, head) {
-		return "", "", "", fmt.Errorf("the mirror's %s is not behind the merge; reconcile it by hand", branch)
+		sha := r.Git.revParse(ctx, mirror, ref)
+		if _, err := r.Git.run(ctx, mirror, "update-ref", BackupRef(branch, sha), sha); err != nil {
+			return "", "", "", fmt.Errorf("keeping the mirror's %s before moving it to the merge: %w", branch, err)
+		}
 	}
 	if _, err := r.Git.run(ctx, mirror, "update-ref", ref, head); err != nil {
 		return "", "", "", err
