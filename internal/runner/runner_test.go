@@ -1260,3 +1260,23 @@ func TestLeaseEndedWhilePreparing(t *testing.T) {
 		t.Fatalf("the worktree was removed after the lease ended: %v", err)
 	}
 }
+
+// A build that holds the emulator gets loopd's longer cap (pipeline.MaxRunFor), for its own kill
+// and its verify deadline (runVerify goes by maxRun) alike; review and plain builds keep max_run_minutes (#150).
+func TestDeviceBuildCap(t *testing.T) {
+	g := newRig(t, fakeclaude.Hang)
+	for _, c := range []struct {
+		stage string
+		res   []string
+		want  time.Duration
+	}{
+		{StageBuild, []string{pipeline.ResourceEmulator}, 90 * time.Minute},
+		{StageBuild, nil, 45 * time.Minute},
+		{StageReview, []string{pipeline.ResourceEmulator}, 45 * time.Minute},
+	} {
+		ru := &run{stage: c.stage, item: Item{Resources: c.res}}
+		if got := g.r.maxRun(g.ctx, ru); got != c.want {
+			t.Errorf("maxRun(%s, %v) = %s, want %s", c.stage, c.res, got, c.want)
+		}
+	}
+}

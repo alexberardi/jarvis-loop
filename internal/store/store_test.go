@@ -1211,3 +1211,43 @@ func countKind(evs []Event, kind string) int {
 	}
 	return n
 }
+
+// A build that holds the emulator runs to twice the cap before the sweep calls it overtime; a
+// plain build keeps the cap (#150).
+func TestDeviceBuildGetsTheLongerCap(t *testing.T) {
+	s, clk := open(t)
+	ctx := context.Background()
+	plain, dev := add(t, s, "plain", "P1"), add(t, s, "phone", "P2")
+	triagedAs(t, s, plain, "M", "")
+	triageWith(t, s, dev, map[string]string{"area": "a", "size": "M", "risk": "normal", "resources": pipeline.ResourceEmulator})
+	cp := claimReq(t, s, pipeline.ClaimRequest{Stages: []pipeline.Stage{pipeline.Build}})
+	cd := claimReq(t, s, pipeline.ClaimRequest{Agent: "agent-2", Stages: []pipeline.Stage{pipeline.Build}, Capabilities: []string{pipeline.ResourceEmulator}})
+	if cp == nil || cp.Item.ID != plain.ID || cd == nil || cd.Item.ID != dev.ID {
+		t.Fatalf("claims %+v %+v", cp, cd)
+	}
+	beat := func(mins int) {
+		for range mins / 2 {
+			clk.Advance(2 * time.Minute)
+			for _, c := range []*Claim{cp, cd} {
+				s.Heartbeat(ctx, runner, c.Lease.ID, "") // the plain one's ends at its cap
+			}
+		}
+		if err := s.Sweep(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	beat(50)
+	p, _ := s.GetItem(ctx, plain.ID)
+	d, _ := s.GetItem(ctx, dev.ID)
+	if p.Item.Stage != pipeline.NeedsYou || !strings.Contains(p.Item.Question, "45 minutes") {
+		t.Fatalf("plain build at 50 minutes: lease %+v item %+v", p.Lease, p.Item)
+	}
+	if d.Lease == nil || d.Item.Stage != pipeline.Build {
+		t.Fatalf("emulator build at 50 minutes: lease %+v item %+v", d.Lease, d.Item)
+	}
+	beat(46)
+	d, _ = s.GetItem(ctx, dev.ID)
+	if d.Lease != nil || d.Item.Stage != pipeline.NeedsYou || !strings.Contains(d.Item.Question, "90 minutes") {
+		t.Fatalf("emulator build at 96 minutes: lease %+v item %+v", d.Lease, d.Item)
+	}
+}

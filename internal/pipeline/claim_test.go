@@ -538,3 +538,23 @@ func TestDefaultGPUTotalCapsAcrossRunners(t *testing.T) {
 		t.Fatalf("the second gpu lease: got #%d (ok %v)", got.ID, ok)
 	}
 }
+
+func TestMaxRunFor(t *testing.T) {
+	cap := 45 * time.Minute
+	for _, c := range []struct {
+		stage Stage
+		res   []string
+		want  time.Duration
+	}{
+		{Build, []string{ResourceEmulator}, 90 * time.Minute},
+		{Build, []string{"gpu", ResourceMacOS}, 90 * time.Minute},
+		{Build, nil, cap},
+		{Build, []string{"gpu"}, cap},
+		{Review, []string{ResourceEmulator}, cap},
+		{QA, []string{ResourceEmulator}, cap},
+	} {
+		if got := MaxRunFor(cap, c.stage, c.res); got != c.want {
+			t.Errorf("MaxRunFor(%s, %v) = %s, want %s", c.stage, c.res, got, c.want)
+		}
+	}
+}

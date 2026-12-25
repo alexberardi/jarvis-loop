@@ -1331,6 +1331,7 @@ func (s *Store) Sweep(ctx context.Context) error {
 		return err
 	}
 	var due int
+	// Leases are pre-filtered at the shortest cap; sweep judges each at its own (MaxRunFor).
 	err = s.r.QueryRowContext(ctx, `SELECT (SELECT COUNT(*) FROM leases WHERE ended_at IS NULL AND (expires_at <= ?1 OR claimed_at <= ?2))
 		+ (SELECT COUNT(*) FROM plan_leases WHERE ended_at IS NULL AND (expires_at <= ?1 OR claimed_at <= ?2))
 		+ (SELECT COUNT(*) FROM orch_turns WHERE status = 'running' AND (expires_at <= ?1 OR claimed_at <= ?2))
@@ -1354,8 +1355,9 @@ func (s *Store) sweep(tx *sql.Tx) error {
 		return err
 	}
 	for _, l := range live {
+		maxRun := pipeline.MaxRunFor(ctl.MaxRun(), l.Stage, l.Resources)
 		// The run's wait for the verify lock does not count against its cap (#119).
-		switch pipeline.JudgeLease(l.ClaimedAt, l.ExpiresAt, now, ctl.MaxRun()+l.Activity.LockWait()) {
+		switch pipeline.JudgeLease(l.ClaimedAt, l.ExpiresAt, now, maxRun+l.Activity.LockWait()) {
 		case pipeline.LeaseExpired:
 			if err := endLease(tx, l.ID, now, "expired"); err != nil {
 				return err
@@ -1380,7 +1382,7 @@ func (s *Store) sweep(tx *sql.Tx) error {
 			}
 			if l.Stage == pipeline.QA {
 				// A QA run that runs long is a failed attempt, not a question for the user.
-				if err := s.qaLeaseEnded(tx, l, fmt.Sprintf("the QA run exceeded %d minutes", int(ctl.MaxRun().Minutes())), now); err != nil {
+				if err := s.qaLeaseEnded(tx, l, fmt.Sprintf("the QA run exceeded %d minutes", int(maxRun.Minutes())), now); err != nil {
 					return err
 				}
 				continue
@@ -1389,7 +1391,7 @@ func (s *Store) sweep(tx *sql.Tx) error {
 			if err != nil {
 				return err
 			}
-			if pipeline.LockBound(l.Activity, l.ClaimedAt, now, ctl.MaxRun()) {
+			if pipeline.LockBound(l.Activity, l.ClaimedAt, now, maxRun) {
 				prior, err := lockRequeuesSince(tx, it.ID)
 				if err != nil {
 					return err
@@ -1404,7 +1406,7 @@ func (s *Store) sweep(tx *sql.Tx) error {
 					continue
 				}
 				// Requeued enough: the lock is the runner's problem, the operator's, not the user's.
-				tr := pipeline.Overtime(it, l.Note, ctl.MaxRun())
+				tr := pipeline.Overtime(it, l.Note, maxRun)
 				tr.Outcome = pipeline.Failed
 				parked, ok, err := s.infraWait(tx, "runner:"+l.Runner, it, tr, pipeline.InfraLockWait, pipeline.LockWaitInfraError, now)
 				if err != nil {
@@ -1422,7 +1424,7 @@ func (s *Store) sweep(tx *sql.Tx) error {
 					continue
 				}
 			}
-			tr := pipeline.Overtime(it, l.Note, ctl.MaxRun())
+			tr := pipeline.Overtime(it, l.Note, maxRun)
 			var fell *pipeline.Note
 			if l.Stage == pipeline.Build && l.Builder == pipeline.BuilderQwen {
 				tr.Item, fell = pipeline.QwenFailed(tr.Item, "overtime")

@@ -404,13 +404,11 @@ func (r *Runner) runVerify(ctx context.Context, ru *run, head string, changed []
 	defer releaseEmu()
 	// Stay inside loopd's per-run cap: a verify that would outlive it ends as the runner's own
 	// failure, not an overtime. The cap grows by the lock wait, as loopd's does (#119).
-	var deadline time.Time
-	if ctl, err := r.Client.Control(ctx); err == nil && ctl.MaxRunMinutes > 0 {
-		wait := min(time.Duration(atomic.LoadInt64(&ru.lockWait)), pipeline.MaxLockWaitAllowance)
-		deadline = ru.started.Add(time.Duration(ctl.MaxRunMinutes)*time.Minute - time.Minute + wait)
-		if !r.Clock.Now().Before(deadline) {
-			return nil, fmt.Errorf("the run's time cap (%d minutes) left no time to verify", ctl.MaxRunMinutes)
-		}
+	maxRun := r.maxRun(ctx, ru)
+	wait := min(time.Duration(atomic.LoadInt64(&ru.lockWait)), pipeline.MaxLockWaitAllowance)
+	deadline := ru.started.Add(maxRun - time.Minute + wait)
+	if !r.Clock.Now().Before(deadline) {
+		return nil, fmt.Errorf("the run's time cap (%d minutes) left no time to verify", int(maxRun.Minutes()))
 	}
 	paths, _ := pipeline.ParseChangedPaths(changed)
 	var out []VerifyResult

@@ -140,8 +140,8 @@ func TestVerifyWaitsForTheEmulator(t *testing.T) {
 }
 
 // The agent's own time cap leaves out its harness commands' emulator waits, as loopd's does
-// (#145, #119): an agent whose `up` waits 3 minutes for the emulator is not ended at the
-// 1-minute cap, and is ended 3 minutes after it.
+// (#145, #119): an agent whose `up` waits 3 minutes for the emulator is not ended at its
+// cap (doubled by pipeline.MaxRunFor to 2 minutes), and is ended 3 minutes after it.
 func TestTimeCapLeavesOutTheEmulatorWait(t *testing.T) {
 	g := newRig(t, fakeclaude.HarnessHang)
 	g.passThroughFence()
@@ -173,13 +173,14 @@ func TestTimeCapLeavesOutTheEmulatorWait(t *testing.T) {
 	}
 	held.Close()
 	waitFile(t, filepath.Join(g.r.Cfg.WorkRoot, fmt.Sprintf("%d-build", id), "wip.txt"))
-	g.clk.Advance(29 * time.Second) // 3 min 29 s: the 30 s left of the cap, plus the wait, not up yet
+	// pipeline.MaxRunFor doubles the 1-minute cap for an emulator build (#150): 2 minutes.
+	g.clk.Advance(89 * time.Second) // 4 min 29 s: the 90 s left of the cap, plus the wait, not up yet
 	if ended() {
 		t.Fatalf("ended before the cap plus the wait; log:\n%s", g.logs.String())
 	}
 	g.clk.Advance(time.Second)
 	wait()
-	if d := g.item(id); d.Item.Stage != pipeline.NeedsYou || !strings.Contains(d.Item.Question, "time cap (1 minutes)") {
+	if d := g.item(id); d.Item.Stage != pipeline.NeedsYou || !strings.Contains(d.Item.Question, "time cap (2 minutes)") {
 		t.Fatalf("%s %q", d.Item.Stage, d.Item.Question)
 	}
 }
