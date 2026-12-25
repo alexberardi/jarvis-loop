@@ -1,0 +1,55 @@
+{
+  "name": "held-approval-survives-land-updates",
+  "about": "#180: a held auth-path PR is approved by the user; the repo requires up-to-date heads and main moves twice, so land merges main into the branch twice. The approval carries over both clean merges of main (pure git facts, checked again by loopd on merged): one hold, one approval, merged at the updated head — never held again.",
+  "stages": ["build", "review", "land"],
+  "steps": [
+    {"do": "add", "item": "a", "title": "Shorten the session timeout"},
+    {"do": "triage", "item": "a"},
+    {"do": "script", "item": "a", "play": "good", "file": "internal/modules/auth/session.go"},
+    {"do": "ci", "main": {"ci": "pass"}},
+    {"do": "github", "require_up_to_date": true},
+    {"do": "runner", "claims": "a"},
+    {"do": "runner_idle"},
+    {"do": "ci", "item": "a", "checks": {"check": "pass"}},
+    {"do": "runner", "claims": "a"},
+    {"do": "runner_idle"},
+    {"do": "runner", "claims": "a"},
+    {"do": "runner_idle"},
+    {"do": "expect", "stage": {"a": "held"}},
+    {"do": "runner", "claims": "none"},
+    {"do": "reply", "item": "a", "as": "approver", "text": "approve"},
+    {"do": "expect", "stage": {"a": "held"},
+     "messages": [{"thread": "a", "from": "bot", "text": "^Approved by you: 'approve' for `[0-9a-f]{7}`\\. Merging in 2 minutes\\."}]},
+    {"do": "clock", "advance": "2m"},
+    {"do": "expect", "stage": {"a": "land"}},
+    {"do": "push", "branch": "main", "file": "docs/elsewhere.md", "text": "someone else's change\n"},
+    {"do": "runner", "claims": "a"},
+    {"do": "wait", "events": [{"item": "a", "kind": "land_update", "count": 1}]},
+    {"do": "push", "branch": "main", "file": "docs/another.md", "text": "and another\n"},
+    {"do": "clock", "advance": "30s"},
+    {"do": "wait", "events": [{"item": "a", "kind": "land_update", "count": 2}]},
+    {"do": "ci", "item": "a", "checks": {"check": "pass"}},
+    {"do": "clock", "advance": "30s"},
+    {"do": "runner_idle"}
+  ],
+  "expect": {
+    "stage": {"a": "done"},
+    "pr": {"a": {"state": "MERGED", "merge_calls": 1}},
+    "events": [
+      {"item": "a", "kind": "advanced", "outcome": "hold", "count": 1},
+      {"item": "a", "kind": "approved", "actor": "approver", "count": 1},
+      {"item": "a", "kind": "land_update", "actor": "runner", "data": {"how": "^git merged it cleanly$"}, "count": 2},
+      {"item": "a", "kind": "approval_carried", "count": 1},
+      {"item": "a", "kind": "advanced", "outcome": "merged", "actor": "runner",
+       "data": {"carry_from": "^[0-9a-f]{40}$", "review_carried_from": "^[0-9a-f]{40}$"}, "count": 1}
+    ],
+    "no_events": [
+      {"item": "a", "kind": "approval_not_carried"},
+      {"item": "a", "kind": "advanced", "outcome": "failed"}
+    ],
+    "messages": [
+      {"thread": "a", "text": "is held for your approval"},
+      {"thread": "a", "text": "^Merged <"}
+    ]
+  }
+}

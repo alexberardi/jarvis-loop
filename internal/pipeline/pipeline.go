@@ -677,6 +677,14 @@ func ApplyAdvance(it Item, a Advance, now time.Time) (Transition, error) {
 		if err != nil {
 			return Transition{}, err
 		}
+		if it.Approval != nil && it.Approval.HeadSHA != head && strings.TrimSpace(f["carry_from"]) != "" {
+			// #180: land merged a head it reached from the approved one by clean merges of the
+			// base; the approval moves only on the same delta check as review's carry.
+			it.HeadSHA = head
+			if n := carryApproval(&it, f, false, func(p []ChangedPath) []HoldMatch { return MatchHoldRules(a.HoldRules, ruleRepo, p) }); n != nil {
+				tr.Also = append(tr.Also, *n)
+			}
+		}
 		if err := checkMerge(&it, head, holdReasons(paths)); err != nil {
 			return Transition{}, err
 		}

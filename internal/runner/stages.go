@@ -821,9 +821,7 @@ func (r *Runner) reportReview(ctx context.Context, ru *run, out outcome, raw []b
 			fields["not_verified"] = clip(strings.Join(v.NotVerified, "; "), 1000)
 		}
 		if d := ru.carry; d != nil {
-			fields["carry_from"], fields["carry_merges"] = d.From, strings.Join(d.Merges, " ")
-			fields["carry_conflicts"], fields["carry_changed"] = strings.Join(d.Conflicts, "\n"), strings.Join(d.Changed, "\n")
-			fields["carry_problem"] = clip(d.Problem, 500)
+			carryFields(fields, *d)
 		}
 	} else {
 		fields["notes"] = clip(v.Notes, MaxNotes)
