@@ -30,3 +30,11 @@ test or a scenario:
 - **Wording:** the orchestrator skill (and its brief golden), scenario 59 (now expects the rerun)
   and a new scenario 85 (bounce, red CI at the limit, answer → land, rerun passes, merged, two
   build runs only).
+
+## Addendum (#176): a build question on the red-CI head returns to land
+
+A build sent back for red CI that asks a question (instead of opening a PR) pushes nothing, so the
+head is still the one CI failed on. `ApplyAdvance` now parks that question with return stage land
+(`CIRedSHA == HeadSHA`), like the pr_opened-on-the-same-head case: the answer goes to land, which
+reads CI again, instead of to build, which cannot see CI and loops. A code fix is still a Rebuild
+reply or button. A build question on a new head, or without the mark, returns to build as before.

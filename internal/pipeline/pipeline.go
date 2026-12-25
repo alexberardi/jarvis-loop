@@ -197,7 +197,8 @@ type Item struct {
 	Verify       string `json:"verify,omitempty"`
 	VerifyReason string `json:"verify_reason,omitempty"`
 	// CIRedSHA is the head land sent back to build for red CI; a pr_opened with the same head
-	// goes to the user, not review (the build changed nothing, so CI would stay red).
+	// goes to the user, not review (the build changed nothing, so CI would stay red), and a build
+	// question on it returns to land when answered.
 	CIRedSHA string `json:"ci_red_sha,omitempty"`
 	// CIMainFixed is main's head when land, at that red CI, saw main red at the PR's base and green
 	// now: the question for a build that changes nothing then recommends a rebuild (a rebase), since
@@ -517,7 +518,13 @@ func ApplyAdvance(it Item, a Advance, now time.Time) (Transition, error) {
 		if err != nil {
 			return Transition{}, err
 		}
-		it = toNeedsYou(it, from, q)
+		back := from
+		if from == Build && it.CIRedSHA != "" && it.CIRedSHA == it.HeadSHA {
+			// A question pushes nothing, so the head is still the red-CI one: the answer returns
+			// to land, which reads CI again (#176). A code fix is a Rebuild reply.
+			back = Land
+		}
+		it = toNeedsYou(it, back, q)
 	case PROpened:
 		repo, err := f.need("repo")
 		if err != nil {

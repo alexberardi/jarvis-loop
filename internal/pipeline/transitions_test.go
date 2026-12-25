@@ -859,6 +859,29 @@ func TestPROpenedOnTheCIRedHead(t *testing.T) {
 	}
 }
 
+// #176: a build sent back for red CI asks a question without pushing; the answer returns to land,
+// which reads CI again. On a new head (or without the mark) it returns to build.
+func TestBuildQuestionOnTheCIRedHead(t *testing.T) {
+	for _, c := range []struct {
+		red, head string
+		want      Stage
+	}{{sha2, sha2, Land}, {sha2, sha1, Build}, {"", sha2, Build}} {
+		it := item(Build)
+		it.BounceCount, it.CIRedSHA, it.HeadSHA, it.PR = 1, c.red, c.head, 12
+		tr, err := ApplyAdvance(it, Advance{Outcome: Question, Agent: "builder-2",
+			Fields: map[string]string{"question": "can the operator confirm the re-run is green and send this to land?"}}, t0)
+		wantCode(t, err, "")
+		if tr.Item.Stage != NeedsYou {
+			t.Fatalf("%+v: stage %s", c, tr.Item.Stage)
+		}
+		ans, err := ApplyAnswer(tr.Item, "green now, send it to land")
+		wantCode(t, err, "")
+		if ans.To != c.want {
+			t.Fatalf("%+v: answer goes to %s, want %s", c, ans.To, c.want)
+		}
+	}
+}
+
 // A qwen build's session is kept for the next build to resume; a claude run's is not. When the
 // builder falls back to claude: TestQwenFallback (qwen_test.go).
 func TestQwenBuilderStrikes(t *testing.T) {
