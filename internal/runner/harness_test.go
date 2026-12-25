@@ -408,6 +408,26 @@ func TestHarnessRunWritesMaestroCache(t *testing.T) {
 	}
 }
 
+// #174: on macOS Maestro 2.11 writes its log under ~/Library/Logs/maestro/<ts>/; a stand-in flow
+// run through loop-harness can make and lock it though ~/Library/Logs does not exist yet. Named
+// TestFence... so the macOS CI job's filter runs it.
+func TestFenceHarnessMaestroMacLogs(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("~/Library/Logs/maestro is Maestro's log dir on macOS only")
+	}
+	g := newRig(t, fakeclaude.Good)
+	home := g.fakeHome()
+	g.harnessRepo("")
+	g.harnessSession()
+	code, out, err := call(t, harness.OpRun, `d="$HOME/Library/Logs/maestro/2026-12-25_101700" && mkdir -p "$d" && : > "$d/maestro.log.lck" && echo "maestro: 1 flow passed"`)
+	if err != nil || code != 0 || !strings.Contains(out, "maestro: 1 flow passed") {
+		t.Fatalf("run: %d %q %v", code, out, err)
+	}
+	if _, err := os.Stat(filepath.Join(home, "Library", "Logs", "maestro", "2026-12-25_101700", "maestro.log.lck")); err != nil {
+		t.Fatalf("the log lock is not on the host: %v", err)
+	}
+}
+
 // The keeper: up's processes and its /tmp survive between runs, which see them; runs get the
 // runner's environment, not what up exported; at the session's end the keeper is killed (with
 // what it started) and down runs once.
