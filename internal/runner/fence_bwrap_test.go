@@ -31,3 +31,18 @@ func TestFenceMaestroWritableWithoutConfig(t *testing.T) {
 		}
 	}
 }
+
+// #165: ~/.cache/maestro (Maestro's logs) is writable in the fence too, and made if it is missing:
+// ~/.cache is read-only there, so Maestro cannot make it itself on a runner it never ran on.
+func TestFenceMaestroCacheWritable(t *testing.T) {
+	home, dir := t.TempDir(), t.TempDir()
+	r := &Runner{Cfg: &Config{WorkRoot: t.TempDir(), VerifyWritable: DefaultVerifyWritable(home)}}
+	cmd, err := r.fenceCommand(fenceSpec{dir: dir, script: "true", home: home})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := filepath.Join(home, ".cache", "maestro")
+	if want := "--bind " + c + " " + c + " "; !strings.Contains(strings.Join(cmd.Args, " "), want) {
+		t.Errorf("want %q in %s", want, strings.Join(cmd.Args, " "))
+	}
+}

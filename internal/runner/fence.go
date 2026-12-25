@@ -38,18 +38,26 @@ func DefaultVerifyMask(home string) []string {
 // DefaultVerifyWritable are the paths under home fenced commands may write besides their own
 // working dirs, the runner's fence caches and a private /tmp: the harness's cache (models, the
 // mobile build dir and the emulator's AVD), ~/.android (adb's key and the emulator's state) and
-// ~/.maestro (Maestro's logs and driver state).
+// ~/.maestro and ~/.cache/maestro (Maestro's logs and driver state).
 // Toolchain caches are not shared with the user's: Go, npm, pip and Gradle get the runner's own
 // (fenceCacheEnv), so fenced code cannot poison what the user's unfenced builds read.
 func DefaultVerifyWritable(home string) []string {
-	return []string{filepath.Join(home, ".cache", "jarvis-harness"), filepath.Join(home, ".android"), filepath.Join(home, ".maestro")}
+	return []string{filepath.Join(home, ".cache", "jarvis-harness"), filepath.Join(home, ".android"), filepath.Join(home, ".maestro"),
+		filepath.Join(home, ".cache", "maestro")}
 }
 
 // toolWritable are the paths fenced commands may always write, whatever verify_writable says:
 // ~/.maestro, where Maestro writes its deps and logs at startup (#139: a verify_writable without
-// it left every flow dying with "Read-only file system"). installReadOnly keeps its install read-only.
+// it left every flow dying with "Read-only file system"), and ~/.cache/maestro, where it writes
+// its logs (#165). installReadOnly keeps its install read-only.
+// ~/.cache/maestro is made here: the fences bind only what exists, and ~/.cache is read-only in
+// them, so Maestro could not make it itself on a runner where it never ran unfenced.
 func toolWritable(home string) []string {
-	return []string{filepath.Join(home, ".maestro")}
+	cache := filepath.Join(home, ".cache", "maestro")
+	if filepath.IsAbs(cache) {
+		_ = os.MkdirAll(cache, 0o700) // a failure only leaves it unbound, as before
+	}
+	return []string{filepath.Join(home, ".maestro"), cache}
 }
 
 // installReadOnly are the programs inside the writable paths, read-only again: Maestro's own
