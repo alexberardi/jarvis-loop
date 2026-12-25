@@ -91,9 +91,6 @@ func parseScript(s string) (script, error) {
 	if strings.IndexByte(s, 0) >= 0 {
 		return sc, errors.New("a NUL byte")
 	}
-	if strings.Contains(s, "((") && strings.Contains(s, "<<") {
-		return sc, errors.New("<< next to (( arithmetic") // a shift there, not a here-document
-	}
 	var (
 		subs     []string
 		words    []string
@@ -423,5 +420,18 @@ func parseScript(s string) (script, error) {
 	}
 	text.WriteString(s[min(prev, len(s)):])
 	sc.text = text.String()
+	// Inside (( )) a << is a shift, not a here-document. A false body only starts after the line
+	// holding that ((, so the (( stays in sc.text; a quoted body is plain data and may hold ((.
+	if strings.Contains(s, "<<") {
+		arith := strings.Contains(sc.text, "((")
+		for _, sg := range sc.segs {
+			for _, b := range sg.bodies {
+				arith = arith || !b.quoted && strings.Contains(b.text, "((")
+			}
+		}
+		if arith {
+			return script{}, errors.New("<< next to (( arithmetic")
+		}
+	}
 	return sc, nil
 }

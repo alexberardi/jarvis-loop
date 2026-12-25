@@ -33,6 +33,10 @@ func TestGuardFriction(t *testing.T) {
 		{"archive main into scratch and test there", "cd " + wt + "; mkdir -p .loop/scratch/base && git archive origin/main | tar -x -C .loop/scratch/base && cd .loop/scratch/base && GOTMPDIR=$PWD/.. go test ./internal/runner/ > ../gotest-base.log 2>&1; echo $?", ""},
 		{"a variable set once, a function that cds", "W=" + wt + "; S=$W/.loop/scratch; export GOTMPDIR=$S; L=$W/.loop/evidence/revert-checks.log; : > $L\nrun(){ echo \"== $1\" >> $L; (cd $W && go test $2 -run \"$3\" -count=1 2>&1 | head -5) >> $L; }\nrun a ./internal/store", ""},
 		{"cd .loop && relative redirect", "cd .loop && { echo '# Test log'; ../.venv/bin/python -m pytest -q 2>&1 | tail -1; } > evidence/test.md", ""},
+		// unparseable "<< next to (( arithmetic" on quoted here-documents (#151).
+		{"python3 quoted heredoc with (( in it", "python3 - <<'E'\nprint(len((1,2)))\nE", ""},
+		{"cat quoted heredoc JSON with ((", "cat > .loop/scratch/result.json <<'EOF'\n{\"s\": \"f((x))\"}\nEOF", ""},
+		{"rm after a shift in (( ))", "(( x = 1 <<'E' ))\n((\nE\nrm -rf /x", RuleUnparseable},
 		{"loop with no cd in it", "cd .loop/scratch/rec && E=../../evidence && mkdir -p $E && for f in *.mp4; do ffprobe -v error \"$f\"; done | tee $E/ffprobe.txt", ""},
 
 		// rm_outside "rm -r with an unexpanded variable" (27).
