@@ -1082,6 +1082,7 @@ func TestVerifyLockWaitDoesNotCountAgainstTheCap(t *testing.T) {
 // and no red-main finding is filed (#163).
 func TestVerifyBaseRunRunsTheSetup(t *testing.T) {
 	g := newRig(t, fakeclaude.Good)
+	g.passThroughFence() // the setup runs fenced; this test is about the base checkout, not the fence
 	rc := g.r.Cfg.Repos["demo"]
 	rc.Setup = []string{"mkdir -p .loop/scratch && touch .loop/scratch/setup-done"}
 	g.r.Cfg.Repos["demo"] = rc
