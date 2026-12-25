@@ -216,15 +216,16 @@ func TestFenceHomeIsReadOnly(t *testing.T) {
 	}
 	home := g.fakeHome()
 	for _, d := range []string{".config/systemd/user", ".local/bin", ".claude", ".config/autostart", ".config/mise", ".git-templates/hooks",
-		".cache/jarvis-harness", ".android", ".maestro/bin", ".maestro/tests"} {
+		".cache/jarvis-harness", ".android", ".maestro/bin", ".maestro/tests", ".maestro/deps"} {
 		os.MkdirAll(filepath.Join(home, d), 0o700)
 	}
 	os.WriteFile(filepath.Join(home, ".bashrc"), []byte("# rc\n"), 0o600)
-	g.r.Cfg.VerifyWritable = DefaultVerifyWritable(home)
+	// A verify_writable that leaves out ~/.maestro (#139): Maestro still has to start.
+	g.r.Cfg.VerifyWritable = []string{filepath.Join(home, ".cache", "jarvis-harness"), filepath.Join(home, ".android")}
 	tries := []string{"~/.bashrc", "~/.profile", "~/.config/systemd/user/x.service", "~/.config/autostart/x.desktop", "~/.local/bin/x",
 		"~/.claude/settings.json", "~/.config/mise/config.toml", "~/.git-templates/hooks/pre-commit", "$LOOP_MIRROR/config",
 		"$LOOP_MIRROR/hooks/post-checkout", "~/.maestro/bin/maestro", "./in-worktree.txt", "~/.cache/jarvis-harness/model.bin", "~/.android/adbkey", "~/.maestro/tests/maestro.log",
-		"$LOOP_EVIDENCE_DIR/shot.png", "/tmp/fence-private-" + filepath.Base(home), "$TMPDIR/x", "$GOCACHE/x", "$GOMODCACHE/x", "$npm_config_cache/x"}
+		"~/.maestro/deps/applesimutils", "$LOOP_EVIDENCE_DIR/shot.png", "/tmp/fence-private-" + filepath.Base(home), "$TMPDIR/x", "$GOCACHE/x", "$GOMODCACHE/x", "$npm_config_cache/x"}
 	// Homebrew's bin (on macos-14 runners, owned by the runner's user) is read-only under the fence.
 	brew := ""
 	if runtime.GOOS == "darwin" {

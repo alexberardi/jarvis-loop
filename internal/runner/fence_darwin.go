@@ -50,7 +50,7 @@ func (r *Runner) fenceCommand(f fenceSpec) (*exec.Cmd, error) {
 	}
 	admin := gitAdminDir(dir)
 	writable := append([]string{dir, f.cacheRoot, tmp}, o.Writable...)
-	writable = append(append(writable, r.Config().VerifyWritable...), admin)
+	writable = append(append(append(writable, r.Config().VerifyWritable...), toolWritable(f.home)...), admin)
 	for _, p := range writable {
 		if fi, err := os.Stat(p); err == nil && fi.IsDir() {
 			s.Writable = append(s.Writable, realPath(p))

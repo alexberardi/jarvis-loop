@@ -1,0 +1,50 @@
+{
+  "name": "maestro-home-writable",
+  "about": "#139: Maestro writes ~/.maestro/deps when it starts, so every flow died in the fence with 'Read-only file system' when the runner's verify_writable left ~/.maestro out. The fence now makes ~/.maestro writable whatever verify_writable says (its bin and lib stay read-only). Here the runner's HOME is a fake one, its verify_writable names only ~/.android, and the mobile repo's 'maestro flow' step writes ~/.maestro/deps/applesimutils as Maestro does: it passes, and the item goes on to review. The harness's fences are built the same way (fenceWith), so loop-harness run gets the same ~/.maestro.",
+  "maestro_home": true,
+  "steps": [
+    {
+      "do": "add",
+      "item": "a",
+      "via": "slack",
+      "title": "maestro starts",
+      "text": "[mobile] show the pairing code larger"
+    },
+    {
+      "do": "triage",
+      "item": "a"
+    },
+    {
+      "do": "runner",
+      "claims": "a"
+    },
+    {
+      "do": "runner_idle"
+    }
+  ],
+  "expect": {
+    "stage": {
+      "a": "review"
+    },
+    "prs": 1,
+    "events": [
+      {
+        "item": "a",
+        "kind": "evidence",
+        "actor": "runner",
+        "data": {
+          "name": "^verify-\\d-maestro-flow\\.log$",
+          "label": "^runner verify \"maestro flow\": log, passed \\(0s\\)$"
+        },
+        "count": 1
+      }
+    ],
+    "no_events": [
+      {
+        "item": "a",
+        "kind": "advanced",
+        "outcome": "verify_failed"
+      }
+    ]
+  }
+}

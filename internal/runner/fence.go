@@ -45,6 +45,13 @@ func DefaultVerifyWritable(home string) []string {
 	return []string{filepath.Join(home, ".cache", "jarvis-harness"), filepath.Join(home, ".android"), filepath.Join(home, ".maestro")}
 }
 
+// toolWritable are the paths fenced commands may always write, whatever verify_writable says:
+// ~/.maestro, where Maestro writes its deps and logs at startup (#139: a verify_writable without
+// it left every flow dying with "Read-only file system"). installReadOnly keeps its install read-only.
+func toolWritable(home string) []string {
+	return []string{filepath.Join(home, ".maestro")}
+}
+
 // installReadOnly are the programs inside the writable paths, read-only again: Maestro's own
 // install (~/.maestro/bin and lib), which the user runs unfenced.
 func installReadOnly(home string) []string {

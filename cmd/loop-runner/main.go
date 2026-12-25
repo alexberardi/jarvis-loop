@@ -164,6 +164,7 @@ func run(args []string) error {
 	if err := r.ProbeFence(); err != nil {
 		log.Error("fence unavailable: items with setup or verify steps will go to the user", "err", err)
 	}
+	log.Info("fence writable paths besides the working dirs, caches and ~/.maestro", "verify_writable", r.Config().VerifyWritable)
 	if limit, harness, scopes := r.MemoryCap(); limit > 0 {
 		log.Info("memory cap on each agent session and fenced command", "limit_mib", limit>>20, "harness_and_verify_mib", harness>>20, "systemd_scopes", scopes)
 	} else {
