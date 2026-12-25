@@ -155,7 +155,7 @@ func pipelineFilter(names []string) string {
 // pipelineVerify runs a pipeline-regressions step and fills res: ExitCode 1 with Regressed, or
 // passed (Flaky the suspects that did not confirm); exit 3 when a round's sandbox did not come up,
 // Err when a round gave no summary. The base is a fresh checkout of the mirror's base branch,
-// prepared as a build's worktree is. An error is the runner's (a stop, a checkout, the fence).
+// prepared and set up as a build's worktree is. An error is the runner's (a stop, a checkout, the fence).
 func (r *Runner) pipelineVerify(ctx context.Context, ru *run, st VerifyStep, head, evDir, dir string, log io.Writer, limit time.Duration, res *VerifyResult) error {
 	repeat, confirm := st.Pipeline.Runs()
 	deadline := r.Clock.Now().Add(limit)
@@ -237,7 +237,7 @@ func (r *Runner) pipelineVerify(ctx context.Context, ru *run, st VerifyStep, hea
 	return nil
 }
 
-// checkoutBase checks out the mirror's base branch fresh (prepared as a build's worktree is) for
+// checkoutBase checks out the mirror's base branch fresh (prepared and set up as a build's worktree is) for
 // a step that compares the change with its base itself; removeBase removes it.
 func (r *Runner) checkoutBase(ctx context.Context, ru *run, log io.Writer, tag string) (string, error) {
 	cwd := filepath.Join(r.cfgOf(ru).WorkRoot, fmt.Sprintf("%d-verify-base", ru.item.ID))
@@ -252,6 +252,10 @@ func (r *Runner) checkoutBase(ctx context.Context, ru *run, log io.Writer, tag s
 			r.removeBase(ctx, ru, cwd)
 			return "", fmt.Errorf("prepare %q in the base checkout: %v: %s", c, err, clip(tail(out, 5), 500))
 		}
+	}
+	if err := r.runSetup(ctx, ru.repo.Setup, cwd, ru.dir); err != nil {
+		r.removeBase(ctx, ru, cwd)
+		return "", fmt.Errorf("in the base checkout: %w", err)
 	}
 	base, _ := r.Git.Head(ctx, cwd)
 	fmt.Fprintf(log, "\n[%s] the base: %s at %s\n", tag, ru.repo.Base, base)

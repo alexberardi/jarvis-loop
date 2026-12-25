@@ -1076,3 +1076,27 @@ func TestVerifyLockWaitDoesNotCountAgainstTheCap(t *testing.T) {
 		t.Fatalf("lock wait %ds, want 600", w)
 	}
 }
+
+// The base re-run sets the base checkout up as a build's worktree is (npm ci, a venv): a step that
+// passes only once setup has run passes on the base, so the change's failure stays the change's
+// and no red-main finding is filed (#163).
+func TestVerifyBaseRunRunsTheSetup(t *testing.T) {
+	g := newRig(t, fakeclaude.Good)
+	rc := g.r.Cfg.Repos["demo"]
+	rc.Setup = []string{"mkdir -p .loop/scratch && touch .loop/scratch/setup-done"}
+	g.r.Cfg.Repos["demo"] = rc
+	// Unset up, it fails the way the change does (a plain exit 1), as npx's stray tsc did on #118.
+	g.verifyRepo(VerifyStep{Name: "unit tests", Run: `test -f .loop/scratch/setup-done || exit 1; test ! -f feature.txt`})
+	id := g.toBuild("Add a feature")
+	g.runOnce()
+	d := g.item(id)
+	if d.Item.Stage != pipeline.Build || d.Item.BounceCount != 1 || d.Item.PR != 0 {
+		t.Fatalf("stage %s bounces %d pr %d; log:\n%s", d.Item.Stage, d.Item.BounceCount, d.Item.PR, g.logs.String())
+	}
+	if ev := g.advanced(id); ev.Outcome != "verify_failed" || ev.Data[pipeline.FieldFailsOnMain] != nil || ev.Data["red_main_item"] != nil {
+		t.Fatalf("event %s %+v", ev.Outcome, ev.Data)
+	}
+	if !strings.Contains(g.logs.String(), "the failure is the change's") || !strings.Contains(g.logs.String(), "base_passed=true") {
+		t.Fatalf("the base run did not pass; log:\n%s", g.logs.String())
+	}
+}

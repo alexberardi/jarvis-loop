@@ -157,9 +157,9 @@ func (r *Runner) checkBase(ctx context.Context, ru *run, st VerifyStep, head, di
 	return nil
 }
 
-// runOnBase runs st in a fresh checkout of base, prepared as a build's worktree is, and fills b.
-// ok is false when the run tells nothing about the base (it could not check out, prepare or
-// start, or failed on its environment).
+// runOnBase runs st in a fresh checkout of base, prepared and set up as a build's worktree is, and
+// fills b. ok is false when the run tells nothing about the base (it could not check out, prepare,
+// set up or start, or failed on its environment).
 func (r *Runner) runOnBase(ctx context.Context, ru *run, st VerifyStep, base, dir string, limit time.Duration, b *baseRun) (ok bool, err error) {
 	lg := r.Log.With("item", ru.item.ID, "step", st.Name, "base", base)
 	cwd := filepath.Join(r.cfgOf(ru).WorkRoot, fmt.Sprintf("%d-verify-base", ru.item.ID))
@@ -180,6 +180,11 @@ func (r *Runner) runOnBase(ctx context.Context, ru *run, st VerifyStep, base, di
 			lg.Warn("verify: prepare in the base checkout", "cmd", c, "err", err, "out", clip(tail(out, 5), 500))
 			return false, nil
 		}
+	}
+	// The step needs the repo's dependencies (npm ci, a venv) as on the head (#163).
+	if err := r.runSetup(ctx, ru.repo.Setup, cwd, dir); err != nil {
+		lg.Warn("verify: setup in the base checkout", "err", err)
+		return false, nil
 	}
 	evDir := filepath.Join(dir, "base-evidence")
 	if err := os.MkdirAll(evDir, 0o700); err != nil {
