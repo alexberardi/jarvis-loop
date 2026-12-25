@@ -708,6 +708,8 @@ func (r *Runner) verifyStep(ctx context.Context, ru *run, n int, st VerifyStep, 
 	if !res.Passed() && res.Err == "" && res.Masked == "" && st.Pipeline == nil && st.Pytest == nil && st.Repo == "" && !verifyEnvFailure(res) && VerifyConfigReason(res) == "" {
 		// Does main fail it too? (A pipeline or pytest step compares with the base itself; another repo's
 		// checkout is at its base already. A step failing on its own config fails on main too: #112.)
+		// The base run gets no LOOP_CHANGED, so maestro-filter runs every flow there: a superset of
+		// the head's, which keeps "fails on main too" fair (#186).
 		if err := r.checkBase(ctx, ru, st, head, dir, tag, string(b), limit, deadline, &res); err != nil {
 			return res, err
 		}

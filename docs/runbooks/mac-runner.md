@@ -103,9 +103,10 @@ worked while loopd was on the dev box, kept for a rollback.
      (35+ flows) ran past the run's cap on a one-line change. Give the iOS step (and the Android
      mobile step, if it plays the suite) a `--filter` from `loop-runner maestro-filter`, which reads
      the mobile worktree's `.maestro/COVERAGE.md` and the changed paths (`$LOOP_CHANGED`) and prints
-     the flows of the changed screens plus `nav-tabs` (`--smoke` to change it), or nothing (every
-     flow) when it cannot place a change (a component, navigation, a subflow, `package.json`,
-     native code, an unmapped screen):
+     the flows of the changed screens plus `nav-tabs` (`--smoke` to change it). Only docs, assets,
+     notices, `app.json` and tests get smoke alone; any other change outside the mapped screens and
+     the top-level flows prints nothing (every flow): a component, a subflow, COVERAGE.md,
+     `App.tsx`, `modules/`, `native/`, `plugins/`, `targets/`, `package.json`, an unmapped screen:
 
      ```sh
      scripts/e2e ios --sandbox-env … --mobile-repo "$LOOP_WORKTREE" --filter "$(loop-runner maestro-filter --coverage "$LOOP_WORKTREE/.maestro/COVERAGE.md" --changed "$LOOP_CHANGED")"

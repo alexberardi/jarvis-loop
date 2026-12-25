@@ -10,11 +10,13 @@ parked.
 **Decision.** Verify steps get the change's paths in a file, `$LOOP_CHANGED` (one per line, a
 rename's old path too). `loop-runner maestro-filter` turns them and the mobile repo's
 `.maestro/COVERAGE.md` into a `scripts/e2e --filter`: the flows of the changed screens'
-`flow` rows, the top-level flows the change edits, and a smoke flow (`nav-tabs`). A change outside
-`src/` that is not native code or dependencies (app.json, docs, assets) gets smoke only; tests are
-ignored. It prints nothing, so the whole suite runs, when it cannot place a change: a `src/` file
-outside `src/screens/<Dir>/<Screen>`, a screen no row names, a subflow, `package.json`, `ios/`,
-`android/`, or an unreadable file. The step line is the runner's config
+`flow` rows, the top-level flows the change edits, and a smoke flow (`nav-tabs`). Only docs
+(`*.md`, `docs/`), assets (`assets/`, `screenshots/`, root `*.png`), notices, `app.json` and tests
+get smoke only. Any other change outside the mapped screens and the top-level flows makes it print
+nothing, so the whole suite runs: a `src/` file outside `src/screens/<Dir>/<Screen>`, a screen no
+row names, a subflow, `.maestro/COVERAGE.md` itself, the app root (`App.tsx`, `index.ts`,
+`metro.config.js`), native code and config plugins (`modules/`, `native/`, `plugins/`,
+`targets/`), `package.json`, or an unreadable file. The step line is the runner's config
 (`docs/runbooks/mac-runner.md`); the regression run keeps the whole suite.
 
 **Not chosen: a verify budget apart from the build's.** The runner's kill, verify's deadline and

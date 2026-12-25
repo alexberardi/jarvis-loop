@@ -34,6 +34,17 @@ func TestMaestroFilter(t *testing.T) {
 		{"native or dependency changes: everything", []string{"package.json"}, ""},
 		{"ios: everything", []string{"ios/Podfile"}, ""},
 		{"nothing changed: everything", nil, ""},
+		{"docs: smoke", []string{"docs/x.md"}, `^(nav-tabs)$`},
+		{"an asset: smoke", []string{"assets/icon.png"}, `^(nav-tabs)$`},
+		{"NOTICE: smoke", []string{"NOTICE"}, `^(nav-tabs)$`},
+		{"the app root: everything", []string{"App.tsx"}, ""},
+		{"the entry: everything", []string{"index.ts"}, ""},
+		{"a config plugin: everything", []string{"plugins/withGradleMemory.js"}, ""},
+		{"a native module: everything", []string{"modules/jarvis-wav-recorder/index.ts"}, ""},
+		{"a target: everything", []string{"targets/x/y.swift"}, ""},
+		{"metro config: everything", []string{"metro.config.js"}, ""},
+		{"COVERAGE.md itself: everything", []string{"app.json", ".maestro/COVERAGE.md"}, ""},
+		{"another .maestro file: everything", []string{".maestro/scripts/seed.js"}, ""},
 	} {
 		if got := MaestroFilter(cov, c.changed, smoke); got != c.want {
 			t.Errorf("%s: %q, want %q", c.name, got, c.want)

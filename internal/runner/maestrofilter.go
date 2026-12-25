@@ -10,8 +10,9 @@ import (
 // MaestroFilter is the --filter regexp (jarvis-server's `scripts/e2e ios|android --filter`) for a
 // mobile change's verify: the Maestro flows that cover the changed screens, as the mobile repo's
 // .maestro/COVERAGE.md (coverage, its text) maps them, the flows the change edits, and smoke (flow
-// slugs, e.g. nav-tabs). "" means the whole suite: a change it cannot place (a component, an
-// unmapped screen, a subflow, dependencies or native code), no COVERAGE.md, or nothing changed.
+// slugs, e.g. nav-tabs). Only docs, assets, notices, app.json and tests are smoke-only; "" means
+// the whole suite: any other change (a component, an unmapped screen, a subflow, App.tsx,
+// modules/, plugins/, dependencies, COVERAGE.md itself), no COVERAGE.md, or nothing changed.
 // The regression run plays the whole suite either way (#186).
 func MaestroFilter(coverage string, changed []string, smoke []string) string {
 	rows := coverageRows(coverage)
@@ -22,24 +23,32 @@ func MaestroFilter(coverage string, changed []string, smoke []string) string {
 	for _, p := range changed {
 		base := path.Base(p)
 		switch {
-		case strings.Contains(p, "__tests__/") || strings.Contains(base, ".test.") || strings.Contains(base, ".spec."):
+		case p == ".maestro/COVERAGE.md":
+			return "" // the map itself changed: the head's copy cannot pick the flows that check it
+		case strings.Contains(p, "__tests__/") || strings.Contains(base, ".test.") || strings.Contains(base, ".spec.") ||
+			p == "jest.setup.js":
 			// tests change no screen
+		case p == "app.json" || path.Ext(p) == ".md" || strings.HasPrefix(p, "docs/") ||
+			strings.HasPrefix(base, "NOTICE") || strings.HasPrefix(base, "LICENSE") ||
+			strings.HasPrefix(p, "assets/") || strings.HasPrefix(p, "screenshots/") ||
+			(!strings.Contains(p, "/") && path.Ext(p) == ".png"):
+			// known not to change what the flows see: smoke covers it
 		case strings.HasPrefix(p, ".maestro/subflows/"):
 			return ""
 		case strings.HasPrefix(p, ".maestro/"):
-			if dir, f := path.Split(p); dir == ".maestro/" && path.Ext(f) == ".yaml" {
-				flows = append(flows, strings.TrimSuffix(f, ".yaml"))
+			dir, f := path.Split(p)
+			if dir != ".maestro/" || path.Ext(f) != ".yaml" {
+				return ""
 			}
+			flows = append(flows, strings.TrimSuffix(f, ".yaml"))
 		case strings.HasPrefix(p, "src/screens/"):
 			fs, ok := screenFlows(rows, strings.TrimPrefix(p, "src/screens/"))
 			if !ok {
 				return ""
 			}
 			flows = append(flows, fs...)
-		// shortcut: a fixed list of whole-app paths outside src/; add one when a new kind shows up.
-		case strings.HasPrefix(p, "src/") || p == "package.json" || p == "package-lock.json" ||
-			strings.HasPrefix(p, "ios/") || strings.HasPrefix(p, "android/"):
-			return ""
+		default:
+			return "" // app root, native modules, plugins, dependencies, anything else
 		}
 	}
 	if len(flows) == 0 {
