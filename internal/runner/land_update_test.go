@@ -113,3 +113,40 @@ func TestLandUpdateCap(t *testing.T) {
 		t.Fatalf("%d merges, want none", merges)
 	}
 }
+
+// #161: the mirror's copy of the branch is a stale run's commit, diverged from the PR's head
+// (another runner rebased and pushed it). Land takes the remote's: the stale commit is kept under
+// BackupRef, the merge is pushed and merged, instead of "reconcile it by hand".
+func TestLandStaleMirrorBranchTakesTheRemote(t *testing.T) {
+	g := newRig(t, fakeclaude.Good)
+	id, gh := g.toLand("Stale mirror")
+	it := g.item(id).Item
+	oldHead := it.HeadSHA
+	mirror := g.r.mirrorPath("demo")
+	// A stale run's commit on main's old tip: neither an ancestor of the PR's head nor of the merge.
+	tree := gitT(t, mirror, "rev-parse", "refs/remotes/origin/main^{tree}")
+	stale := gitT(t, mirror, "commit-tree", tree, "-p", "refs/remotes/origin/main", "-m", "stale run")
+	gitT(t, mirror, "update-ref", "refs/heads/"+it.Branch, stale)
+	g.pushMain("other.txt", "someone else's change\n")
+	gh.view = func(pr *LandPR) {
+		if pr.State != "OPEN" {
+			return
+		}
+		pr.HeadRefOid = g.remoteHead(it.Branch)
+		pr.MergeStateStatus = "BEHIND"
+		if pr.HeadRefOid != oldHead {
+			pr.MergeStateStatus = "CLEAN"
+		}
+	}
+	g.stages(StageLand)
+	if !g.runOnce() {
+		t.Fatalf("no land claim; log:\n%s", g.logs.String())
+	}
+	newHead := g.remoteHead(it.Branch)
+	if d := g.item(id).Item; newHead == oldHead || d.Stage != pipeline.Done || d.HeadSHA != newHead {
+		t.Fatalf("stage %s at %s, want done at a new merge; log:\n%s", d.Stage, short7(d.HeadSHA), g.logs.String())
+	}
+	if h := gitT(t, mirror, "rev-parse", BackupRef(it.Branch, stale)); h != stale {
+		t.Fatalf("backup %s, want the stale %s", h, stale)
+	}
+}

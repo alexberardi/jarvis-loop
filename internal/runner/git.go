@@ -244,7 +244,7 @@ func (g Git) AddWorktree(ctx context.Context, mirror, path, branch, base string,
 	return ahead, err
 }
 
-// BackupRef is where AddWorktree keeps a mirror's branch head it replaced with the remote's:
+// BackupRef is where AddWorktree (and land's mergeBase) keep a mirror's branch head they replaced:
 // refs/backup/<item>-<sha> (the item's id from loop/<id>-<slug>). Nothing in the runner deletes it.
 func BackupRef(branch, sha string) string {
 	name := strings.TrimPrefix(branch, "loop/")

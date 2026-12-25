@@ -29,6 +29,12 @@ branch itself and its push had failed. Each needed a push or ref fix by hand.
 Nothing in the runner deletes `refs/backup/*` (the mirror's `fetch --prune` only prunes
 `refs/remotes/`), so a reset never loses a commit.
 
+**Land too (2026-12-25, #161).** Land builds its merge on the PR's head (the reviewed remote), so a
+mirror branch that is not behind that merge is likewise a stale run's copy: `mergeBase` keeps it
+under `BackupRef` and moves the branch to the merge, instead of refusing with "reconcile it by
+hand". The push stays non-forced and is checked against the remote after, so a remote that moved
+past the PR's head is still refused, not overwritten.
+
 ## Not decided here
 
 Pruning old backup refs; they are small and rare.
