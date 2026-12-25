@@ -295,34 +295,40 @@ func (r *Runner) keepAliveIn(ctx context.Context, ru *run, phase, note, step str
 	}
 }
 
-// acquireVerifyLock takes the machine's verify lock (one verify at a time: the GPU model, the
-// emulator and the mobile build dir are single), heartbeating while it waits.
+// acquireVerifyLock takes the machine's verify lock (one verify at a time: the GPU model and the
+// mobile build dir are single), heartbeating while it waits.
 func (r *Runner) acquireVerifyLock(ctx context.Context, ru *run) (func(), error) {
-	if f, err := tryLockFile(r.cfgOf(ru).VerifyLock); err != nil {
-		return nil, fmt.Errorf("the verify lock %s: %w", r.cfgOf(ru).VerifyLock, err)
+	return r.acquireLock(ctx, ru, r.cfgOf(ru).VerifyLock, "waiting for the verify lock", "another verify")
+}
+
+// acquireLock takes the lock file at path, heartbeating with the note wait while it waits (up to
+// VerifyLockWait); the wait counts as lock wait (#119). holder names who keeps it, for the error.
+func (r *Runner) acquireLock(ctx context.Context, ru *run, path, wait, holder string) (func(), error) {
+	if f, err := tryLockFile(path); err != nil {
+		return nil, fmt.Errorf("the lock %s: %w", path, err)
 	} else if f != nil {
 		return func() { closeLock(f) }, nil
 	}
-	r.Log.Info("waiting for the verify lock", "item", ru.item.ID, "lock", r.cfgOf(ru).VerifyLock)
+	r.Log.Info(wait, "item", ru.item.ID, "lock", path)
 	defer r.lockWaiting(ru)()
 	var f *os.File
 	var lerr error
 	got := make(chan struct{})
 	go func() {
-		f, lerr = lockFile(r.cfgOf(ru).VerifyLock)
+		f, lerr = lockFile(path)
 		close(got)
 	}()
-	switch r.keepAlive(ctx, ru, "waiting for the verify lock", "waiting for the verify lock", got, VerifyLockWait) {
+	switch r.keepAlive(ctx, ru, wait, wait, got, VerifyLockWait) {
 	case waitDone:
 	case waitTimeout:
 		go func() { <-got; closeLock(f) }()
-		return nil, fmt.Errorf("another verify held %s for %s", r.cfgOf(ru).VerifyLock, VerifyLockWait)
+		return nil, fmt.Errorf("%s held %s for %s", holder, path, VerifyLockWait)
 	default:
 		go func() { <-got; closeLock(f) }()
 		return nil, errVerifyStopped
 	}
 	if lerr != nil {
-		return nil, fmt.Errorf("the verify lock %s: %w", r.cfgOf(ru).VerifyLock, lerr)
+		return nil, fmt.Errorf("the lock %s: %w", path, lerr)
 	}
 	return func() { closeLock(f) }, nil
 }
@@ -390,6 +396,12 @@ func (r *Runner) runVerify(ctx context.Context, ru *run, head string, changed []
 		return nil, err
 	}
 	defer release()
+	// An emulator item's steps drive the emulator: never beside another run's harness command (#145).
+	releaseEmu, err := r.acquireEmulatorLock(ctx, ru, ru.needsEmulator())
+	if err != nil {
+		return nil, err
+	}
+	defer releaseEmu()
 	// Stay inside loopd's per-run cap: a verify that would outlive it ends as the runner's own
 	// failure, not an overtime. The cap grows by the lock wait, as loopd's does (#119).
 	maxRun := r.maxRun(ctx, ru)

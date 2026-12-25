@@ -72,7 +72,8 @@ func TestChooseWorkRegression(t *testing.T) {
 		{"it shares the active-agents limit", two, nil, nil, web, []LiveLease{build, {ItemID: 5, Stage: Review}}, all, 0, 0, 0},
 		{"mobile needs the emulator capability", ctl, []Item{waiting(1, Build, "P3", 0)}, nil, mobile, nil, noEmu, 1, 0, 0},
 		{"web needs none", ctl, nil, nil, web, nil, noEmu, 0, 7, 0},
-		{"mobile waits for the emulator limit", ctl, []Item{waiting(1, Build, "P3", 0)}, nil, mobile, []LiveLease{emuBuild}, all, 1, 0, 0},
+		// The runner's emulator lock keeps the suite and a build's harness command apart (#145).
+		{"mobile runs beside an emulator build", ctl, []Item{waiting(1, Build, "P3", 0)}, nil, mobile, []LiveLease{emuBuild}, all, 0, 8, 0},
 		{"mobile takes the free emulator", ctl, nil, nil, mobile, []LiveLease{build}, all, 0, 8, 0},
 		{"not for a runner that does not ask", ctl, []Item{waiting(1, Build, "P3", 0)}, nil, web, nil,
 			ClaimRequest{Agent: "a", Kinds: []string{WorkItem}}, 1, 0, 0},

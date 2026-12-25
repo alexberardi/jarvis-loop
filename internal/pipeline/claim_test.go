@@ -98,8 +98,9 @@ func TestChoose(t *testing.T) {
 			[]LiveLease{{ItemID: 8, Stage: Build, Resources: []string{"gpu"}}}, allCaps, 1},
 		{"voice at limit", ctl, []Item{waiting(1, Build, "P1", 0, "gpu", "voice")},
 			[]LiveLease{{ItemID: 8, Stage: Build, Resources: []string{"voice"}}}, allCaps, 0},
-		{"emulator at limit", ctl, []Item{waiting(1, Build, "P1", 0, "emulator")},
-			[]LiveLease{{ItemID: 8, Stage: Build, Resources: []string{"emulator"}}}, allCaps, 0},
+		// The emulator is locked per harness command, not per run (#145): no limit by default.
+		{"emulator has no limit", ctl, []Item{waiting(1, Build, "P1", 0, "emulator")},
+			[]LiveLease{{ItemID: 8, Stage: Build, Resources: []string{"emulator"}}}, allCaps, 1},
 		{"limits from control", gpu1, []Item{waiting(1, Build, "P1", 0, "gpu")},
 			[]LiveLease{{ItemID: 8, Stage: Build, Resources: []string{"gpu"}}}, allCaps, 0},
 		{"unlimited resource", ctl, []Item{waiting(1, Build, "P1", 0, "macos")},
@@ -420,12 +421,43 @@ func TestActivityLockWait(t *testing.T) {
 	}
 }
 
-// A resource's limit is each runner's own (TotalSuffix): with emulator:1, the dev box and the
-// mini each run an emulator item at once; a runner at its own limit waits; "emulator_total" caps
-// the resource across runners; the flow panel reads a resource as full when every runner offering
-// it is.
+// An emulator item holds the emulator only while a harness command runs (#145): one runner with
+// free slots claims a second emulator item while it runs the first; the capability is still
+// needed, and emulator_total, when set, still caps them.
+func TestEmulatorItemsShareARunner(t *testing.T) {
+	ctl := DefaultControl()
+	capped := DefaultControl()
+	capped.Limits = map[string]int{"emulator_total": 1}
+	items := []Item{waiting(1, Build, "P2", time.Hour, "emulator"), waiting(2, Build, "P2", 0, "emulator")}
+	devbox := ClaimRequest{Runner: "devbox", Agent: "a", Capabilities: []string{"emulator"}}
+	onDevbox := []LiveLease{{ItemID: 1, Runner: "devbox", Stage: Build, Resources: []string{"emulator"}}}
+	for _, c := range []struct {
+		name string
+		ctl  Control
+		req  ClaimRequest
+		want int64
+	}{
+		{"the busy runner takes the second one", ctl, devbox, 2},
+		{"the capability is still needed", ctl, ClaimRequest{Runner: "web", Agent: "b"}, 0},
+		{"a total still caps them", capped, devbox, 0},
+	} {
+		got, ok := Choose(c.ctl, items, nil, onDevbox, c.req, nil)
+		if !ok && c.want != 0 || ok && got.ID != c.want {
+			t.Errorf("%s: got %d (ok %v), want %d", c.name, got.ID, ok, c.want)
+		}
+	}
+	if got := WaitReason(ctl, Pace{Agents: 4}, items[1], nil, onDevbox, nil, nil, nil, nil, map[string]int{"emulator": 1}); got != WaitReady {
+		t.Errorf("WaitReason %q, want ready", got)
+	}
+}
+
+// A resource's limit is each runner's own (TotalSuffix): with emulator:1 (a limit the user sets;
+// none by default since #145), the dev box and the mini each run an emulator item at once; a
+// runner at its own limit waits; "emulator_total" caps the resource across runners; the flow
+// panel reads a resource as full when every runner offering it is.
 func TestResourceLimitsPerRunner(t *testing.T) {
-	ctl := DefaultControl() // emulator: 1
+	ctl := DefaultControl()
+	ctl.Limits = map[string]int{"emulator": 1}
 	capped := DefaultControl()
 	capped.Limits = map[string]int{"emulator": 1, "emulator_total": 1}
 	items := []Item{waiting(1, Build, "P2", time.Hour, "emulator"), waiting(2, Build, "P2", 0, "emulator")}

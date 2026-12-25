@@ -1,0 +1,29 @@
+{
+  "name": "emulator-items-share-a-runner",
+  "about": "#145, measured 2026-12-25: six phone items waited while each emulator runner ran one, though a run uses the emulator only for a few minutes of harness flows. An emulator item no longer holds the runner's emulator for its whole run: the runner locks it per harness command (and per verify step), so a runner with free slots claims a second emulator item while its agent on the first is still running. The emulator capability is still needed.",
+  "capabilities": ["emulator"],
+  "stages": ["build"],
+  "slots": 2,
+  "steps": [
+    {"do": "add", "item": "a", "via": "slack", "title": "pairing flow", "text": "[mobile] verify the pairing flow on the emulator"},
+    {"do": "triage", "item": "a", "resources": "emulator"},
+    {"do": "add", "item": "b", "via": "slack", "title": "settings flow", "text": "[mobile] verify the settings flow on the emulator"},
+    {"do": "triage", "item": "b", "resources": "emulator"},
+    {"do": "script", "item": "a", "play": "hang"},
+    {"do": "runner", "claims": "a"},
+    {"do": "agent_running", "item": "a"},
+    {"do": "runner", "claims": "b"},
+    {"do": "wait", "stage": {"b": "review"}},
+    {"do": "expect", "stage": {"a": "build", "b": "review"}, "leased": {"a": true}},
+    {"do": "command", "as": "approver", "text": "stop", "answer": "^Stopped: running agents stop at their next heartbeat"},
+    {"do": "clock", "advance": "60s"},
+    {"do": "runner_idle"}
+  ],
+  "expect": {
+    "stage": {"a": "build", "b": "review"},
+    "events": [
+      {"item": "a", "kind": "claimed", "actor": "runner", "count": 1},
+      {"item": "b", "kind": "advanced", "outcome": "pr_opened", "actor": "runner", "count": 1}
+    ]
+  }
+}

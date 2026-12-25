@@ -106,6 +106,9 @@ func (r *Runner) agentActivity(ru *run, st *streamStats) *pipeline.Activity {
 	if ru.orch != nil {
 		a.Phase = "orchestrator agent"
 	}
+	if ru.waitingForEmulator() {
+		a.Step = waitEmulator
+	}
 	a.Todos = append([]pipeline.Todo(nil), st.act.todos...)
 	a.Recent = append([]string(nil), st.act.recent...)
 	if vals := runSecrets(ru); len(vals) > 0 { // a QA run's env values never reach the board (qaredact.go)

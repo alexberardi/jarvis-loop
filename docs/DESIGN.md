@@ -110,7 +110,7 @@ A runner is a small daemon on a machine that can do the work. It polls `loopd` c
 | land | 3 at a time, in each runner's `land_slots` lanes (default 3) | land mostly waits on CI; one at a time drained the queue one CI run at a time ([2026-10-18](decisions/2026-10-18-land-never-waits.md)) |
 | `gpu` (the shared live model) | 2 per runner, 2 in total (`gpu_total`) | the installed engine has one slot; the house comes first |
 | `voice` (CPU whisper) | 1 per runner | about 2.4 s of CPU per utterance at 8 threads |
-| `emulator` | 1 per runner | a headless emulator plus a release build is heavy; each machine has its own |
+| `emulator` | none (a lock per harness command) | each machine has one; a run holds it only while a harness command or a verify step uses it, so several emulator items run on one runner ([decision](decisions/2026-12-24-emulator-lock-per-command.md), #145) |
 | `qwen` (qwen builds, across runners) | 1 | prod's background label, which the household's background jobs share; a build with no builder set that finds it busy builds with claude, or, if size M, waits under a claude pace ([2026-10-19](decisions/2026-10-19-qwen-routing.md)) |
 
 A resource's limit is each runner's own capacity (2026-12-24, [decision](decisions/2026-12-24-runner-self-care.md)): two runners with an emulator each run an emulator item at once. `<resource>_total` (`emulator_total`), when set, caps a resource across all runners; `gpu_total` defaults to 2, since the live model is the house's one, not each machine's (#132).
