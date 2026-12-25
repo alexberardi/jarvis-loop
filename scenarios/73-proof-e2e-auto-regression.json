@@ -1,0 +1,36 @@
+{
+  "name": "proof-e2e-auto-regression",
+  "about": "loopd queues a regression run itself for e2e checks left waiting (#160). An app item reaches qa with an e2e proof naming the inbox spec. Nobody asks for a run: once the merge has settled (pipeline.AutoRegressionSettle, 20 min), the next claim queues one (via auto, by loopd) for the suite its tests need (web), the regression runner takes it, the spec passes and the loop verifies the item. A second poll after the run queues nothing more.",
+  "stages": ["build", "review", "land", "regression"],
+  "steps": [
+    {"do": "e2e", "outcome": "pass"},
+    {"do": "add", "item": "a", "title": "Inbox detail delete"},
+    {"do": "command", "as": "approver", "text": "qa 1"},
+    {"do": "script", "item": "a", "proof": [{"kind": "e2e", "tests": ["e2e/web/tests/inbox.spec.ts"]}]},
+    {"do": "triage", "item": "a"},
+    {"do": "ci", "main": {"ci": "pass"}},
+    {"do": "runner", "claims": "a"},
+    {"do": "runner_idle"},
+    {"do": "ci", "item": "a", "checks": {"check": "pass"}},
+    {"do": "runner", "claims": "a"},
+    {"do": "runner_idle"},
+    {"do": "runner", "claims": "a"},
+    {"do": "runner_idle"},
+    {"do": "expect", "stage": {"a": "qa"},
+     "board": {"a": {"column": "QA", "card": "waiting for a proof</span>[\\s\\S]*waits for: e2e: e2e/web/tests/inbox\\.spec\\.ts"}}},
+    {"do": "clock", "advance": "20m"},
+    {"do": "runner", "claims": "regression"},
+    {"do": "runner_idle"},
+    {"do": "clock", "advance": "1h"},
+    {"do": "runner_idle"},
+    {"do": "expect", "stage": {"a": "done"},
+     "events": [
+       {"kind": "regression_queued", "actor": "loopd", "count": 1, "data": {"suite": "^web$", "via": "^auto$"}},
+       {"item": "a", "kind": "verified", "actor": "loop (proof)", "data": {"words": "^Proof passed: e2e: e2e/web/tests/inbox\\.spec\\.ts \\(passed\\)\\. Regression R1: /board/regressions/1$"}},
+       {"kind": "regression_done", "data": {"verified": "1"}}]}
+  ],
+  "expect": {
+    "stage": {"a": "done"},
+    "no_events": [{"item": "a", "kind": "verified", "actor": "approver"}]
+  }
+}

@@ -93,3 +93,25 @@ func RegressionTaker(resources []string, runners []RunnerSeen, now time.Time) bo
 		return now.Sub(r.LastSeen) <= RunnerSeenWindow && (ClaimRequest{Kinds: r.Kinds}).wants(WorkRegression) && subset(resources, r.Capabilities)
 	})
 }
+
+// AutoRegressionSettle is how long loopd waits after the last merge of an item whose e2e check
+// waits before it queues a run itself (#160): a burst of merges shares one run.
+const AutoRegressionSettle = 20 * time.Minute
+
+// AutoSuite is the suite that runs tests, the e2e checks' names: mobile when all are Maestro
+// flows (a .maestro/ path or "mobile: title"), web when none is, else all.
+func AutoSuite(tests []string) string {
+	mobile := 0
+	for _, t := range tests {
+		if strings.HasPrefix(t, ".maestro/") || strings.Contains(t, "/.maestro/") || strings.HasPrefix(t, "mobile: ") {
+			mobile++
+		}
+	}
+	switch mobile {
+	case len(tests):
+		return SuiteMobile
+	case 0:
+		return SuiteWeb
+	}
+	return SuiteAll
+}

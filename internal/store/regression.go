@@ -281,25 +281,122 @@ func (s *Store) QueueRegression(ctx context.Context, actor, suite, via string) (
 		if open != nil {
 			return errf(CodeRegressionOpen, "regression R%d (%s) is already %s; one runs at a time", open.ID, open.Suite, open.Status)
 		}
-		now := s.clock.Now()
-		res, err := tx.Exec(`INSERT INTO regressions (suite, status, requested_by, via, created_at, updated_at) VALUES (?,?,?,?,?,?)`,
-			suite, RegQueued, actor, via, now.UnixNano(), now.UnixNano())
-		if err != nil {
-			return err
-		}
-		id, err := res.LastInsertId()
-		if err != nil {
-			return err
-		}
-		out = Regression{ID: id, Suite: suite, Status: RegQueued, RequestedBy: actor, Via: via, CreatedAt: now, UpdatedAt: now}
-		data := regEventData(out)
-		data["via"] = via
-		return s.event(tx, Event{Actor: actor, Kind: KindRegQueued, Data: data})
+		out, err = s.queueRegression(tx, actor, suite, via)
+		return err
 	})
 	if err != nil {
 		return out, s.refuse(ctx, actor, 0, "regression", err)
 	}
 	return out, nil
+}
+
+func (s *Store) queueRegression(tx *sql.Tx, actor, suite, via string) (Regression, error) {
+	now := s.clock.Now()
+	res, err := tx.Exec(`INSERT INTO regressions (suite, status, requested_by, via, created_at, updated_at) VALUES (?,?,?,?,?,?)`,
+		suite, RegQueued, actor, via, now.UnixNano(), now.UnixNano())
+	if err != nil {
+		return Regression{}, err
+	}
+	id, err := res.LastInsertId()
+	if err != nil {
+		return Regression{}, err
+	}
+	out := Regression{ID: id, Suite: suite, Status: RegQueued, RequestedBy: actor, Via: via, CreatedAt: now, UpdatedAt: now}
+	data := regEventData(out)
+	data["via"] = via
+	return out, s.event(tx, Event{Actor: actor, Kind: KindRegQueued, Data: data})
+}
+
+// autoRegression queues a run itself (#160, via auto) when none is open and some qa item's e2e
+// check waits on a merge newer than the claim of the last run of a suite that plays its tests (an
+// older one, that run already had the chance to decide), once the newest such merge is
+// pipeline.AutoRegressionSettle old, for the suite their tests need (pipeline.AutoSuite), and only
+// while a runner seen can take it.
+func (s *Store) autoRegression(tx *sql.Tx, cs claimState, now time.Time) error {
+	if open, err := openRegression(tx); err != nil || open != nil {
+		return err
+	}
+	items, err := e2eItems(tx)
+	if err != nil {
+		return err
+	}
+	var tests []string
+	var newest int64
+	for _, it := range items {
+		var waiting []string
+		for _, c := range it.Proof.Checks {
+			if c.Kind == pipeline.ProofE2E && c.State == pipeline.CheckWaiting {
+				waiting = append(waiting, c.Tests...)
+			}
+		}
+		if len(waiting) == 0 {
+			continue
+		}
+		// Only a run of a suite that plays its tests had the chance to decide them.
+		var last int64
+		if err := tx.QueryRow(`SELECT COALESCE(MAX(claimed_at), 0) FROM regressions WHERE suite IN (?, ?)`,
+			pipeline.AutoSuite(waiting), pipeline.SuiteAll).Scan(&last); err != nil {
+			return err
+		}
+		since, err := mergedAt(tx, it.ID)
+		if err != nil {
+			return err
+		}
+		if since <= last {
+			continue
+		}
+		newest = max(newest, since)
+		tests = append(tests, waiting...)
+	}
+	if len(tests) == 0 || now.Sub(time.Unix(0, newest)) < pipeline.AutoRegressionSettle {
+		return nil
+	}
+	suite := pipeline.AutoSuite(tests)
+	if !pipeline.RegressionTaker(pipeline.SuiteResources(suite), cs.runners, now) {
+		return nil
+	}
+	_, err = s.queueRegression(tx, "loopd", suite, "auto")
+	return err
+}
+
+// e2eItems are the qa items with an e2e check, not waiting for their deploy.
+func e2eItems(tx *sql.Tx) ([]pipeline.Item, error) {
+	rows, err := tx.Query(`SELECT id FROM items WHERE stage = 'qa' AND proof LIKE '%"kind":"e2e"%' ORDER BY id`)
+	if err != nil {
+		return nil, err
+	}
+	var ids []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	var out []pipeline.Item
+	for _, id := range ids {
+		it, err := loadItem(tx, id)
+		if err != nil {
+			return nil, err
+		}
+		if it.Proof != nil && !it.AwaitingDeploy {
+			out = append(out, it)
+		}
+	}
+	return out, nil
+}
+
+// mergedAt is when an item last merged (or, for the loop's own repo, deployed), 0 if never.
+func mergedAt(tx *sql.Tx, id int64) (int64, error) {
+	var since int64
+	err := tx.QueryRow(`SELECT COALESCE(MAX(at), 0) FROM events WHERE item_id = ?
+		AND ((kind = 'advanced' AND outcome = ?) OR kind = 'deployed')`, id, string(pipeline.Merged)).Scan(&since)
+	return since, err
 }
 
 // regCandidate is the queued run a claim may start, or nil.
@@ -617,35 +714,15 @@ func (s *Store) regressionProofs(tx *sql.Tx, r Regression, tests []RegressionTes
 	for _, t := range tests {
 		run.Tests = append(run.Tests, pipeline.E2ETest{N: t.N, Name: t.Key(), File: t.File, Status: t.Status, Error: t.Error, Screenshot: t.Screenshot})
 	}
-	rows, err := tx.Query(`SELECT id FROM items WHERE stage = 'qa' AND proof LIKE '%"kind":"e2e"%' ORDER BY id`)
+	items, err := e2eItems(tx)
 	if err != nil {
 		return nil, nil, err
 	}
-	var ids []int64
-	for rows.Next() {
-		var id int64
-		if err := rows.Scan(&id); err != nil {
-			rows.Close()
-			return nil, nil, err
-		}
-		ids = append(ids, id)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return nil, nil, err
-	}
 	now := s.clock.Now()
-	for _, id := range ids {
-		it, err := loadItem(tx, id)
+	for _, it := range items {
+		id := it.ID
+		since, err := mergedAt(tx, id)
 		if err != nil {
-			return nil, nil, err
-		}
-		if it.Proof == nil || it.AwaitingDeploy {
-			continue
-		}
-		var since int64
-		if err := tx.QueryRow(`SELECT COALESCE(MAX(at), 0) FROM events WHERE item_id = ?
-			AND ((kind = 'advanced' AND outcome = ?) OR kind = 'deployed')`, id, string(pipeline.Merged)).Scan(&since); err != nil {
 			return nil, nil, err
 		}
 		if since == 0 || since >= r.ClaimedAt.UnixNano() {
