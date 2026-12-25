@@ -129,7 +129,8 @@ func (r *Runner) upgradeLoop(ctx context.Context) {
 
 // Upgrade is one pass: tell loopd a failure still untold, confirm this build once it reaches
 // loopd, report a failed loop deploy (a runner that lands), and upgrade to loopd's revision when
-// it is newer than this build and no run is live. It drains after a swap.
+// it is newer than this build: it builds at once, then claims nothing new until no run is live,
+// swaps and drains (a busy runner upgrades within its longest live run, not at an idle moment).
 func (r *Runner) Upgrade(ctx context.Context) {
 	if r.BinDir == "" || r.Draining() {
 		return
@@ -166,6 +167,7 @@ func (r *Runner) Upgrade(ctx context.Context) {
 	}
 	rev := b.Revision
 	if r.Revision == "" || rev == "" || rev == r.Revision || st.Fails[rev] >= UpgradeFailsMax {
+		r.dropPrepared() // loopd moved off the build prepared: claim again
 		return
 	}
 	key, repo := r.loopRepo()
@@ -174,13 +176,40 @@ func (r *Runner) Upgrade(ctx context.Context) {
 		if err != nil {
 			r.Log.Warn("upgrade: is loopd's build newer", "revision", short7(rev), "err", err)
 		}
+		r.dropPrepared()
 		return // never a downgrade, nor a side branch
 	}
 	log := r.Log.With("revision", short7(rev), "runner_revision", short7(r.Revision))
-	// Only an idle runner upgrades: live runs exec loop-guard and loop on every tool call. Holding
+	// Build first, while the live runs go on: a busy runner (8 slots, always one run live) never
+	// had an idle moment to build in, and stayed on its old build all day (2026-12-24).
+	if p := r.prepared; p == nil || p.rev != rev {
+		r.dropPrepared()
+		log.Info("upgrade: loopd runs a newer build; building it")
+		out, names, step, err := r.buildUpgrade(ctx, key, repo, rev)
+		if err != nil {
+			if st.Fails == nil {
+				st.Fails = map[string]int{}
+			}
+			st.Fails[rev]++
+			log.Warn("upgrade failed", "step", step, "attempt", st.Fails[rev], "err", err)
+			if st.Fails[rev] >= UpgradeFailsMax {
+				st.Notice = &UpgradeNotice{What: "upgrade", Step: step, Revision: rev}
+				if r.Client.LoopFailed(ctx, "upgrade", step, rev) == nil {
+					st.Notice = nil
+				}
+			}
+			save()
+			return
+		}
+		r.prepared = &preparedUpgrade{rev: rev, out: out, names: names}
+		log.Info("upgrade: built; claiming nothing new until the live runs end, then swapping")
+		// Claim nothing new: the live runs end within the run cap, then the swap and the restart.
+		r.upgradeHold.Store(true)
+	}
+	// Swap only on an idle runner: live runs exec loop-guard and loop on every tool call. Holding
 	// runMu keeps new claims off (claimAndRunIn) until the drain stops them for good.
 	if !r.runMu.TryLock() {
-		log.Debug("upgrade: waiting for the live runs to end")
+		log.Debug("upgrade: built; waiting for the live runs to end")
 		return
 	}
 	defer r.runMu.Unlock()
@@ -188,23 +217,18 @@ func (r *Runner) Upgrade(ctx context.Context) {
 	busy := len(r.live) > 0
 	r.liveMu.Unlock()
 	if busy {
-		log.Debug("upgrade: waiting for the live runs' cleanup to end")
+		log.Debug("upgrade: built; waiting for the live runs' cleanup to end")
 		return
 	}
-	log.Info("upgrade: loopd runs a newer build; building it")
-	names, step, err := r.upgradeTo(ctx, key, repo, rev)
+	p := r.prepared
+	names, step, err := r.swapUpgrade(p.out, p.names)
+	r.dropPrepared()
 	if err != nil {
 		if st.Fails == nil {
 			st.Fails = map[string]int{}
 		}
 		st.Fails[rev]++
 		log.Warn("upgrade failed", "step", step, "attempt", st.Fails[rev], "err", err)
-		if st.Fails[rev] >= UpgradeFailsMax {
-			st.Notice = &UpgradeNotice{What: "upgrade", Step: step, Revision: rev}
-			if r.Client.LoopFailed(ctx, "upgrade", step, rev) == nil {
-				st.Notice = nil
-			}
-		}
 		save()
 		return
 	}
@@ -231,23 +255,55 @@ func (r *Runner) loopRepo() (string, RepoConfig) {
 	return LoopSlug, RepoConfig{Slug: LoopSlug, Remote: "https://github.com/" + LoopSlug + ".git", Base: "main"}
 }
 
+// preparedUpgrade is a new build waiting for the runner to be idle (Upgrade): rev's binaries
+// (names) in out, next to the old ones.
+type preparedUpgrade struct {
+	rev, out string
+	names    []string
+}
+
+// dropPrepared removes a prepared build (one swapped, or loopd moved on) and lets claims go on.
+func (r *Runner) dropPrepared() {
+	if r.prepared != nil {
+		os.RemoveAll(r.prepared.out)
+		r.prepared = nil
+	}
+	r.upgradeHold.Store(false)
+}
+
 // upgradeTo builds rev, smoke-tests it and swaps it in for the shipped binaries next to
 // loop-runner. It names the binaries swapped, or the step that failed.
 func (r *Runner) upgradeTo(ctx context.Context, key string, repo RepoConfig, rev string) (names []string, step string, err error) {
+	out, names, step, err := r.buildUpgrade(ctx, key, repo, rev)
+	if err != nil {
+		return nil, step, err
+	}
+	defer os.RemoveAll(out)
+	return r.swapUpgrade(out, names)
+}
+
+// buildUpgrade builds rev and smoke-tests it in a new directory next to the shipped binaries
+// (out, which the caller removes). It names the binaries built, or the step that failed.
+func (r *Runner) buildUpgrade(ctx context.Context, key string, repo RepoConfig, rev string) (out string, names []string, step string, err error) {
 	for _, n := range Shipped {
 		if _, err := os.Stat(filepath.Join(r.BinDir, n)); err == nil {
 			names = append(names, n)
 		}
 	}
 	if !slices.Contains(names, "loop-runner") {
-		return nil, "build", fmt.Errorf("no loop-runner in %s", r.BinDir)
+		return "", nil, "build", fmt.Errorf("no loop-runner in %s", r.BinDir)
 	}
 	// The new build sits next to the old one, so the swap is a rename on one filesystem.
-	out, err := os.MkdirTemp(r.BinDir, ".upgrade-")
+	out, err = os.MkdirTemp(r.BinDir, ".upgrade-")
 	if err != nil {
-		return nil, "build", err
+		return "", nil, "build", err
 	}
-	defer os.RemoveAll(out)
+	defer func() {
+		if err != nil {
+			os.RemoveAll(out)
+			out = ""
+		}
+	}()
 	build := r.UpgradeBuild
 	if build == nil {
 		build = func(ctx context.Context, rev, out string, names []string) error {
@@ -255,24 +311,29 @@ func (r *Runner) upgradeTo(ctx context.Context, key string, repo RepoConfig, rev
 		}
 	}
 	if err := build(ctx, rev, out, names); err != nil {
-		return nil, "build", err
+		return "", nil, "build", err
 	}
 	// The new loop-runner must run and be the build asked for (its vcs stamp).
 	sctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	got, err := exec.CommandContext(sctx, filepath.Join(out, "loop-runner"), "version").Output()
 	cancel()
 	if err != nil {
-		return nil, "smoke test (loop-runner version)", err
+		return "", nil, "smoke test (loop-runner version)", err
 	}
 	// `loop-runner version` prints "loop-runner <rev>" (cmd/loop-runner).
 	if v := strings.TrimSpace(string(got)); strings.TrimPrefix(v, "loop-runner ") != rev {
-		return nil, "smoke test (loop-runner version)", fmt.Errorf("the new build says %q, want %s", v, rev)
+		return "", nil, "smoke test (loop-runner version)", fmt.Errorf("the new build says %q, want %s", v, rev)
 	}
 	for _, n := range names {
 		if _, err := os.Stat(filepath.Join(out, n)); err != nil {
-			return nil, "build", fmt.Errorf("the build made no %s: %w", n, err)
+			return "", nil, "build", fmt.Errorf("the build made no %s: %w", n, err)
 		}
 	}
+	return out, names, "", nil
+}
+
+// swapUpgrade swaps the binaries built in out in for the shipped ones next to loop-runner.
+func (r *Runner) swapUpgrade(out string, names []string) ([]string, string, error) {
 	// Swap: each old binary to <name>.prev, the new one in; a failure puts back what moved.
 	var done []string
 	undo := func() {

@@ -74,14 +74,14 @@ func TestQwenLimit(t *testing.T) {
 	busy := []LiveLease{{ItemID: 9, Stage: Build, Qwen: true}}
 	qwenItem := sized(waiting(1, Build, "P3", 0), "M", BuilderQwen)
 	normal := Pace{Agents: 4}
-	if got := WaitReason(DefaultControl(), normal, qwenItem, nil, busy, nil, nil, nil, []string{BuilderQwen}); got != LimitReason(LimitQwen, 1) {
+	if got := WaitReason(DefaultControl(), normal, qwenItem, nil, busy, nil, nil, nil, []string{BuilderQwen}, nil); got != LimitReason(LimitQwen, 1) {
 		t.Fatalf("a qwen item while qwen is busy: %q", got)
 	}
 	routed := sized(waiting(1, Build, "P3", 0), "M", "")
-	if got := WaitReason(DefaultControl(), normal, routed, nil, busy, nil, nil, nil, []string{BuilderQwen}); got != WaitReady {
+	if got := WaitReason(DefaultControl(), normal, routed, nil, busy, nil, nil, nil, []string{BuilderQwen}, nil); got != WaitReady {
 		t.Fatalf("a routable item while qwen is busy and claude is not paced: %q", got)
 	}
-	if got := WaitReason(DefaultControl(), Pace{Level: PacePaused}, routed, nil, busy, nil, nil, nil, []string{BuilderQwen}); got != WaitPaused {
+	if got := WaitReason(DefaultControl(), Pace{Level: PacePaused}, routed, nil, busy, nil, nil, nil, []string{BuilderQwen}, nil); got != WaitPaused {
 		t.Fatalf("a routable item while qwen is busy and claude paused: %q", got)
 	}
 }

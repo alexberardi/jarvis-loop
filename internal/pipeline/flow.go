@@ -40,6 +40,46 @@ const (
 // LimitReason is the wait reason of an item held by the limit on key.
 func LimitReason(key string, n int) string { return "limit " + key + ":" + strconv.Itoa(n) }
 
+// A limit on one of Resources (docs/decisions/2026-12-24-runner-self-care.md) is each runner's own
+// capacity, so two runners with an emulator each run an emulator item at once; "<resource>_total"
+// (TotalSuffix), when set, caps the resource across all runners. The other limits (stages, qwen)
+// are loop-wide. TotalSuffix makes a resource's loop-wide limit key ("emulator_total").
+const TotalSuffix = "_total"
+
+// load is what the live leases hold of each stage and resource: all of them, the asking runner's
+// own (mine; nil: no runner asks, as for the flow panel), and how many runners offer each
+// resource (offered; for the flow panel, where no runner asks: a resource is full when every
+// runner offering it is; unknown, a runner's limit reads as loop-wide).
+type load struct{ all, mine, offered map[string]int }
+
+// newLoad is live's load for runner (mine). A lease with no runner counts as every runner's:
+// where it runs is unknown, so it may hold this runner's resource.
+func newLoad(live []LiveLease, runner string) load {
+	_, all := usage(live)
+	var mine []LiveLease
+	for _, l := range live {
+		if l.Runner == runner || l.Runner == "" {
+			mine = append(mine, l)
+		}
+	}
+	_, m := usage(mine)
+	return load{all: all, mine: m}
+}
+
+// full says the limit on key is reached: a resource's on the asking runner (or, with none, on
+// every runner offering it), anything else's across the loop.
+func (u load) full(key string, limit int) bool {
+	switch {
+	case !slices.Contains(Resources, key):
+		return u.all[key] >= limit
+	case u.mine != nil:
+		return u.mine[key] >= limit
+	case u.offered[key] > 0:
+		return u.all[key] >= limit*u.offered[key]
+	}
+	return u.all[key] >= limit
+}
+
 // usage is what the live leases hold: the items claimed, and how many runs use each stage and
 // resource.
 func usage(live []LiveLease) (claimed map[int64]bool, inUse map[string]int) {
@@ -72,7 +112,7 @@ func loopBlocks(c Control) string {
 // itemBlocks is what holds a waiting work item back whichever runner asks ("" for nothing), in
 // Choose's order: its dependencies, then the limits of the resources it needs (Needs: land needs
 // none), then its stage's (unless stageLimits is false: a frozen repo's fix is exempt from them).
-func itemBlocks(c Control, it Item, deps map[int64]Stage, inUse map[string]int, stageLimits bool) string {
+func itemBlocks(c Control, it Item, deps map[int64]Stage, inUse load, stageLimits bool) string {
 	if len(WaitingOn(it, deps)) > 0 {
 		return WaitDeps
 	}
@@ -85,8 +125,11 @@ func itemBlocks(c Control, it Item, deps map[int64]Stage, inUse map[string]int, 
 		keys = append(keys, LimitQwen)
 	}
 	for _, key := range keys {
-		if limit, ok := c.Limits[key]; ok && inUse[key] >= limit {
+		if limit, ok := c.Limits[key]; ok && inUse.full(key, limit) {
 			return LimitReason(key, limit)
+		}
+		if limit, ok := c.Limits[key+TotalSuffix]; ok && slices.Contains(Resources, key) && inUse.all[key] >= limit {
+			return LimitReason(key+TotalSuffix, limit)
 		}
 	}
 	return ""
@@ -104,7 +147,7 @@ func itemBlocks(c Control, it Item, deps map[int64]Stage, inUse map[string]int, 
 // builders the other builders some runner offers (RunnerBuilders): a build qwen may take is not
 // paced. The pace comes after the free slots (a slot frees sooner) and before the limits. While an
 // overnight regression runs (HoldsClaims), everything but land waits on it after its own blockers.
-func WaitReason(c Control, pace Pace, it Item, deps map[int64]Stage, live []LiveLease, unservable []string, frozen Frozen, holds []SlotHold, builders []string) string {
+func WaitReason(c Control, pace Pace, it Item, deps map[int64]Stage, live []LiveLease, unservable []string, frozen Frozen, holds []SlotHold, builders []string, offered map[string]int) string {
 	switch it.Stage {
 	case NeedsYou:
 		return WaitNeedsYou
@@ -115,7 +158,8 @@ func WaitReason(c Control, pace Pace, it Item, deps map[int64]Stage, live []Live
 	case Waiting:
 		return WaitDeps
 	}
-	claimed, inUse := usage(live)
+	claimed, all := usage(live)
+	inUse := load{all: all, offered: offered}
 	if !it.Stage.IsWork() || claimed[it.ID] {
 		return ""
 	}
@@ -159,6 +203,20 @@ func WaitReason(c Control, pace Pace, it Item, deps map[int64]Stage, live []Live
 		return WaitNoSlot
 	}
 	return WaitReady
+}
+
+// ResourceOffers is how many of the runners seen within RunnerSeenWindow of now offer each
+// resource (WaitReason's offered).
+func ResourceOffers(runners []RunnerSeen, now time.Time) map[string]int {
+	out := map[string]int{}
+	for _, r := range runners {
+		if now.Sub(r.LastSeen) <= RunnerSeenWindow {
+			for _, c := range r.Capabilities {
+				out[c]++
+			}
+		}
+	}
+	return out
 }
 
 // RunnerBuilders is the other builders the runners seen within RunnerSeenWindow of now offer.

@@ -742,6 +742,8 @@ func (b *Bot) describe(ctx context.Context, e store.Event, d store.Detail) (Mess
 		text = fmt.Sprintf("Evidence %v attached (`loop show %d`).", e.Data["n"], id)
 	case "lease_expired":
 		text = fmt.Sprintf("Lease expired; back in the %s queue.", e.From)
+	case "run_requeued":
+		text = fmt.Sprintf("Run went over its time cap waiting for a shared lock; back in the %s queue.", e.From)
 	case "stopped":
 		text = fmt.Sprintf("Stopped; back in the %s queue.", e.From)
 	case "usage_limit":

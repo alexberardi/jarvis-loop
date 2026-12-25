@@ -183,18 +183,55 @@ func TestMemoryCapToolsIgnoreTheCommandsPath(t *testing.T) {
 	}
 }
 
-// harness_memory_max (#95): default 16G, never below memory_max, off with memory_max off.
+// The default caps are sized from the machine: a reserve of max(4 GiB, 20%) for the user, the
+// rest for the harness and verify commands, and an agent session 25% but at least 8 GiB (an
+// Android build), never above the harness's. The 16 GiB mini got 4 GiB before (#58) and every
+// Android build was killed.
+func TestDefaultMemoryCaps(t *testing.T) {
+	for _, c := range []struct {
+		total, agent, harness int64
+	}{
+		{16 << 30, 8 << 30, 12 << 30}, // the Mac mini
+		{30 << 30, 8 << 30, 24 << 30}, // the dev box
+		{64 << 30, 16 << 30, 64<<30 - 64<<30/5},
+		{8 << 30, 4 << 30, 4 << 30},
+		{4 << 30, 2 << 30, 2 << 30}, // a reserve past half the RAM leaves half
+	} {
+		a, h := DefaultMemoryCaps(c.total)
+		if a != c.agent || h != c.harness {
+			t.Errorf("%d GiB: agent %s harness %s, want %s %s", c.total>>30, mib(a), mib(h), mib(c.agent), mib(c.harness))
+		}
+	}
+	for _, c := range []struct {
+		spec  string
+		total int64
+		want  int64
+	}{
+		{"", 16 << 30, 12 << 30},
+		{"", 0, 16 << 30}, // RAM unknown: the old default
+		{"10G", 16 << 30, 10 << 30},
+		{"off", 16 << 30, 0},
+	} {
+		if got, err := HarnessMemoryLimit(c.spec, c.total); err != nil || got != c.want {
+			t.Errorf("HarnessMemoryLimit(%q, %d GiB) = %d, %v; want %d", c.spec, c.total>>30, got, err, c.want)
+		}
+	}
+}
+
+// harness_memory_max (#95): default sized from RAM, never below memory_max, off with memory_max off.
 func TestHarnessMemoryLimit(t *testing.T) {
 	total := totalMemory()
 	if total <= 0 {
 		t.Skip("total memory unknown here")
 	}
+	agent, harness := DefaultMemoryCaps(total)
 	for _, c := range []struct {
 		extra     string
 		mem, hmem int64
 	}{
-		{``, total / 4, max(16<<30, total/4)},
-		{`"harness_memory_max":"12G",`, total / 4, max(12<<30, total/4)},
+		{``, agent, harness},
+		{`"harness_memory_max":"12G",`, agent, max(12<<30, agent)},
+		{`"memory_max":"25%",`, total / 4, max(harness, total/4)},
 		{`"memory_max":"2G","harness_memory_max":"1G",`, 2 << 30, 2 << 30},
 		{`"memory_max":"off",`, 0, 0},
 	} {

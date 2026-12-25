@@ -10,6 +10,9 @@ box is the user's desktop: a run must never be able to do that.
   (setup, prepare, cleanup, verify steps and their pytest and pipeline rounds, proofs, the overnight
   regression, the harness's fences), each with its own limit. The 17 GB came from a grandchild of
   claude, so capping only the fence would have missed it.
+- **Superseded defaults (2026-12-24, [decision](2026-12-24-runner-self-care.md)):** both caps are
+  now sized from the machine's RAM when runner.json names none; the 25% and 16G below were the
+  first defaults.
 - **How much:** `memory_max` in runner.json: a size (`"8G"`), a percentage of RAM (`"25%"`) or
   `"off"`. Default 25% of RAM. It is read per command, so a reload applies it. The limit is **per
   command**, as the ask words it: a QA session and the harness fences under it are separate scopes,

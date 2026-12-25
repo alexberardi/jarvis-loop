@@ -48,7 +48,9 @@ func (c Control) PaceLifted(st UsageState) bool {
 
 // LimitKeys are the resources and stages that can carry a limit. Build has none: it is bounded
 // only by the active-agents number.
-var LimitKeys = []string{"gpu", "voice", "emulator", "macos", "triage", "review", "land", LimitQwen}
+// The resources' limits are each runner's own; "<resource>_total" caps one across all runners
+// (TotalSuffix).
+var LimitKeys = []string{"gpu", "voice", "emulator", "macos", "gpu_total", "voice_total", "emulator_total", "macos_total", "triage", "review", "land", LimitQwen}
 
 // DefaultControl is the control row of a new install.
 func DefaultControl() Control {
@@ -134,7 +136,9 @@ func (c Control) Validate() error {
 
 // LiveLease is what the claim rules need to know about a lease that is still running.
 type LiveLease struct {
-	ItemID    int64
+	ItemID int64
+	// Runner is the runner it runs on: a resource's limit is each runner's own (TotalSuffix).
+	Runner    string
 	Stage     Stage
 	Resources []string
 	// Claude: the run is claude's (everything but land and qwen builds), for the paced number.
@@ -438,7 +442,8 @@ func chooseFix(c Control, items []Item, deps map[int64]Stage, live []LiveLease, 
 }
 
 func choose(c Control, items []Item, deps map[int64]Stage, live []LiveLease, req ClaimRequest, pick func(Item) bool, stageLimits bool) (Item, bool) {
-	claimed, inUse := usage(live)
+	claimed, _ := usage(live)
+	inUse := newLoad(live, req.Runner)
 
 	var best *Item
 	for i := range items {

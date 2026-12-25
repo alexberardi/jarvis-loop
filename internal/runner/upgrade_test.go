@@ -147,27 +147,64 @@ func TestUpgradeToLoopdsNewerBuild(t *testing.T) {
 	}
 }
 
-// A runner with a live run upgrades nothing; once idle, it does.
-func TestUpgradeWaitsForTheLiveRuns(t *testing.T) {
+// A busy runner (#: the dev box's 8 slots never went idle, so it stayed on its old build all day)
+// builds the new build at its first check, then claims nothing new; it swaps and drains once its
+// live runs end, without building again.
+func TestUpgradeOnABusyRunner(t *testing.T) {
 	u := newUpgradeRig(t)
 	u.loopdBuild.Set(u.after, "")
 	u.r.Revision = u.before
-	check := func(what string) {
+	id := u.toBuild("an item")
+	held := func(what string) {
 		t.Helper()
 		u.r.Upgrade(u.ctx)
-		if got := readFile(t, filepath.Join(u.bin, "loop-runner")); u.builds != 0 || got != string(script("old")) || u.r.Draining() {
-			t.Fatalf("%s: built %d, loop-runner %q, draining %v", what, u.builds, got, u.r.Draining())
+		if got := readFile(t, filepath.Join(u.bin, "loop-runner")); u.builds != 1 || got != string(script("old")) || u.r.Draining() {
+			t.Fatalf("%s: built %d, loop-runner %q, draining %v; log:\n%s", what, u.builds, got, u.r.Draining(), u.logs.String())
+		}
+		if !u.r.upgradeHold.Load() {
+			t.Fatalf("%s: still claiming with a build waiting", what)
 		}
 	}
 	u.r.runMu.RLock() // a claim with its run in flight
-	check("live run")
+	held("live run")
+	if claimed, err := u.r.ClaimAndRun(u.ctx); claimed || err != nil {
+		t.Fatalf("claimed with an upgrade waiting: %v %v", claimed, err)
+	}
+	held("live run, next check")
 	u.r.runMu.RUnlock()
 	u.r.live = map[int64]*liveRun{7: {lease: "l", ended: make(chan struct{})}} // a run's cleanup
-	check("run still ending")
+	held("run still ending")
 	u.r.live = nil
 	u.r.Upgrade(u.ctx)
-	if u.builds != 1 || !u.r.Draining() {
-		t.Fatalf("idle: built %d, draining %v", u.builds, u.r.Draining())
+	if got := readFile(t, filepath.Join(u.bin, "loop-runner")); u.builds != 1 || got != string(script("loop-runner "+u.after)) || !u.r.Draining() {
+		t.Fatalf("idle: built %d, loop-runner %q, draining %v", u.builds, got, u.r.Draining())
+	}
+	if u.item(id).Item.Stage != "build" {
+		t.Fatal("the item was claimed during the upgrade")
+	}
+	if left, _ := filepath.Glob(filepath.Join(u.bin, ".upgrade-*")); len(left) > 0 {
+		t.Fatalf("build dir left: %v", left)
+	}
+}
+
+// loopd moving back off the build prepared (a revert) lets the runner claim again.
+func TestUpgradeDroppedWhenLoopdMovesOn(t *testing.T) {
+	u := newUpgradeRig(t)
+	u.loopdBuild.Set(u.after, "")
+	u.r.Revision = u.before
+	u.r.runMu.RLock()
+	u.r.Upgrade(u.ctx)
+	u.r.runMu.RUnlock()
+	if !u.r.upgradeHold.Load() {
+		t.Fatal("no hold with a build waiting")
+	}
+	u.loopdBuild.Set(u.before, "")
+	u.r.Upgrade(u.ctx)
+	if u.r.upgradeHold.Load() || u.r.prepared != nil {
+		t.Fatal("still holding claims for a build loopd no longer runs")
+	}
+	if left, _ := filepath.Glob(filepath.Join(u.bin, ".upgrade-*")); len(left) > 0 {
+		t.Fatalf("build dir left: %v", left)
 	}
 }
 

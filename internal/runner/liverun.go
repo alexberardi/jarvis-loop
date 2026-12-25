@@ -52,7 +52,10 @@ func (r *Runner) holdItem(ctx context.Context, ru *run, log *slog.Logger) (func(
 		r.liveMu.Unlock()
 		log.Warn("an earlier run of the item is still ending on this runner; waiting for its cleanup", "lease", prev.lease)
 		limit := r.maxRun(ctx, ru)
-		switch r.keepAliveIn(ctx, ru, "setup", "waiting for the item's earlier run to end", "waiting for the earlier run", prev.ended, limit) {
+		waited := r.lockWaiting(ru) // a shared wait, as the verify lock's: not the run's own time
+		w := r.keepAliveIn(ctx, ru, "setup", "waiting for the item's earlier run to end", "waiting for the earlier run", prev.ended, limit)
+		waited()
+		switch w {
 		case waitDone:
 		case waitTimeout:
 			return nil, fmt.Errorf("an earlier run of the item on runner %s did not end within %d minutes", ru.cfg.Name, int(limit.Minutes()))

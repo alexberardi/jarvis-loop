@@ -180,7 +180,7 @@ func TestWaitingIsNotClaimed(t *testing.T) {
 	if Waiting.IsWork() || !Waiting.Valid() {
 		t.Fatal("waiting must be a valid stage nothing claims")
 	}
-	if got := WaitReason(DefaultControl(), Pace{}, item(Waiting), nil, nil, nil, Frozen{}, nil, nil); got != WaitDeps {
+	if got := WaitReason(DefaultControl(), Pace{}, item(Waiting), nil, nil, nil, Frozen{}, nil, nil, nil); got != WaitDeps {
 		t.Fatalf("wait reason %q", got)
 	}
 	if !WaitedLong(Item{Stage: Waiting, WaitingSince: waitNow.Add(-25 * time.Hour)}, waitNow) || WaitedLong(Item{Stage: Waiting, WaitingSince: waitNow.Add(-time.Hour)}, waitNow) {

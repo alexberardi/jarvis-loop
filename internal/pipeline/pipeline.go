@@ -1022,6 +1022,25 @@ func Overtime(it Item, note string, maxRun time.Duration) Transition {
 	return Transition{Item: it, From: from, To: NeedsYou, Kind: "run_overtime", Data: map[string]any{"note": note}}
 }
 
+// LockBound says an overtime run (claimed at claimedAt, its activity a) went over its cap only
+// for waiting on the machine's shared locks: without its whole lock wait (past the
+// MaxLockWaitAllowance loopd already adds) it is still inside maxRun. Such a run goes back to
+// its queue (OvertimeRequeue), not to the user: nothing about the item was wrong.
+func LockBound(a *Activity, claimedAt, now time.Time, maxRun time.Duration) bool {
+	if a == nil || a.LockWaitS <= 0 {
+		return false
+	}
+	wait := time.Duration(min(a.LockWaitS, int64(24*time.Hour/time.Second))) * time.Second
+	return now.Sub(claimedAt)-wait < maxRun
+}
+
+// OvertimeRequeue puts an item whose run went over its cap waiting for a lock (LockBound) back in
+// its stage's queue: the next claim starts it again.
+func OvertimeRequeue(it Item, note string, lockWait time.Duration) Transition {
+	return Transition{Item: it, From: it.Stage, To: it.Stage, Kind: "run_requeued",
+		Data: map[string]any{"note": note, "reason": "lock_wait", "lock_wait_s": int64(lockWait / time.Second)}}
+}
+
 type fields map[string]string
 
 func (f fields) need(k string) (string, error) {
