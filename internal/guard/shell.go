@@ -68,6 +68,11 @@ type segment struct {
 	targets []string
 	writes  []string
 	bodies  []heredocBody
+	// sep is the control operator before the command ("" at the start, ";", "\n", "&", "&&",
+	// "||", "|", "(", ")"), end the one after it, and paren how many ( it sits inside: what the
+	// guard needs to tell an assignment that always runs in this shell from one that may not.
+	sep, end string
+	paren    int
 }
 
 type heredocBody struct {
@@ -97,6 +102,8 @@ func parseScript(s string) (script, error) {
 		hdStrip []bool
 		hdQuote []bool
 		hdSeg   []int
+		lastSep string
+		paren   int
 	)
 	endWord := func() {
 		if !inWord {
@@ -117,9 +124,24 @@ func parseScript(s string) (script, error) {
 	endSeg := func() {
 		endWord()
 		if len(words) > 0 || len(targets) > 0 || hasDoc {
-			sc.segs = append(sc.segs, segment{words: words, targets: targets, writes: writes})
+			sc.segs = append(sc.segs, segment{words: words, targets: targets, writes: writes, sep: lastSep, paren: paren})
 		}
 		words, targets, writes, hasDoc = nil, nil, nil, false
+	}
+	// endOp ends the command at a control operator.
+	endOp := func(op string) {
+		n := len(sc.segs)
+		endSeg()
+		if len(sc.segs) > n {
+			sc.segs[n].end = op
+		}
+		lastSep = op
+		switch op {
+		case "(":
+			paren++
+		case ")":
+			paren = max(paren-1, 0)
+		}
 	}
 	// closing finds the end of a $( ... ) starting after the "(" at i, honouring nesting and quotes.
 	closing := func(i int) (int, error) {
@@ -252,7 +274,7 @@ func parseScript(s string) (script, error) {
 			}
 			i--
 		case ch == '\n':
-			endSeg()
+			endOp("\n")
 			// Take the bodies of here-documents opened on the line just ended: they are not words.
 			for k, delim := range heredoc {
 				var text strings.Builder
@@ -279,14 +301,14 @@ func parseScript(s string) (script, error) {
 				sg.bodies = append(sg.bodies, heredocBody{text: text.String(), quoted: hdQuote[k]})
 			}
 			heredoc, hdStrip, hdQuote, hdSeg = nil, nil, nil, nil
-		case ch == '|' && i+1 < len(s) && s[i+1] == '|':
-			endSeg()
+		case (ch == '|' || ch == '&') && i+1 < len(s) && s[i+1] == ch:
+			endOp(s[i : i+2])
 			i++
 		case ch == ';' || ch == '&' || ch == '|' || ch == '(' || ch == ')':
 			if ch == '|' {
 				sc.piped = true
 			}
-			endSeg()
+			endOp(string(ch))
 		case ch == '<' || ch == '>':
 			// Process substitution: check the inner command.
 			if i+1 < len(s) && s[i+1] == '(' {

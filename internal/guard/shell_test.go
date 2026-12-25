@@ -47,10 +47,10 @@ func TestParseScriptKeepsRedirectionsAndHeredocs(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []segment{
-		{words: []string{"cat"}, targets: []string{"out.md"}, writes: []string{"out.md"}, bodies: []heredocBody{{text: "body a\n", quoted: true}}},
-		{words: []string{"python3"}, bodies: []heredocBody{{text: "body b\n"}}},
-		{words: []string{"grep", "x"}, targets: []string{"in.txt", "here"}},
-		{words: []string{"true"}},
+		{words: []string{"cat"}, targets: []string{"out.md"}, writes: []string{"out.md"}, bodies: []heredocBody{{text: "body a\n", quoted: true}}, end: ";"},
+		{words: []string{"python3"}, bodies: []heredocBody{{text: "body b\n"}}, sep: ";", end: "\n"},
+		{words: []string{"grep", "x"}, targets: []string{"in.txt", "here"}, sep: "\n", end: "||"},
+		{words: []string{"true"}, sep: "||"},
 	}
 	if !reflect.DeepEqual(sc.segs, want) || sc.piped {
 		t.Fatalf("segs = %#v, piped = %v", sc.segs, sc.piped)

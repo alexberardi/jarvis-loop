@@ -76,7 +76,6 @@ func DenyRules(in SettingsInput) []string {
 			rules = append(rules, "Bash(git "+sub+")", "Bash(git "+sub+" *)")
 		}
 	}
-	rules = append(rules, killRules()...)
 	rules = append(rules,
 		// Recursive removal of anything absolute or above the worktree (the guard resolves paths).
 		"Bash(rm -rf /*)", "Bash(rm -rf ~*)", "Bash(rm -rf ..*)", "Bash(rm -rf $HOME*)",
@@ -98,27 +97,6 @@ func DenyRules(in SettingsInput) []string {
 		}
 	}
 	return uniq(rules)
-}
-
-// killRules deny every kill except "kill -0 <pid>" (signal 0 sends nothing: a liveness check,
-// which the guard then checks exactly). A rule cannot say "anything but -0", so they spell out
-// what kill's first argument can start with: no argument, a signal other than 0 (a digit 1-9, a
-// name, -s/-n/-l, --), 0 followed by more digits, a pid, a job, an expansion or a quote.
-func killRules() []string {
-	rules := []string{"Bash(kill)", "Bash(kill -)", "Bash(kill - *)", "Bash(kill --*)"}
-	for c := '1'; c <= '9'; c++ {
-		rules = append(rules, "Bash(kill -"+string(c)+"*)")
-	}
-	for c := '0'; c <= '9'; c++ {
-		rules = append(rules, "Bash(kill -0"+string(c)+"*)", "Bash(kill "+string(c)+"*)")
-	}
-	for c := 'A'; c <= 'Z'; c++ {
-		rules = append(rules, "Bash(kill -"+string(c)+"*)", "Bash(kill -"+string(c+'a'-'A')+"*)")
-	}
-	for _, c := range []string{"%", "$", "`", "\"", "'", "\\", "{", "(", "~", "?", "["} {
-		rules = append(rules, "Bash(kill "+c+"*)")
-	}
-	return rules
 }
 
 // pathRules are the Read/Edit rule paths for p, a file or a directory: //abs and //abs/**.

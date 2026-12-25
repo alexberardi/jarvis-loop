@@ -95,7 +95,7 @@ func TestSettingsShape(t *testing.T) {
 		}
 		for _, r := range []string{"Bash(gh pr merge *)", "Bash(gh pr review *)", "Bash(gh repo delete *)", "Bash(gh api *-X DELETE*)",
 			"Bash(git push)", "Bash(git push *)", "Bash(gh pr create *)", "Bash(gh pr edit *)", "Bash(adb *)", "Bash(sudo *)", "Bash(pkexec *)", "Bash(systemctl *)",
-			"Bash(kill)", "Bash(kill -9*)", "Bash(pkill *)", "Bash(killall *)", "Bash(ssh *)", "Bash(scp *)", "Bash(rm -rf /*)",
+			"Bash(pkill *)", "Bash(killall *)", "Bash(ssh *)", "Bash(scp *)", "Bash(rm -rf /*)",
 			"Bash(curl *127.0.0.1:7780*)", "Bash(wget *localhost:7780*)", "Read(//home/u/.ssh/**)", "Edit(//home/u/jarvis/jarvis-server/**)"} {
 			if !slices.Contains(p.Deny, r) {
 				t.Errorf("%s: deny rule %s missing", mode, r)
@@ -193,19 +193,18 @@ func denied(rules []string, cmd string) string {
 	return ""
 }
 
-// The deny rules leave kill -0 (a liveness check) to the guard and refuse every other kill
-// spelling; pushing and opening or editing PRs are the runner's.
+// The deny rules leave kill to the guard, which allows only the run's own processes (its
+// descendants, $!, %1: docs/decisions/2026-12-24-guard-follows-cd-and-vars.md), and keep pkill and
+// killall (by name) refused; pushing and opening or editing PRs are the runner's.
 func TestDenyRulesKillAndPush(t *testing.T) {
 	rules := DenyRules(goldenInput(ModeAuto))
-	for _, cmd := range []string{"kill -0 4242", "kill -0 $(cat agent.pid)", "kill -0 `cat x.pid`", "git commit -m x",
+	for _, cmd := range []string{"kill -0 4242", "kill $P", "kill -9 $!", "kill %1", "kill -TERM 4242", "git commit -m x",
 		"gh pr view 3", "gh pr list --head loop/1-x"} {
 		if r := denied(rules, cmd); r != "" {
 			t.Errorf("%q is denied by %s", cmd, r)
 		}
 	}
-	for _, cmd := range []string{"kill", "kill 4242", "kill -9 4242", "kill -15 1", "kill -TERM 1", "kill -s 9 1", "kill -n 9 1",
-		"kill -KILL 1", "kill -- -1", "kill %1", "kill $(cat agent.pid)", "kill $PID", "kill -00 1", "kill -09 1", "kill -l",
-		"kill \"$PID\"", "kill '1'", "git push", "git push origin loop/1-x", "git push -u origin HEAD", "gh pr create --fill",
+	for _, cmd := range []string{"pkill -f jarvisd", "killall node", "git push", "git push origin loop/1-x", "git push -u origin HEAD", "gh pr create --fill",
 		"gh pr edit 3 --body x"} {
 		if denied(rules, cmd) == "" {
 			t.Errorf("%q is not denied", cmd)

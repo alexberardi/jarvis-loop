@@ -75,6 +75,12 @@ type Config struct {
 	// Report is the JSONL file refusals are appended to; Armed is touched on every invocation.
 	Report string `json:"report"`
 	Armed  string `json:"armed"`
+	// Vars are the variables the runner sets for commands under loop-harness run (LOOP_WORKTREE,
+	// LOOP_EVIDENCE_DIR, ...): the guard expands them there, and only there.
+	Vars map[string]string `json:"vars,omitempty"`
+
+	// runRoot is the run's claude process (Hook finds it): kill may signal its descendants.
+	runRoot int
 }
 
 // Input is the hook's stdin (the fields the guard uses).
@@ -84,6 +90,8 @@ type Input struct {
 	ToolInput  map[string]any `json:"tool_input"`
 	Cwd        string         `json:"cwd"`
 	Scratchpad string         `json:"scratchpad_dir"`
+	// Harness: the command runs under loop-harness run (the runner's broker checks it so).
+	Harness bool `json:"-"`
 }
 
 // Decision is the guard's verdict. Deny false means "no objection".
@@ -97,7 +105,7 @@ type Decision struct {
 
 func deny(rule, target, why string) Decision {
 	return Decision{Deny: true, Rule: rule, Target: target,
-		Reason: "loop-guard refused this (" + rule + "): " + why + ". Do not retry it another way; if the item needs it, finish with outcome \"question\" and say why."}
+		Reason: "loop-guard refused this (" + rule + "): " + why + ". The supported way named here is fine to use; do not get the refused thing done another way (a wrapper, a script, another tool). If the item needs it, finish with outcome \"question\" and say why."}
 }
 
 var (
@@ -112,7 +120,7 @@ func (c *Config) Check(in Input) Decision {
 		ti = map[string]any{}
 	}
 	if cmd, ok := ti["command"].(string); ok {
-		return c.checkShell(cmd, in.Cwd)
+		return c.checkShell(cmd, in.Cwd, in.Harness)
 	}
 	isRead := slices.Contains(readTools, in.ToolName)
 	if isRead {
@@ -297,32 +305,44 @@ func under(rel string, pres []string) bool {
 
 // checkWriteTarget judges one path a shell command writes: a redirection's target or a
 // write-shaped command's destination. The protected prefixes bind every write path (#537), not
-// just the file tools. A target the guard cannot resolve (an unexpanded variable or substitution)
-// is refused only when its own text names a protected prefix, so `> $TMPDIR/f` stays usable; a
-// relative target after cd cannot be resolved at all and is refused, as in checkRm. Writes that
-// resolve outside the worktree stay the OS sandbox's to stop, as before.
-func (c *Config) checkWriteTarget(t, cwd, target string, movedDir bool) Decision {
+// just the file tools. The target's variables are expanded where the guard knows them (state.go);
+// one it cannot expand is refused only when its own text names a protected prefix, so
+// `> $SOMEDIR/f` stays usable. A relative target after a cd the guard could not follow cannot be
+// resolved at all and is refused, as in checkRm. Writes that resolve outside the worktree stay the
+// OS sandbox's to stop, as before.
+func (c *Config) checkWriteTarget(t string, st *shellState, target string) Decision {
 	t = strings.TrimSpace(t)
 	if t == "" || fdLike(t) {
 		return Decision{}
 	}
-	e := c.expandHome(t)
-	if strings.ContainsAny(e, "$`") {
+	vals, ok := c.expand(t, st)
+	if !ok {
+		e := c.expandHome(unmark(t))
 		for _, pre := range c.denyPrefixes() {
 			if relMentions(e, pre) {
-				return deny(RuleWriteProtected, target, pre+" is not the agent's to change")
+				return deny(RuleWriteProtected, target, pre+" is not the agent's to change"+protectedHow)
 			}
 		}
 		return Decision{}
 	}
-	if movedDir && !filepath.IsAbs(e) {
-		return deny(RuleWriteProtected, target, "a write to a relative path after cd cannot be checked; use an absolute path")
-	}
-	if rel := c.denyWriteRel(c.resolve(e, cwd)); rel != "" {
-		return deny(RuleWriteProtected, target, rel+" is not the agent's to change")
+	for _, v := range vals {
+		if st.moved && !filepath.IsAbs(v) {
+			return deny(RuleWriteProtected, target, "a write to the relative path "+unmark(t)+" after a cd the guard cannot follow"+cdHow)
+		}
+		for _, dir := range st.dirs {
+			if rel := c.denyWriteRel(c.resolve(v, dir)); rel != "" {
+				return deny(RuleWriteProtected, target, rel+" is not the agent's to change"+protectedHow)
+			}
+		}
 	}
 	return Decision{}
 }
+
+// cdHow and protectedHow say what works instead.
+const (
+	cdHow        = "; use an absolute path, or cd to one the guard can follow: an absolute path, a relative one, $TMPDIR, $HOME, or a variable this command sets once (D=/abs/dir; cd $D), and not inside a loop, a function or a trap (cd -, popd and cd to an unknown variable are not followed either)"
+	protectedHow = " (.git, .claude, .mcp.json, .loop/brief.md and the repo's trusted files are the runner's: change files elsewhere, write notes under .loop/scratch/ or .loop/evidence/, and if a protected file must change, say so in your result)"
+)
 
 // fdLike reports a redirection target that is a file descriptor (2>&1) or stdin (-), not a path.
 func fdLike(t string) bool {
@@ -357,7 +377,7 @@ func (c *Config) checkRead(path, cwd string) Decision {
 	p := c.resolve(path, cwd)
 	for _, s := range c.Secrets {
 		if within(p, realRoot(s)) {
-			return deny(RuleReadSecret, p, "that is a credential store")
+			return deny(RuleReadSecret, p, "that is a credential store; the harness and the runner use those credentials for you (loop-harness run, verify), so name what needs them in your result")
 		}
 	}
 	return Decision{}
@@ -406,7 +426,7 @@ func mentions(s, form string) bool {
 	}
 }
 
-func (c *Config) checkShell(cmd, cwd string) Decision {
+func (c *Config) checkShell(cmd, cwd string, harness bool) Decision {
 	target := cmd
 	if len(target) > 300 {
 		target = target[:300] + "…"
@@ -418,118 +438,129 @@ func (c *Config) checkShell(cmd, cwd string) Decision {
 	}
 	for _, a := range c.LoopdAddrs {
 		if a != "" && strings.Contains(cmd, a) {
-			return deny(RuleLoopd, target, "loopd is the runner's to talk to, not the agent's")
+			return deny(RuleLoopd, target, "loopd is the runner's to talk to, not the agent's; report through .loop/result.json")
 		}
 	}
-	return c.checkScript(cmd, cwd, target, 0)
+	if cwd == "" {
+		cwd = c.Worktree
+	}
+	return c.checkScript(cmd, &shellState{dirs: []string{cwd}, sc: scope{harness: harness}}, target, 0)
 }
 
-func (c *Config) checkScript(script, cwd, target string, depth int) Decision {
+// checkScript judges a script that starts in the state from (which it does not change). It walks
+// the commands in order, following cd and the variables it can know (state.go): every relative
+// path must pass against every directory the shell may be in.
+func (c *Config) checkScript(script string, from *shellState, target string, depth int) Decision {
 	if depth > 4 {
-		return deny(RuleUnparseable, target, "too many nested shells")
+		return deny(RuleUnparseable, target, "too many nested shells; split the command into separate calls")
 	}
 	sc, err := parseScript(script)
 	if err != nil {
-		return deny(RuleUnparseable, target, "the command could not be parsed ("+err.Error()+")")
+		return deny(RuleUnparseable, target, "the command could not be parsed ("+err.Error()+"); split it into simpler separate calls, and write long text with the Write tool")
 	}
 	if d := c.checkProtected(sc, depth, target); d.Deny {
 		return d
 	}
-	subs := sc.subs
-	for _, sub := range subs {
-		if d := c.checkScript(sub, cwd, target, depth+1); d.Deny {
-			return d
+	st := &shellState{all: slices.Clone(from.dirs), moved: from.moved, vars: map[string][]string{}, bg: map[string]bool{},
+		sc: newScope(script, sc, &from.sc)}
+	if cdUnfollowable(sc) {
+		st.moved = true
+	}
+	// Substitutions and trap bodies are judged last, against every directory the shell may reach.
+	later := slices.Clone(sc.subs)
+	for _, sub := range later {
+		if inner, err := parseScript(sub); err == nil {
+			if d := c.checkProtected(inner, depth+1, target); d.Deny {
+				return d
+			}
 		}
 	}
-	// dirs are every directory the shell may be in: a cd to one literal absolute path adds it (the
-	// cd may fail and leave the old one), and each relative path must pass against all of them.
-	// Any other cd (relative, $X, -, popd) makes a relative path unknowable: movedDir.
-	dirs := []string{cwd}
-	movedDir := false
+	child := func(harness bool) *shellState {
+		if harness {
+			dir := c.Vars["LOOP_HARNESS_DIR"]
+			if dir == "" {
+				dir = c.Worktree
+			}
+			return &shellState{dirs: []string{dir}, sc: scope{harness: true}}
+		}
+		return &shellState{dirs: st.all, moved: st.moved, sc: st.sc}
+	}
+	kw := 0
+	st.dirs = st.all
 	for _, sg := range sc.segs {
+		st.next(sg)
+		opens, closes := nesting(sg.words)
+		c.assign(sg, kw+opens, sc.subs, st)
+		kw = max(kw+opens-closes, 0)
 		for _, w := range sg.writes {
-			for _, dir := range dirs {
-				if d := c.checkWriteTarget(unmark(w), dir, target, movedDir); d.Deny {
-					return d
-				}
+			if d := c.checkWriteTarget(w, st, target); d.Deny {
+				return d
 			}
 		}
 		raw := sg.words
-		// kill -0 is judged on the raw words (which word came from which substitution), and only
-		// when nothing wraps it: a wrapper would run /bin/kill, not the shell's builtin.
-		if len(raw) > 0 && raw[0] == "kill" {
+		// kill is judged on the raw words (which word came from which substitution), and only when
+		// nothing wraps it: a wrapper would run /bin/kill, not the shell's builtin.
+		if lw := leading(raw); len(lw) > 0 && lw[0] == "kill" {
 			ok := true
-			for _, dir := range dirs {
-				ok = ok && c.killZero(raw[1:], subs, dir, movedDir)
+			for _, dir := range st.dirs {
+				ok = ok && c.killZero(lw[1:], sc.subs, dir, st.moved)
 			}
-			if ok {
+			if ok || c.killOK(lw[1:], sc.subs, st) {
 				continue
 			}
 		}
-		words := make([]string, len(raw))
-		for i, w := range raw {
-			words[i] = unmark(w)
-		}
-		argv := stripWrappers(words)
-		if len(argv) == 0 {
+		rawArgv := stripWrappers(raw)
+		if len(rawArgv) == 0 {
 			continue
+		}
+		argv := make([]string, len(rawArgv))
+		for i, w := range rawArgv {
+			argv[i] = unmark(w)
 		}
 		name := filepath.Base(argv[0])
 		switch name {
 		case "bash", "sh", "zsh", "dash", "ksh":
 			for i := 1; i+1 < len(argv); i++ {
 				if strings.HasPrefix(argv[i], "-") && strings.Contains(argv[i], "c") && !strings.HasPrefix(argv[i], "--") {
-					if d := c.checkScript(argv[i+1], cwd, target, depth+1); d.Deny {
+					if d := c.checkScript(argv[i+1], child(false), target, depth+1); d.Deny {
 						return d
 					}
 					break
 				}
 			}
 		case "eval":
-			if d := c.checkScript(strings.Join(argv[1:], " "), cwd, target, depth+1); d.Deny {
+			if d := c.checkScript(strings.Join(argv[1:], " "), child(false), target, depth+1); d.Deny {
 				return d
+			}
+			st.moved = true // it runs in this shell and may cd
+		case "source", ".":
+			st.moved = true
+		case "trap":
+			if len(argv) > 2 {
+				later = append(later, argv[1])
 			}
 		case "loop-harness":
 			// The runner runs it in the worktree, outside the agent's sandbox (the harness broker):
-			// the same rules as any script.
+			// the same rules as any script, with the variables the runner sets there.
 			if len(argv) > 2 && argv[1] == "run" {
-				if d := c.checkScript(strings.Join(argv[2:], " "), cwd, target, depth+1); d.Deny {
+				if d := c.checkScript(strings.Join(argv[2:], " "), child(true), target, depth+1); d.Deny {
 					return d
 				}
 			}
 		case "cd", "pushd", "popd":
-			if dir := c.literalCd(name, argv[1:]); dir != "" {
-				dirs = append(dirs, dir)
-			} else {
-				movedDir = true
-			}
+			c.cd(name, rawArgv[1:], sg.end == "&&", sg.paren, st)
 		}
-		for _, dir := range dirs {
-			if d := c.checkArgv(name, argv, dir, target, movedDir); d.Deny {
-				return d
-			}
+		if d := c.checkArgv(name, argv, rawArgv, st, target); d.Deny {
+			return d
+		}
+	}
+	end := child(false)
+	for _, s := range later {
+		if d := c.checkScript(s, end, target, depth+1); d.Deny {
+			return d
 		}
 	}
 	return Decision{}
-}
-
-// literalCd is the directory a cd or pushd moves to when its argument is one literal absolute path
-// (after ~), else "".
-func (c *Config) literalCd(name string, args []string) string {
-	if name == "popd" {
-		return ""
-	}
-	for len(args) > 0 && (args[0] == "-L" || args[0] == "-P" || args[0] == "--") {
-		args = args[1:]
-	}
-	if len(args) != 1 {
-		return ""
-	}
-	e := c.expandHome(args[0])
-	if !filepath.IsAbs(e) || strings.ContainsAny(e, "$`*?[{") {
-		return ""
-	}
-	return e
 }
 
 // checkProtected refuses a script that names a protected path in anything the shell could open or
@@ -570,7 +601,7 @@ func (c *Config) checkProtected(sc script, depth int, target string) Decision {
 		for _, f := range c.pathForms(filepath.Clean(p)) {
 			for _, t := range texts {
 				if mentions(unmark(t), f) {
-					return deny(RuleProtectedPath, target, "the command names "+f+", which is the user's (checkouts, credentials and loopd are off limits)")
+					return deny(RuleProtectedPath, target, "the command names "+f+", which is the user's (checkouts, credentials and loopd are off limits); use your own worktree or the brief's context, or clone the repo into $TMPDIR (git clone https://github.com/<owner>/<repo>)")
 				}
 			}
 		}
@@ -601,15 +632,19 @@ func isSink(sg segment) bool {
 }
 
 var never = map[string]string{
-	"sudo": "no privilege escalation", "pkexec": "no privilege escalation", "doas": "no privilege escalation",
-	"su": "no privilege escalation", "run0": "no privilege escalation",
-	"systemctl": "services are not the agent's", "service": "services are not the agent's", "systemd-run": "services are not the agent's",
-	"kill": "stopping processes is the runner's job", "pkill": "stopping processes is the runner's job",
-	"killall": "stopping processes is the runner's job", "skill": "stopping processes is the runner's job",
-	"adb":      "emulator work goes through the harness scripts, which pass -s",
+	"sudo": noRoot, "pkexec": noRoot, "doas": noRoot, "su": noRoot, "run0": noRoot,
+	"systemctl": noServices, "service": noServices, "systemd-run": noServices,
+	"kill": killHow, "pkill": killHow, "killall": killHow, "skill": killHow,
+	"adb":      "emulator work goes through the harness scripts, which pass -s (loop-harness run '<harness script>', or the runner's verify steps)",
 	"emulator": noEmulator,
-	"ssh":      "no remote shells", "scp": "no remote copies", "sftp": "no remote copies",
+	"ssh":      noRemote, "scp": noRemote, "sftp": noRemote,
 }
+
+const (
+	noRoot     = "no privilege escalation; install what you need under your worktree or $TMPDIR (npm, uv, go install with GOBIN there), or name the missing tool in not_verified"
+	noServices = "services are not the agent's; a running product comes from the harness (loop-harness up / run), or start the program yourself in the background (cmd & P=$!) and kill $P when done"
+	noRemote   = "no remote shells or copies; network work goes through git, gh and the package registries, and the runner's verify steps reach the test hosts"
+)
 
 // noEmulator is why the agent never boots the Android emulator itself: its sandbox has no /dev/kvm,
 // and on macOS Claude Code's seatbelt denies the sysctl hw.cachelinesize, so qemu reads ctr_el0
@@ -667,7 +702,7 @@ func readSmall(p string, n int64) ([]byte, error) {
 	return b, err
 }
 
-func (c *Config) checkArgv(name string, argv []string, cwd, target string, movedDir bool) Decision {
+func (c *Config) checkArgv(name string, argv, rawArgv []string, st *shellState, target string) Decision {
 	if why, ok := never[name]; ok {
 		return deny(RuleNever, target, name+": "+why)
 	}
@@ -676,14 +711,14 @@ func (c *Config) checkArgv(name string, argv []string, cwd, target string, moved
 	}
 	switch name {
 	case "git":
-		return c.checkGit(argv[1:], target)
+		return c.checkGit(argv[1:], rawArgv[1:], st, target)
 	case "gh":
 		return checkGH(argv[1:], target)
 	case "rm", "rmdir":
-		return c.checkRm(argv[1:], cwd, target, movedDir)
+		return c.checkRm(rawArgv[1:], st, target)
 	case "tee", "touch", "mkdir", "truncate", "cp", "mv", "install", "ln", "dd", "sed":
-		for _, dst := range writeDests(name, argv[1:]) {
-			if d := c.checkWriteTarget(dst, cwd, target, movedDir); d.Deny {
+		for _, dst := range writeDests(name, rawArgv[1:]) {
+			if d := c.checkWriteTarget(dst, st, target); d.Deny {
 				return d
 			}
 		}
@@ -778,11 +813,29 @@ func nonFlags(args []string) []string {
 
 // ---- git ----
 
-func (c *Config) checkGit(args []string, target string) Decision {
+func (c *Config) checkGit(args, raw []string, st *shellState, target string) Decision {
+	// gitDirs are where this git may run; known is false when the guard cannot tell.
+	gitDirs, known := st.dirs, !st.moved
 	i := 0
 	for i < len(args) {
 		a := args[i]
-		if a == "-C" || a == "-c" || a == "--git-dir" || a == "--work-tree" || a == "--namespace" || a == "--exec-path" {
+		if a == "-C" && i+1 < len(args) {
+			vals, ok := c.expand(raw[i+1], st)
+			var next []string
+			for _, v := range vals {
+				for _, d := range gitDirs {
+					next = append(next, c.resolve(v, d))
+				}
+			}
+			// An absolute -C is known wherever the shell is; a relative one only when the shell is.
+			gitDirs, known = next, ok && (known || allAbs(vals))
+			i += 2
+			continue
+		}
+		if a == "--git-dir" || a == "--work-tree" || strings.HasPrefix(a, "--git-dir=") || strings.HasPrefix(a, "--work-tree=") {
+			known = false
+		}
+		if a == "-c" || a == "--git-dir" || a == "--work-tree" || a == "--namespace" || a == "--exec-path" {
 			i += 2
 			continue
 		}
@@ -804,7 +857,7 @@ func (c *Config) checkGit(args []string, target string) Decision {
 		return c.checkPush(rest, target)
 	case "remote":
 		if len(rest) > 0 && slices.Contains([]string{"add", "set-url", "rename", "remove", "rm", "set-branches", "set-head"}, rest[0]) {
-			return deny(RuleGitRemote, target, "remotes are set up by the runner")
+			return deny(RuleGitRemote, target, "remotes are set up by the runner; use origin (git fetch origin <ref>), or clone another repo into $TMPDIR")
 		}
 	case "config":
 		for _, a := range rest {
@@ -812,11 +865,9 @@ func (c *Config) checkGit(args []string, target string) Decision {
 				return Decision{}
 			}
 		}
-		return deny(RuleGitConfig, target, "git config is the runner's; read it with --get")
+		return deny(RuleGitConfig, target, "git config is the runner's; read it with --get, or set a value for one command with git -c key=value <command>")
 	case "worktree":
-		if len(rest) > 0 && rest[0] != "list" {
-			return deny(RuleGitWorktree, target, "worktrees are created and removed by the runner")
-		}
+		return c.checkWorktree(raw[i+1:], gitDirs, known, target, st)
 	}
 	return Decision{}
 }
@@ -869,7 +920,7 @@ func checkGH(args []string, target string) Decision {
 	}
 	switch first(1) {
 	case "auth", "secret", "variable", "ruleset", "workflow", "release":
-		return deny(RuleGH, target, "gh "+first(1)+" is not for loop agents")
+		return deny(RuleGH, target, "gh "+first(1)+" is not for loop agents; read with gh pr view, gh pr checks, gh run view or gh api (GET), and name anything else in your result")
 	case "api":
 		lower := strings.ToLower(strings.Join(words, " "))
 		for i, a := range words {
@@ -883,11 +934,11 @@ func checkGH(args []string, target string) Decision {
 				m = a[len("--method="):]
 			}
 			if m = strings.ToUpper(m); m == "DELETE" || m == "PUT" || m == "PATCH" {
-				return deny(RuleGH, target, "gh api "+m+" changes repository settings")
+				return deny(RuleGH, target, "gh api "+m+" changes repository settings; gh api GET reads them, and changes go in your result for the user")
 			}
 		}
 		if strings.Contains(lower, "merge") || strings.Contains(lower, "mutation") {
-			return deny(RuleGH, target, "merging, or GraphQL mutations, through gh api")
+			return deny(RuleGH, target, "merging, or GraphQL mutations, through gh api; the land stage merges, and GraphQL queries (no mutation) work")
 		}
 	}
 	switch first(2) {
@@ -896,20 +947,23 @@ func checkGH(args []string, target string) Decision {
 	case "pr create", "pr edit":
 		return deny(RuleGH, target, "the runner opens and updates the PR; write outcome \"ready_for_pr\" with pr_title and pr_body")
 	case "pr review":
-		return deny(RuleGH, target, "the builder never reviews or approves")
+		return deny(RuleGH, target, "the builder never reviews or approves; the review stage does, so put what a reviewer should look at in your result")
 	case "repo delete", "repo edit", "repo rename", "repo archive", "repo sync":
-		return deny(RuleGH, target, "repository settings are not the agent's")
+		return deny(RuleGH, target, "repository settings are not the agent's; name the change in your result for the user")
 	}
 	return Decision{}
 }
 
 // ---- rm ----
 
-func (c *Config) checkRm(args []string, cwd, target string, movedDir bool) Decision {
+const rmHow = "; rm -r works on paths inside this worktree, its scratch dir and $TMPDIR/<dir>: name one absolute, relative to a directory the guard can follow (cd to an absolute or relative path, or $TMPDIR), or through a variable it knows ($TMPDIR, $HOME, $PWD, a variable this command sets once such as D=.loop/scratch/x, and the LOOP_* ones under loop-harness run)"
+
+func (c *Config) checkRm(raw []string, st *shellState, target string) Decision {
 	recursive := false
 	var paths []string
 	opts := true
-	for _, a := range args {
+	for _, r := range raw {
+		a := unmark(r)
 		switch {
 		case opts && a == "--":
 			opts = false
@@ -917,7 +971,7 @@ func (c *Config) checkRm(args []string, cwd, target string, movedDir bool) Decis
 			recursive = true
 		case opts && strings.HasPrefix(a, "-"):
 		default:
-			paths = append(paths, a)
+			paths = append(paths, r)
 		}
 	}
 	if !recursive {
@@ -925,29 +979,42 @@ func (c *Config) checkRm(args []string, cwd, target string, movedDir bool) Decis
 	}
 	roots := c.writeRoots("")
 	for _, p := range paths {
-		e := c.expandHome(p)
-		if strings.ContainsAny(e, "$`") {
-			return deny(RuleRmOutside, target, "rm -r with an unexpanded variable ("+p+") cannot be checked")
-		}
-		if movedDir && !filepath.IsAbs(e) {
-			return deny(RuleRmOutside, target, "rm -r with a relative path after cd cannot be checked; use an absolute path")
-		}
-		if pre := staticPrefix(e); pre != e {
-			if pre == "" {
-				pre = "."
-			}
-			e = pre
-		}
-		r := c.resolve(e, cwd)
-		ok := false
-		for _, root := range roots {
-			ok = ok || within(r, root)
-		}
+		vals, ok := c.expand(p, st)
 		if !ok {
-			return deny(RuleRmOutside, target, "rm -r outside the worktree ("+r+")")
+			return deny(RuleRmOutside, target, "rm -r with "+unmark(p)+", whose value the guard cannot know (a variable the runner does not set here, a substitution, or one this command sets conditionally or more than once)"+rmHow)
+		}
+		for _, e := range vals {
+			if st.moved && !filepath.IsAbs(e) {
+				return deny(RuleRmOutside, target, "rm -r with a relative path after a cd the guard cannot follow"+rmHow)
+			}
+			if pre := staticPrefix(e); pre != e {
+				if pre == "" {
+					pre = "."
+				}
+				e = pre
+			}
+			for _, dir := range st.dirs {
+				r := c.resolve(e, dir)
+				ok := inTmp(r)
+				for _, root := range roots {
+					ok = ok || within(r, root)
+				}
+				if !ok {
+					return deny(RuleRmOutside, target, "rm -r outside the worktree ("+display(r)+")"+rmHow)
+				}
+			}
 		}
 	}
 	return Decision{}
+}
+
+func allAbs(vals []string) bool {
+	for _, v := range vals {
+		if !filepath.IsAbs(v) {
+			return false
+		}
+	}
+	return len(vals) > 0
 }
 
 // stripWrappers drops leading assignments, block keywords and the wrappers that run their

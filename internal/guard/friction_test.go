@@ -1,0 +1,226 @@
+package guard
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+)
+
+// The guard follows cd and the variables it can know, lets a run make detached worktrees in its own
+// area and kill what it started (docs/decisions/2026-12-24-guard-follows-cd-and-vars.md). The
+// "allowed" rows are commands it refused in live runs (2026-12-22..24, paths moved to the fixture);
+// the "refused" rows are the dangerous variants, which stay refused.
+func TestGuardFriction(t *testing.T) {
+	f := newFixture(t)
+	other := filepath.Join(f.work, "13-build") // another run's worktree
+	if err := os.MkdirAll(filepath.Join(other, "src"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	f.cfg.Vars = map[string]string{"LOOP_WORKTREE": f.wt, "LOOP_EVIDENCE_DIR": filepath.Join(f.wt, ".loop", "evidence"),
+		"LOOP_SANDBOX": "loop-12", "LOOP_HARNESS_DIR": f.wt}
+	wt := f.wt
+	cases := []struct {
+		name, cmd, rule string
+	}{
+		// write_protected "a write to a relative path after cd cannot be checked" (86 in 3 days).
+		{"cd to the worktree, then relative writes", "cd " + wt + "; mkdir -p .loop/evidence; tail -6 .loop/scratch/vitest.log > .loop/evidence/vitest.txt", ""},
+		{"cd $TMPDIR, clone there", "cd $TMPDIR && mkdir -p ns && cd ns && git clone -q --depth 1 https://github.com/alexberardi/jarvis-node-setup.git 2>&1 | tail -2; cd jarvis-node-setup 2>/dev/null && grep -rn presets --include=*.py . | head -15", ""},
+		{"relative cd down and back up", "cd " + wt + "/web/admin; npx vitest run > ../../.loop/scratch/vt.log 2>&1; grep -E 'FAIL' ../../.loop/scratch/vt.log; cd ../..; GOTMPDIR=$PWD/.loop/scratch scripts/check > .loop/scratch/check.log 2>&1; echo check $?", ""},
+		{"cd into a checkout, write evidence above it", "cd " + wt + "; mkdir -p .loop/evidence; cd repos/alexberardi-jarvis-loop; { echo '# code read'; sed -n 549,560p x.go; } > ../../.loop/evidence/code.md", ""},
+		{"archive main into scratch and test there", "cd " + wt + "; mkdir -p .loop/scratch/base && git archive origin/main | tar -x -C .loop/scratch/base && cd .loop/scratch/base && GOTMPDIR=$PWD/.. go test ./internal/runner/ > ../gotest-base.log 2>&1; echo $?", ""},
+		{"a variable set once, a function that cds", "W=" + wt + "; S=$W/.loop/scratch; export GOTMPDIR=$S; L=$W/.loop/evidence/revert-checks.log; : > $L\nrun(){ echo \"== $1\" >> $L; (cd $W && go test $2 -run \"$3\" -count=1 2>&1 | head -5) >> $L; }\nrun a ./internal/store", ""},
+		{"cd .loop && relative redirect", "cd .loop && { echo '# Test log'; ../.venv/bin/python -m pytest -q 2>&1 | tail -1; } > evidence/test.md", ""},
+		{"loop with no cd in it", "cd .loop/scratch/rec && E=../../evidence && mkdir -p $E && for f in *.mp4; do ffprobe -v error \"$f\"; done | tee $E/ffprobe.txt", ""},
+
+		// rm_outside "rm -r with an unexpanded variable" (27).
+		{"rm a variable set once", "cd " + wt + "; export GOTMPDIR=$PWD/.loop/scratch; m=.loop/scratch/main; rm -rf $m; mkdir -p $m; git archive origin/main | tar -x -C $m; cd $m; go test ./internal/runner -count=1", ""},
+		{"rm in $TMPDIR after cd", "cd $TMPDIR && rm -rf em && git clone -q --depth 1 https://github.com/alexberardi/jarvis-cmd-email em 2>&1 | tail -2", ""},
+		{"rm $TMPDIR/dir", "b=$TMPDIR/base73; rm -rf $b; mkdir -p $b; git archive origin/main | tar -x -C $b; cd $b && go test -count=1 ./internal/x", ""},
+		{"rm a mktemp dir", "T=$(mktemp -d); nf=$T/nf; mkdir -p $nf; ln -s /bin/sh $nf/sh; rm -rf $T", ""},
+		{"rm $PWD-based paths", "S=$PWD/.loop/scratch && rm -rf $S/ready $S/stop $S/vid && go test ./internal/web > $S/server.log 2>&1", ""},
+		{"rm a scratch dir set after a substitution", "T=$(git merge-tree --write-tree origin/main HEAD); D=.loop/scratch/merged; rm -rf $D; mkdir -p $D; git archive $T | tar -x -C $D", ""},
+		{"rm $LOOP_EVIDENCE_DIR under loop-harness run", "loop-harness run 'rm -rf $LOOP_EVIDENCE_DIR/e2e-mobile && scripts/e2e mobile --name \"$LOOP_SANDBOX\" --mobile-repo \"$LOOP_WORKTREE\"'", ""},
+
+		// git_worktree "worktrees are created and removed by the runner" (22).
+		{"detached worktree in scratch", "cd " + wt + "; git worktree add -q --detach .loop/scratch/main origin/main 2>&1 | tail -1; cd .loop/scratch/main && go test ./internal/runner", ""},
+		{"detached worktree in $TMPDIR", "export GOTMPDIR=$PWD/.loop/scratch; W=$TMPDIR/main-wt; git worktree add -q --detach $W origin/main 2>&1 | tail -2; cd $W && go test -count=1 ./internal/runner/", ""},
+		{"worktree of a remote-tracking ref (git detaches)", "export GOTMPDIR=$PWD/.loop/scratch; git worktree add -q .loop/scratch/main origin/main 2>&1|tail -1; cd .loop/scratch/main && go test ./internal/runner", ""},
+		{"cd in and back out with &&", "cd .loop/scratch/main && go test ./... > ../t.log; cd " + wt + " && cd .loop/scratch/main && cd ../../.. && git worktree remove --force .loop/scratch/main", ""},
+		{"remove it again", "git worktree remove --force .loop/scratch/main", ""},
+		{"list", "git worktree list", ""},
+
+		// denied_command kill (8): what the command itself started.
+		{"kill $! through a variable", "python3 -m http.server -b 127.0.0.1 8769 >/dev/null 2>&1 & P=$!; curl -s 127.0.0.1:8769/; kill $P", ""},
+		{"kill $!", "go run ./cmd/x & sleep 1; kill -TERM $!", ""},
+		{"kill a job", "sleep 300 & kill %1", ""},
+
+		// Still refused: writes into protected places through the cd and variables now followed.
+		{"cd into .git", "cd .git && touch config", RuleWriteProtected},
+		{"cd into .git/hooks", "cd .git/hooks; echo x > pre-commit", RuleWriteProtected},
+		{"cd $PWD/.claude", "cd $PWD/.claude && echo x > settings.json", RuleWriteProtected},
+		{"a variable naming .git", "D=.git; cd $D; touch config", RuleWriteProtected},
+		{"through a symlink", "cd inner/../.git && touch hooks/x", RuleWriteProtected},
+		{"&& after a subshell's cd", "(cd .git && true) && touch config", RuleWriteProtected},
+		{"; after a cd that may fail", "cd internal && true; echo x > .git/config", RuleWriteProtected},
+		{"cd in a loop", "for d in a b; do cd ..; done; touch .git-ish", RuleWriteProtected},
+		{"cd in a branch", "if true; then cd sub; fi; touch x", RuleWriteProtected},
+		{"cd to an unknown variable", "cd $SOMEDIR && touch x", RuleWriteProtected},
+		{"cd -", "cd " + wt + "/internal; cd -; touch x", RuleWriteProtected},
+		{"a function and a cd", "f(){ touch config; }; cd .git; f", RuleWriteProtected},
+		{"eval then a relative write", "eval cd .git; touch config", RuleWriteProtected},
+		{"cd ~ after HOME is reset", "HOME=" + wt + "; cd ~/.git && touch config", RuleWriteProtected},
+		{"rm ~ after HOME is reset", "HOME=" + wt + "/.loop/scratch; rm -rf ~/x", RuleRmOutside},
+		{"write via $TMPDIR set to the worktree", "TMPDIR=" + wt + "; echo x > $TMPDIR/.git/config", RuleWriteProtected},
+
+		// Still refused: rm -r outside the run's area, unknown or user-controlled variables.
+		{"rm $HOME", "rm -rf $HOME", RuleRmOutside},
+		{"cd $HOME, rm", "cd $HOME && rm -rf x", RuleRmOutside},
+		{"cd ~/.config, rm", "cd ~/.config && rm -rf jarvis-loop", RuleRmOutside},
+		{"rm the loop's config", "rm -rf ~/.config/jarvis-loop", RuleProtectedPath},
+		{"rm another run's worktree", "rm -rf " + other + "/src", RuleRmOutside},
+		{"cd to another run's worktree, rm", "cd " + other + " && rm -rf src", RuleRmOutside},
+		{"rm / via a variable", "X=/; rm -rf $X", RuleRmOutside},
+		{"rm / via an empty variable", "X=; rm -rf $X/", RuleRmOutside},
+		{"rm via an unknown variable", "rm -rf $FOO/x", RuleRmOutside},
+		{"rm $LOOP_EVIDENCE_DIR in the agent's own shell (unset there)", "rm -rf $LOOP_EVIDENCE_DIR/e2e-mobile", RuleRmOutside},
+		{"rm a conditional variable", "false && D=.loop/scratch; rm -rf $D/", RuleRmOutside},
+		{"rm a variable set in a branch", "if x; then D=.loop/x; fi; rm -rf $D/*", RuleRmOutside},
+		{"rm a variable set twice", "D=.loop/x; D=/; rm -rf $D", RuleRmOutside},
+		{"rm a variable set in a pipeline", "D=.loop/x | true; rm -rf $D/", RuleRmOutside},
+		{"rm $TMPDIR the script reset", "TMPDIR=/home; rm -rf $TMPDIR/x", RuleRmOutside},
+		{"rm $TMPDIR exported elsewhere", "export TMPDIR=$HOME; rm -rf $TMPDIR/x", RuleRmOutside},
+		{"rm a variable eval set", "eval \"X=/\"; rm -rf $X/y", RuleRmOutside},
+		{"rm through arithmetic", "n=X; (( $n = 1 )); rm -rf $X/y", RuleRmOutside},
+		{"rm $TMPDIR itself", "rm -rf $TMPDIR", RuleRmOutside},
+		{"rm everything in $TMPDIR", "rm -rf \"$TMPDIR\"/*", RuleRmOutside},
+		{"rm above $TMPDIR", "rm -rf $TMPDIR/../..", RuleRmOutside},
+		{"rm ${VAR:-default}", "rm -rf ${D:-/}", RuleRmOutside},
+		{"rm in a loop's cd", "for d in a b; do cd ..; done; rm -rf x", RuleRmOutside},
+
+		// Still refused: worktrees elsewhere, on a branch, or the runner's own commands.
+		{"worktree outside the run", "git worktree add --detach ../x HEAD", RuleGitWorktree},
+		{"worktree in another run", "git worktree add --detach " + other + "/x HEAD", RuleGitWorktree},
+		{"worktree on a local branch", "git worktree add .loop/scratch/main main", RuleGitWorktree},
+		{"worktree on another item's branch", "git worktree add .loop/scratch/main loop/13-other", RuleGitWorktree},
+		{"worktree making a branch after its dir", "git worktree add .loop/scratch/main", RuleGitWorktree},
+		{"worktree with a new branch", "git worktree add -b foo .loop/scratch/x", RuleGitWorktree},
+		{"worktree in .git", "git worktree add --detach .git/x HEAD", RuleGitWorktree},
+		{"worktree from another repo", "git -C " + other + " worktree add --detach " + wt + "/.loop/scratch/m HEAD", RuleGitWorktree},
+		{"worktree after an unknown cd", "cd $X; git worktree add --detach .loop/scratch/m HEAD", RuleGitWorktree},
+		{"worktree with --git-dir", "git --git-dir=" + other + "/.git worktree add --detach .loop/scratch/m HEAD", RuleGitWorktree},
+		{"remove the worktree itself", "git worktree remove --force .", RuleGitWorktree},
+		{"remove another run's", "git worktree remove --force " + other, RuleGitWorktree},
+		{"prune", "git worktree prune", RuleGitWorktree},
+		{"lock", "git worktree lock .loop/scratch/main", RuleGitWorktree},
+
+		// Still refused: kill of anything the command did not start, and by name.
+		{"kill pid 1", "kill 1", RuleNever},
+		{"kill every process", "kill -9 -1", RuleNever},
+		{"kill an unknown variable", "kill $PID", RuleNever},
+		{"kill a pgrep result", "P=$(pgrep jarvisd); kill $P", RuleNever},
+		{"kill a conditional $!", "false && P=$!; kill $P", RuleNever},
+		{"kill through a wrapper", "env kill %1", RuleNever},
+		{"pkill", "pkill -f jarvisd", RuleNever},
+		{"killall", "killall node", RuleNever},
+
+		// Still refused: gh merges and mutations, the loop's config.
+		{"gh pr merge", "gh pr merge 3 --squash", RuleGH},
+		{"gh api mutation", "gh api graphql -f query='mutation { mergePullRequest(input: {}) { clientMutationId } }'", RuleGH},
+		{"the loop's config", "cat ~/.config/jarvis-loop/runner.env", RuleProtectedPath},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			d := f.cfg.Check(bash(f, c.cmd))
+			if d.Rule != c.rule || d.Deny != (c.rule != "") {
+				t.Fatalf("%s\nrule = %q (%s), want %q", c.cmd, d.Rule, d.Reason, c.rule)
+			}
+		})
+	}
+}
+
+// The broker checks a loop-harness command itself (not wrapped), with the harness's variables.
+func TestHarnessInputExpandsLoopVars(t *testing.T) {
+	f := newFixture(t)
+	f.cfg.Vars = map[string]string{"LOOP_EVIDENCE_DIR": filepath.Join(f.wt, ".loop", "evidence")}
+	in := bash(f, "rm -rf $LOOP_EVIDENCE_DIR/e2e-mobile")
+	if d := f.cfg.Check(in); d.Rule != RuleRmOutside {
+		t.Fatalf("agent shell: %+v", d)
+	}
+	in.Harness = true
+	if d := f.cfg.Check(in); d.Deny {
+		t.Fatalf("harness: %+v", d)
+	}
+	f.cfg.Vars["LOOP_EVIDENCE_DIR"] = f.outside
+	if d := f.cfg.Check(in); d.Rule != RuleRmOutside {
+		t.Fatalf("harness var outside the worktree: %+v", d)
+	}
+}
+
+// Every refusal says what works instead.
+func TestRefusalsNameTheWay(t *testing.T) {
+	f := newFixture(t)
+	for cmd, want := range map[string]string{
+		"cd $X && touch hooks.json":             "cd to one the guard can follow",
+		"rm -rf $FOO/x":                         "rm -r works on paths inside this worktree",
+		"git worktree add .loop/scratch/m main": "git worktree add --detach <dir> <commit>",
+		"kill 1":                                "kill $P",
+		"pkill node":                            "kill $P",
+		"sudo true":                             "install what you need",
+		"systemctl --user start x":              "loop-harness up",
+		"ssh host":                              "verify steps",
+		"git config user.name x":                "git -c key=value",
+		"git remote add x y":                    "git fetch origin",
+		"echo x > .git/config":                  "say so in your result",
+		"echo 'x":                               "split it",
+	} {
+		d := f.cfg.Check(bash(f, cmd))
+		if !d.Deny || !strings.Contains(d.Reason, want) {
+			t.Errorf("%q: deny %v, reason %q lacks %q", cmd, d.Deny, d.Reason, want)
+		}
+	}
+}
+
+// kill <pid> is allowed for the run's own descendants only (Linux /proc).
+func TestKillDescendants(t *testing.T) {
+	if _, err := os.Stat("/proc/self/stat"); err != nil {
+		t.Skip("no /proc")
+	}
+	f := newFixture(t)
+	child := exec.Command("cat")
+	in, err := child.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	child.Env = append(os.Environ(), ConfigEnv+"=/run/x/guard.json")
+	if err := child.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { in.Close(); child.Wait() })
+	pid := strconv.Itoa(child.Process.Pid)
+
+	if d := f.cfg.Check(bash(f, "kill "+pid)); d.Rule != RuleNever {
+		t.Fatalf("no run root known: %+v", d)
+	}
+	f.cfg.runRoot = os.Getpid()
+	for cmd, rule := range map[string]string{
+		"kill " + pid:                        "",
+		"kill -9 " + pid:                     "",
+		"kill " + strconv.Itoa(os.Getpid()):  RuleNever, // the run's root itself
+		"kill " + strconv.Itoa(os.Getppid()): RuleNever, // above it
+		"kill 1":                             RuleNever,
+		"kill " + pid + " " + strconv.Itoa(os.Getppid()): RuleNever,
+	} {
+		if d := f.cfg.Check(bash(f, cmd)); d.Rule != rule {
+			t.Errorf("%q: rule %q (%s), want %q", cmd, d.Rule, d.Reason, rule)
+		}
+	}
+	if got := findRunRoot("/run/x/guard.json", child.Process.Pid); got != child.Process.Pid {
+		t.Errorf("findRunRoot = %d, want the process carrying the config (%d)", got, child.Process.Pid)
+	}
+	if got := findRunRoot("/run/other/guard.json", child.Process.Pid); got != 0 {
+		t.Errorf("findRunRoot for another config = %d, want 0", got)
+	}
+}
