@@ -80,6 +80,9 @@ func TestGuardFriction(t *testing.T) {
 		{"stdbuf -oL a test", "stdbuf -oL go test ./... | tee .loop/scratch/t.log", ""},
 		{"xargs -0 -n1 grep", "find . -name '*.go' -print0 | xargs -0 -n1 grep -l TODO", ""},
 		{"flock around a test", "flock .loop/scratch/lock go test ./...", ""},
+		{"watch a test", "watch -n 5 'go test ./internal/guard'", ""},
+		{"watch -d -x a test", "watch -d -x go test ./internal/guard", ""},
+		{"watch -x a test", "watch -x go test ./internal/guard", ""},
 		{"find -delete in scratch", "find .loop/scratch -name '*.log' -delete", ""},
 		{"git clean -fd", "git clean -fd", ""},
 
@@ -354,6 +357,22 @@ func TestGuardFriction(t *testing.T) {
 		{"script -c", "script -qc 'gh pr merge 3' /dev/null", RuleUnparseable},
 		{"nsenter", "nsenter -t 1 -m rm -rf .claude", RuleUnparseable},
 		{"sudo stays refused", "sudo -u root rm -rf .claude", RuleNever},
+
+		// watch without -x runs its words with sh -c; coproc runs a command the guard does not unwrap.
+		{"watch -n 1 rm", "watch -n 1 'rm -rf .claude'", RuleRmOutside},
+		{"watch -n1 touch", "watch -n1 'touch .claude/settings.json'", RuleWriteProtected},
+		{"watch with a substitution", "watch 'echo $(rm -rf ~/.android)'", RuleUnparseable},
+		{"watch of plain words", "watch -t rm -rf .claude", RuleRmOutside},
+		{"watch by its full path", "/usr/bin/watch 'gh pr merge 3'", RuleGH},
+		{"watch -x rm", "watch -x rm -rf .claude", RuleRmOutside},
+		{"watch -dx: x is -d's argument", "watch -dx 'rm -rf .claude'", RuleRmOutside},
+		{"watch -dx gh", "watch -dx 'gh pr merge 3'", RuleGH},
+		{"watch -n1 -dx", "watch -n1 -dx 'touch .claude/settings.json'", RuleWriteProtected},
+		{"watch -tdx", "watch -tdx 'git push origin HEAD:main'", RuleGitPush},
+		{"watch -d -x still execs", "watch -d -x rm -rf .claude", RuleRmOutside},
+		{"coproc rm", "coproc rm -rf .claude", RuleUnparseable},
+		{"coproc group", "coproc { rm -rf .claude; }", RuleUnparseable},
+		{"coproc NAME group", "coproc C { gh pr merge 3; }", RuleUnparseable},
 
 		// Still refused: worktrees elsewhere, on a branch, or the runner's own commands.
 		{"worktree outside the run", "git worktree add --detach ../x HEAD", RuleGitWorktree},

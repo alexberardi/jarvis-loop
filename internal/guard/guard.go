@@ -530,9 +530,14 @@ func (c *Config) checkScript(script string, from *shellState, target string, dep
 		var rawArgv []string
 		var name string
 		for round := 0; ; round++ {
-			var chdir bool
+			var chdir, viaSh bool
 			var bad string
-			rawArgv, chdir, bad = unwrap(raw)
+			rawArgv, chdir, bad, viaSh = unwrap(raw)
+			if viaSh {
+				// watch 'cmd …': judged as sh -c 'cmd …', the script it runs.
+				raw = append(slices.Clone(raw[:len(raw)-len(rawArgv)]), "sh", "-c", strings.Join(rawArgv, " "))
+				rawArgv = raw[len(raw)-3:]
+			}
 			if bad != "" {
 				return deny(RuleUnparseable, target, bad+"; put the command first (timeout 60 go test, nice -n 10 go test, env K=v go test), or run it without the wrapper")
 			}
@@ -795,7 +800,10 @@ func isSink(sg segment) bool {
 var shells = []string{"bash", "sh", "zsh", "dash", "ksh"}
 
 // isWrapper reports whether a command name runs the command after it (env, nohup, timeout, …).
-func isWrapper(name string) bool { return len(stripWrappers([]string{name, "x"})) < 2 }
+func isWrapper(name string) bool {
+	_, ok := wrappers[name]
+	return ok || slices.Contains(notWrappers, name) || len(stripWrappers([]string{name, "x"})) < 2
+}
 
 const literalCmd = "; spell the command literally (rm, gh, git), or keep the program's own name literal after the last / (\"$VENV/bin/python\")"
 
@@ -1377,7 +1385,7 @@ func allAbs(vals []string) bool {
 // stripWrappers drops leading assignments, block keywords and the wrappers that run their
 // argument as the command.
 func stripWrappers(w []string) []string {
-	rest, _, bad := unwrap(w)
+	rest, _, bad, _ := unwrap(w)
 	if bad != "" {
 		return []string{badWrapper}
 	}
@@ -1394,6 +1402,7 @@ const badWrapper = "\x01wrapper"
 // refused: an option's argument read as the program would hide the command (timeout -s KILL 5 rm).
 type wrapperSpec struct {
 	args, flags   string
+	optional      string // short options whose argument is optional: only glued (watch -d, -dx)
 	long          map[string]bool
 	refuse, chdir []string
 	operand       bool // takes one word before the command: timeout's duration, flock's lock file
@@ -1415,7 +1424,7 @@ var wrappers = map[string]wrapperSpec{
 	"env": {args: "uCS", flags: "i0v", refuse: []string{"-S", "--split-string"}, chdir: []string{"-C", "--chdir"},
 		long: map[string]bool{"--unset": true, "--chdir": true, "--split-string": true, "--ignore-environment": false, "--null": false, "--debug": false}},
 	"time":   {args: "fo", flags: "pavq", long: map[string]bool{"--format": true, "--output": true, "--append": false, "--verbose": false, "--quiet": false, "--portability": false}},
-	"watch":  {args: "nq", flags: "tbegcxpdwC", long: map[string]bool{"--interval": true, "--no-title": false, "--beep": false, "--errexit": false, "--chgexit": false, "--color": false, "--exec": false, "--precise": false, "--differences": false}},
+	"watch":  {args: "nq", optional: "d", flags: "tbegcxpwC", long: map[string]bool{"--interval": true, "--no-title": false, "--beep": false, "--errexit": false, "--chgexit": false, "--color": false, "--exec": false, "--precise": false, "--differences": false}},
 	"setsid": {flags: "cfw", long: map[string]bool{"--ctty": false, "--fork": false, "--wait": false}},
 	"exec":   {args: "a", flags: "cl"},
 	"nohup":  {},
@@ -1424,17 +1433,19 @@ var wrappers = map[string]wrapperSpec{
 
 // notWrappers run the command after them in a way the guard does not follow (another namespace,
 // a tracer, a pty, a scheduler): refused in front of a command.
-var notWrappers = []string{"chrt", "taskset", "unshare", "strace", "ltrace", "nsenter", "script"}
+var notWrappers = []string{"chrt", "taskset", "unshare", "strace", "ltrace", "nsenter", "script", "coproc"}
 
 // unwrap drops what runs before a command's own words (assignments, keywords, wrappers and their
-// options) and returns the command, whether a wrapper changes its directory (env -C), and why the
-// guard cannot read past a wrapper ("" when it can).
-func unwrap(w []string) ([]string, bool, string) {
+// options) and returns the command, whether a wrapper changes its directory (env -C), why the
+// guard cannot read past a wrapper ("" when it can), and whether the command's words are run as
+// one sh -c script (watch without -x).
+func unwrap(w []string) ([]string, bool, string, bool) {
 	chdir := false
 	for len(w) > 0 {
 		a := w[0]
 		if spec, ok := wrappers[a]; ok {
 			w = w[1:]
+			exec := false // watch -x runs the command itself
 			for len(w) > 0 {
 				o := w[0]
 				if a == "env" && (isAssignment(o) || o == "-") {
@@ -1452,12 +1463,13 @@ func unwrap(w []string) ([]string, bool, string) {
 				if strings.HasPrefix(o, "--") {
 					arg, known := spec.long[name]
 					if !known {
-						return nil, chdir, a + " " + name + " is an option the guard does not know"
+						return nil, chdir, a + " " + name + " is an option the guard does not know", false
 					}
 					if slices.Contains(spec.refuse, name) {
-						return nil, chdir, a + " " + name + " runs a command the guard cannot see"
+						return nil, chdir, a + " " + name + " runs a command the guard cannot see", false
 					}
 					chdir = chdir || slices.Contains(spec.chdir, name)
+					exec = exec || name == "--exec"
 					w = w[1:]
 					if arg && !eq && len(w) > 0 {
 						w = w[1:]
@@ -1469,9 +1481,13 @@ func unwrap(w []string) ([]string, bool, string) {
 				for j := 1; j < len(o); j++ {
 					c := string(o[j])
 					if slices.Contains(spec.refuse, "-"+c) {
-						return nil, chdir, a + " -" + c + " runs a command the guard cannot see"
+						return nil, chdir, a + " -" + c + " runs a command the guard cannot see", false
 					}
 					chdir = chdir || slices.Contains(spec.chdir, "-"+c)
+					exec = exec || c == "x"
+					if strings.Contains(spec.optional, c) {
+						break // the rest of the group is its argument (watch -dx: x is -d's value, not -x)
+					}
 					if strings.Contains(spec.args, c) {
 						if j == len(o)-1 && len(w) > 0 {
 							w = w[1:]
@@ -1481,14 +1497,19 @@ func unwrap(w []string) ([]string, bool, string) {
 					if strings.Contains(spec.flags, c) || spec.digits && o[j] >= '0' && o[j] <= '9' {
 						continue
 					}
-					return nil, chdir, a + " " + o + " is an option the guard does not know"
+					return nil, chdir, a + " " + o + " is an option the guard does not know", false
 				}
 			}
 			if spec.operand && len(w) > 0 {
 				w = w[1:]
 				if len(w) > 0 && strings.HasPrefix(w[0], "-") {
-					return nil, chdir, a + " " + w[0] + " after its operand is an option the guard does not read (flock file -c runs a command)"
+					return nil, chdir, a + " " + w[0] + " after its operand is an option the guard does not read (flock file -c runs a command)", false
 				}
+			}
+			if a == "watch" && !exec && len(w) > 0 {
+				// Without -x, watch joins its words and runs them with sh -c (viaSh): the caller checks
+				// that script.
+				return w, chdir, "", true
 			}
 			continue
 		}
@@ -1500,19 +1521,19 @@ func unwrap(w []string) ([]string, bool, string) {
 			w = w[1:]
 			for len(w) > 0 && strings.HasPrefix(w[0], "-") {
 				if a == "command" && strings.ContainsAny(w[0], "vV") {
-					return nil, chdir, "" // command -v / -V only looks the name up
+					return nil, chdir, "", false // command -v / -V only looks the name up
 				}
 				w = w[1:]
 			}
 		case slices.Contains([]string{"!", "{", "}", "if", "then", "else", "elif", "do", "while", "until"}, a):
 			w = w[1:]
 		case slices.Contains(notWrappers, filepath.Base(a)) && len(w) > 1:
-			return nil, chdir, filepath.Base(a) + " runs the command after it in a way the guard does not follow"
+			return nil, chdir, filepath.Base(a) + " runs the command after it in a way the guard does not follow", false
 		default:
-			return w, chdir, ""
+			return w, chdir, "", false
 		}
 	}
-	return w, chdir, ""
+	return w, chdir, "", false
 }
 
 func isAssignment(a string) bool {

@@ -125,8 +125,8 @@ func simple(raw string, sc script) bool {
 				return false
 			}
 		}
-		argv, chdir, bad := unwrap(w)
-		if bad != "" || chdir {
+		argv, chdir, bad, viaSh := unwrap(w)
+		if bad != "" || chdir || viaSh {
 			return false
 		}
 		prefix := w[:len(w)-len(argv)]
