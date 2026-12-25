@@ -8,7 +8,7 @@
     {"do": "add", "item": "a", "title": "Fix the digest wording"},
     {"do": "triage", "item": "a"},
     {"do": "builder", "item": "a", "builder": "qwen"},
-    {"do": "script", "item": "a", "for": "review", "play": "wait_release"},
+    {"do": "script", "item": "a", "for": "review", "play": "hang"},
     {"do": "runner", "claims": "a"},
     {"do": "wait", "stage": {"a": "review"}, "leased": {"a": false}},
     {"do": "runner", "claims": "a"},
@@ -18,8 +18,7 @@
     {"do": "builder", "item": "b", "builder": "qwen"},
     {"do": "runner", "claims": "b"},
     {"do": "wait", "stage": {"b": "review"}, "leased": {"b": false}},
-    {"do": "expect", "stage": {"a": "review"}, "leased": {"a": true}},
-    {"do": "release", "item": "a"}
+    {"do": "expect", "stage": {"a": "review"}, "leased": {"a": true}}
   ],
   "expect": {
     "events": [
