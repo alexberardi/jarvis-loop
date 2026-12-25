@@ -1402,6 +1402,7 @@ const badWrapper = "\x01wrapper"
 // refused: an option's argument read as the program would hide the command (timeout -s KILL 5 rm).
 type wrapperSpec struct {
 	args, flags   string
+	optional      string // short options whose argument is optional: only glued (watch -d, -dx)
 	long          map[string]bool
 	refuse, chdir []string
 	operand       bool // takes one word before the command: timeout's duration, flock's lock file
@@ -1423,7 +1424,7 @@ var wrappers = map[string]wrapperSpec{
 	"env": {args: "uCS", flags: "i0v", refuse: []string{"-S", "--split-string"}, chdir: []string{"-C", "--chdir"},
 		long: map[string]bool{"--unset": true, "--chdir": true, "--split-string": true, "--ignore-environment": false, "--null": false, "--debug": false}},
 	"time":   {args: "fo", flags: "pavq", long: map[string]bool{"--format": true, "--output": true, "--append": false, "--verbose": false, "--quiet": false, "--portability": false}},
-	"watch":  {args: "nq", flags: "tbegcxpdwC", long: map[string]bool{"--interval": true, "--no-title": false, "--beep": false, "--errexit": false, "--chgexit": false, "--color": false, "--exec": false, "--precise": false, "--differences": false}},
+	"watch":  {args: "nq", optional: "d", flags: "tbegcxpwC", long: map[string]bool{"--interval": true, "--no-title": false, "--beep": false, "--errexit": false, "--chgexit": false, "--color": false, "--exec": false, "--precise": false, "--differences": false}},
 	"setsid": {flags: "cfw", long: map[string]bool{"--ctty": false, "--fork": false, "--wait": false}},
 	"exec":   {args: "a", flags: "cl"},
 	"nohup":  {},
@@ -1484,6 +1485,9 @@ func unwrap(w []string) ([]string, bool, string, bool) {
 					}
 					chdir = chdir || slices.Contains(spec.chdir, "-"+c)
 					exec = exec || c == "x"
+					if strings.Contains(spec.optional, c) {
+						break // the rest of the group is its argument (watch -dx: x is -d's value, not -x)
+					}
 					if strings.Contains(spec.args, c) {
 						if j == len(o)-1 && len(w) > 0 {
 							w = w[1:]
