@@ -183,6 +183,36 @@ func TestHarnessProtocol(t *testing.T) {
 	}
 }
 
+// The agent's own `loop-harness run` (#129) runs under harness_memory_max, not memory_max: a
+// command over memory_max and under the harness cap finishes, and with the two caps equal the
+// same command is killed and the session reports it, as #101's run on the devbox was.
+func TestHarnessRunGetsTheHarnessLimit(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("the fence is bubblewrap")
+	}
+	// dd holds 300 MiB (blocked on the pipe) for 3 s, long enough for the watchdog's 1 s sample.
+	const hog = `(dd if=/dev/zero bs=300M count=1 status=none; echo "dd=$?" >&2) | (sleep 3; cat >/dev/null)`
+	for _, c := range []struct {
+		harness int64
+		want    string
+		oom     bool
+	}{{768 << 20, "dd=0", false}, {128 << 20, "dd=137", true}} {
+		g := newRig(t, fakeclaude.Good)
+		g.harnessRepo("")
+		g.r.memOnce.Do(func() {}) // the watchdog, not systemd scopes
+		g.r.Cfg.memLimit, g.r.Cfg.harnessMemLimit = 128<<20, c.harness
+		s, _ := g.harnessSession()
+		code, out, err := call(t, harness.OpRun, hog)
+		if err != nil || code != 0 || !strings.Contains(out, c.want) {
+			t.Fatalf("harness cap %s: %d %q %v, want %s", mib(c.harness), code, out, err, c.want)
+		}
+		s.end(context.Background())
+		if err := s.memErr(); (err != nil) != c.oom || c.oom && !strings.Contains(err.Error(), "a harness command (loop-harness)") {
+			t.Fatalf("harness cap %s: memErr %v, want oom %v", mib(c.harness), err, c.oom)
+		}
+	}
+}
+
 // The broker applies the run's guard itself: a request written without the guard hook (the
 // agent's own client) cannot run what the agent's Bash could not.
 func TestHarnessGuard(t *testing.T) {
