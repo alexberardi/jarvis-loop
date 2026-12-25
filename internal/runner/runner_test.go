@@ -213,6 +213,10 @@ func newRig(t *testing.T, scenario string) *rig {
 	}
 	// The agents' sandbox works (fake claude runs unsandboxed): no real probe in unit tests.
 	r.SandboxProbe = func(context.Context) string { return "" }
+	// macOS's fence TMPDIRs live outside the work root (in /private/tmp).
+	if tmpRoot := r.fenceTmpRoot(); tmpRoot != "" {
+		t.Cleanup(func() { os.RemoveAll(tmpRoot) })
+	}
 	os.MkdirAll(filepath.Join(root, "scripts"), 0o755)
 	st.SetRepos([]string{"alex/demo", "alex/other"})
 	// "GitHub": PRs are a test double; the PR check reads the bare remote.

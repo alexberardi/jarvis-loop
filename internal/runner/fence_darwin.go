@@ -4,9 +4,10 @@ package runner
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
-	"path/filepath"
+	"syscall"
 )
 
 // fenceName is the fence here, as messages name it.
@@ -25,18 +26,22 @@ func (r *Runner) fenceBinary() string {
 var brewPrefixes = []string{"/opt/homebrew", "/usr/local"}
 
 // fenceCommand is the command under sandbox-exec: HOME, the work root, /tmp and Homebrew's
-// prefixes read-only, the writable paths and a private TMPDIR (under <work_root>/fence-tmp,
-// removed when the command ends, and the rest cleared at the runner's start) writable, the plumbing and read-only paths inside them read-only again, the masks unreadable.
+// prefixes read-only, the writable paths and a private TMPDIR (under fenceTmpRoot, short enough
+// for a Unix socket under it, removed when the command ends, and the rest cleared at the runner's start) writable, the plumbing and read-only paths inside them read-only again, the masks unreadable.
 // There is no mount namespace: /tmp cannot be made private, so it is read-only instead, and
 // Visible needs nothing (nothing is hidden behind a private /tmp).
 func (r *Runner) fenceCommand(f fenceSpec) (*exec.Cmd, error) {
 	dir, o := f.dir, f.o
-	tmpRoot := filepath.Join(r.Config().WorkRoot, "fence-tmp")
-	if err := os.MkdirAll(tmpRoot, 0o700); err != nil {
+	tmpRoot := r.fenceTmpRoot()
+	if err := ownPrivateDir(tmpRoot); err != nil {
 		return nil, err
 	}
 	tmp, err := os.MkdirTemp(tmpRoot, "t")
 	if err != nil {
+		return nil, err
+	}
+	if err := checkSocketRoom(tmp); err != nil {
+		os.Remove(tmp)
 		return nil, err
 	}
 	var s sbplSpec
@@ -73,6 +78,29 @@ func (r *Runner) fenceCommand(f fenceSpec) (*exec.Cmd, error) {
 	cmd.Dir = dir
 	cmd.Env = append(f.env, "TMPDIR="+tmp)
 	return cmd, nil
+}
+
+// fenceTmpRoot is where the private TMPDIRs go (darwinFenceTmpRoot): not under the work root,
+// whose path under a long home leaves no room for a socket (#142).
+func (r *Runner) fenceTmpRoot() string {
+	return darwinFenceTmpRoot(os.Getuid(), r.Config().WorkRoot)
+}
+
+// ownPrivateDir makes dir 0700, and refuses it unless it is a real directory of ours: anyone can
+// create it first in the shared /private/tmp.
+func ownPrivateDir(dir string) error {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	fi, err := os.Lstat(dir)
+	if err != nil {
+		return err
+	}
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	if !fi.IsDir() || !ok || int(st.Uid) != os.Getuid() {
+		return fmt.Errorf("the fence's temp root %s is not a directory of this user's", dir)
+	}
+	return os.Chmod(dir, 0o700)
 }
 
 // probeAgentSandbox: Claude Code's sandbox on macOS is sandbox-exec, which needs no user namespace.
