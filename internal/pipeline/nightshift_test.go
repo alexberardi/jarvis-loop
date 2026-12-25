@@ -226,6 +226,7 @@ func TestDecideNight(t *testing.T) {
 		{"auth", with(bounceC, func(c *NightCase) { c.Item.Question = "the auth check is missing" }), on, grace, NightStay, "auth"},
 
 		{"verify not a verify failure", with(verify, func(c *NightCase) { c.NeedsYouOutcome = Question }), on, grace, NightStay, "verify failure"},
+		{"bounce cap question", with(bounceC, func(c *NightCase) { c.Item.Question = DecisionPrefix + "design): keep the cache or drop it?" }), on, grace, NightStay, "decision"},
 		{"bounce not a bounce", with(bounceC, func(c *NightCase) { c.NeedsYouOutcome = VerifyFailed }), on, grace, NightStay, "bounce"},
 		{"verify before a build", with(verify, func(c *NightCase) { c.Item.ReturnStage = Triage }), on, grace, NightStay, "build"},
 

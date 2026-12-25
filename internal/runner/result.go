@@ -32,6 +32,12 @@ type Result struct {
 	Evidence    []Evidence `json:"evidence,omitempty"`
 	NeedsReview bool       `json:"needs_review,omitempty"`
 	Question    string     `json:"question,omitempty"`
+	// DecisionKind (review's bounce past the cap): what the question asks the user to decide
+	// (pipeline.DecisionKinds).
+	DecisionKind string `json:"decision_kind,omitempty"`
+	// NewFiles (review's fixed) are the files the review's fix adds: the runner commits them with
+	// the changes to tracked files, and refuses any other untracked file.
+	NewFiles []string `json:"new_files,omitempty"`
 	// NeedsQA (triage's reproduced, review's approved): once merged, the item waits in qa for the
 	// user's own check (docs/decisions/2026-10-15-qa.md).
 	NeedsQA bool `json:"needs_qa,omitempty"`
@@ -179,6 +185,11 @@ const OutcomeReadyForPR = "ready_for_pr"
 // reports loopd's routed, and the item is triaged again with that repo checked out.
 const OutcomeRouted = "routed"
 
+// OutcomeFixed is a review that made the small, mechanical changes it would have asked for
+// itself, in its worktree: the runner commits and pushes them, and the new head goes back to
+// review for another agent's check of that delta (reviewfix.go).
+const OutcomeFixed = "fixed"
+
 // OutcomeWait is a build or review agent parking its item until other work is done: the runner
 // reports loopd's wait, and loopd moves the item back once that work is merged.
 const OutcomeWait = "wait"
@@ -191,7 +202,7 @@ const MaxWaits = 20
 var StageOutcomes = map[string][]string{
 	StageTriage: {"reproduced", OutcomeRouted, "not_reproducible", "question"},
 	StageBuild:  {OutcomeReadyForPR, "question", OutcomeWait},
-	StageReview: {"approved", "bounce", OutcomeWait},
+	StageReview: {"approved", OutcomeFixed, "bounce", OutcomeWait},
 	StageQA:     {"verified", "reopen", "needs_user"},
 }
 
@@ -205,7 +216,8 @@ var outcomeFields = map[string][]string{
 	OutcomeWait:        {"on", "prs", "reason"},
 	"not_reproducible": {"summary", "notes", "evidence", "not_verified"},
 	"approved":         {"summary", "review", "head_sha", "evidence", "not_verified", "needs_review", "needs_qa", "ask_steps"},
-	"bounce":           {"notes", "review", "head_sha", "evidence", "ask_steps"},
+	"bounce":           {"notes", "review", "head_sha", "evidence", "ask_steps", "question", "decision_kind"},
+	OutcomeFixed:       {"summary", "review", "head_sha", "evidence", "not_verified", "needs_review", "needs_qa", "ask_steps", "new_files"},
 	"verified":         {"summary", "evidence", "not_verified"},
 	"reopen":           {"summary", "failing_step", "evidence", "not_verified"},
 	"needs_user":       {"summary", "category", "reason", "evidence", "not_verified"},
@@ -563,7 +575,25 @@ func ValidateReview(raw []byte, head string) (Result, error) {
 		if !textOK(r.Review, MaxReview) {
 			return r, fmt.Errorf("review (the PR comment) is required (at most %d characters)", MaxReview)
 		}
+	case OutcomeFixed:
+		if !oneLineOK(r.Summary, MaxFixSubject) {
+			return r, fmt.Errorf("summary is required: one line, the fix's commit subject (at most %d characters)", MaxFixSubject)
+		}
+		if !textOK(r.Review, MaxReview) {
+			return r, fmt.Errorf("review (the PR comment: what you checked, and what you fixed) is required (at most %d characters)", MaxReview)
+		}
+		if len(r.NewFiles) > MaxFixNewFiles {
+			return r, fmt.Errorf("new_files: at most %d (a review's fix is small)", MaxFixNewFiles)
+		}
+		for _, f := range r.NewFiles {
+			if c := path.Clean(f); !oneLineOK(f, 300) || c != f || path.IsAbs(c) || c == "." || c == ".." || strings.HasPrefix(c, "../") || strings.HasPrefix(c, ".loop/") {
+				return r, fmt.Errorf("new_files: %q is not a clean path in the worktree", f)
+			}
+		}
 	case "bounce":
+		if r.Question != "" && !textOK(r.Question, MaxSummary) {
+			return r, fmt.Errorf("question is at most %d characters", MaxSummary)
+		}
 		if !textOK(r.Notes, MaxNotes) {
 			return r, fmt.Errorf("notes are required: what the build agent must change (at most %d characters)", MaxNotes)
 		}
@@ -575,4 +605,45 @@ func ValidateReview(raw []byte, head string) (Result, error) {
 		}
 	}
 	return r, checkEvidenceEntries(r)
+}
+
+// MaxFixSubject bounds a review fix's summary, its commit subject; MaxFixNewFiles its new files.
+const (
+	MaxFixSubject  = 200
+	MaxFixNewFiles = 10
+)
+
+// ReviewCheck is what CheckReviewCap judges a review result against.
+type ReviewCheck struct {
+	// Bounces is the item's bounce count; Qwen: its head is a qwen build (whose bounces loopd
+	// never counts, so never caps); Held: it is on the hold list; FixHead: its head is the
+	// previous review's own fix.
+	Bounces             int
+	Qwen, Held, FixHead bool
+}
+
+// CheckReviewCap checks a valid review result against the item (docs/decisions/2026-12-24-review-finishes.md):
+// a review fixes only a PR off the hold list, never a head that is already a review's fix, and
+// never what needs a person (needs_review); past pipeline.BounceCap bounces a bounce asks the
+// user one question with a decision kind.
+func CheckReviewCap(r Result, c ReviewCheck) error {
+	if r.Outcome == OutcomeFixed {
+		switch {
+		case c.FixHead:
+			return fmt.Errorf("this head is the previous review's own fix: approve it or bounce it; a fix is never fixed by the next review")
+		case c.Held:
+			return fmt.Errorf("the item is on the hold list: a review never fixes a held PR itself; approve it or bounce it")
+		case r.NeedsReview:
+			return fmt.Errorf("a change that needs a person's review is not fixed by review: approve with needs_review instead, or bounce")
+		}
+	}
+	if r.Outcome != "bounce" || c.Qwen || c.Bounces < pipeline.BounceCap {
+		return nil
+	}
+	if strings.TrimSpace(r.Question) == "" || !slices.Contains(pipeline.DecisionKinds, r.DecisionKind) {
+		return fmt.Errorf("the item was sent back %d times: no generic bounce now. If what is left is small and mechanical, make the change yourself and return %q; "+
+			"if it is a real problem, return bounce with question (one specific question the user can answer, with your recommendation) and decision_kind (%s)",
+			c.Bounces, OutcomeFixed, strings.Join(pipeline.DecisionKinds, ", "))
+	}
+	return nil
 }

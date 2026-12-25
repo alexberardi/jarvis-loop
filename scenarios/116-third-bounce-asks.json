@@ -1,0 +1,33 @@
+{
+  "name": "third-bounce-asks",
+  "about": "The bounce cap: after two bounces (the second already went to the user, who sent it back to build), the third review may not bounce with generic notes. Its brief says so, and it asks one specific question with a decision kind: the item goes to needs-you with \"Review asks (design): …\", not the notes (docs/decisions/2026-12-24-review-finishes.md).",
+  "steps": [
+    {"do": "add", "item": "a", "title": "Fix the digest wording"},
+    {"do": "triage", "item": "a"},
+    {"do": "script", "item": "a", "for": "review", "play": "bounce"},
+    {"do": "runner", "claims": "a"},
+    {"do": "runner_idle"},
+    {"do": "runner", "claims": "a"},
+    {"do": "runner_idle"},
+    {"do": "runner", "claims": "a"},
+    {"do": "runner_idle"},
+    {"do": "runner", "claims": "a"},
+    {"do": "runner_idle"},
+    {"do": "expect", "stage": {"a": "needs_you"}, "question": {"a": "^`feature\\.txt:1`: add a test for the empty case\\.$"}},
+    {"do": "reply", "item": "a", "as": "approver", "text": "rebuild do what the review said"},
+    {"do": "runner", "claims": "a"},
+    {"do": "runner_idle"},
+    {"do": "runner", "claims": "a"},
+    {"do": "runner_idle"}
+  ],
+  "expect": {
+    "stage": {"a": "needs_you"},
+    "question": {"a": "^Review asks \\(design\\): Should the empty case return an error or an empty list\\? I recommend an empty list\\.$"},
+    "events": [
+      {"item": "a", "kind": "advanced", "outcome": "bounce", "actor": "runner", "count": 3},
+      {"item": "a", "kind": "advanced", "outcome": "bounce", "actor": "runner", "data": {"decision_kind": "^design$", "bounce_count": "^3$"}, "count": 1}
+    ],
+    "run_files": [{"item": "a", "stage": "review", "file": "brief.md", "text": "Bounce cap: sent back 2 time\\(s\\) already"}],
+    "agent_runs": {"build": 3, "review": 3}
+  }
+}

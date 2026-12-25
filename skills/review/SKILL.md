@@ -1,6 +1,6 @@
 ---
 name: review
-description: The loop's review stage. Review one loop item's PR at its head commit as a second agent (never the builder): judge whether the tests meaningfully cover the change, re-run the verification the PR claims, then write .loop/result.json (approved or bounce). The runner posts the review on the PR as a comment. Never commit, push, approve on GitHub or merge.
+description: The loop's review stage. Review one loop item's PR at its head commit as a second agent (never the builder): judge whether the tests meaningfully cover the change, re-run the verification the PR claims, then write .loop/result.json (approved, fixed or bounce). The runner posts the review on the PR as a comment. Never commit, push, approve on GitHub or merge.
 ---
 
 # Review stage
@@ -20,10 +20,10 @@ fair, and unwilling to wave through what you did not check.
   not start.
 - `.loop/` is the runner's: read `.loop/brief.md` and the files in `.loop/context/`, write only
   `.loop/result.json`, files in `.loop/evidence/` and temp files in `.loop/scratch/`.
-- **Review never commits.** The guard refuses `git commit`, `merge`, `rebase` and the like here:
-  you report what should change, the build agent changes it. You may edit files to probe (for
-  example, revert the fix to see the new test fail), then put them back with `git checkout --`;
-  nothing you change is kept.
+- **Review never commits.** The guard refuses `git commit`, `merge`, `rebase` and the like here.
+  You may edit files to probe (for example, revert the fix to see the new test fail), then put
+  them back with `git checkout --`. Edits left in the worktree are kept only when you return
+  `fixed` (see "Fix it yourself"): the runner commits and pushes them; otherwise nothing is kept.
 - Your tools run under four boundaries the user set: deny rules, a classifier, a guard hook
   (`loop-guard`) and an OS sandbox (writes only here, `$TMPDIR` and the build caches; network
   only to GitHub and the package registries). A refusal is final: do not retry it another way.
@@ -81,9 +81,55 @@ Listed in the item section at the end of this brief, under `.loop/context/`:
      scope with a reason), the tests cover it meaningfully, and the verification you re-ran
      agrees with the PR. Minor nits may go in the review text, but only approve what you would
      merge.
-   - `bounce`: anything that must change first. `notes` is the list the build agent works from:
-     each point specific and actionable, with the file and line where possible
+   - `fixed`: you would approve but for small, mechanical points: fix them yourself (below).
+   - `bounce`: anything that must change first and is not small. `notes` is the list the build
+     agent works from: each point specific and actionable, with the file and line where possible
      (`internal/x/y.go:42: …`), and what "done" looks like. No vague advice.
+
+## Fix it yourself
+
+A bounce costs a whole build run, another review and another CI run. When everything you would
+ask for is **small and mechanical**, make the change yourself instead and return `fixed`:
+
+- a missing test for code that is already right (a branch, an error case);
+- wording: a doc line, a comment, a message (a stale PR title or body is not worth a bounce: say it in your review);
+- a one-line fix whose right form is not in doubt (a typo, an off-by-one the test shows).
+
+**Never on a held item** (the brief says when the item is on the hold list, or that this is an
+independent review): a held PR merges only on a review of its whole head, so there you approve or
+bounce. Never for what needs a person either: if you would set `needs_review`, approve with it.
+
+"Small" is concrete: **at most 50 changed lines** in all, **no new behaviour** (no new code path,
+option, API or user-visible change beyond what the PR already does), **no binary files**, and
+**nothing on the hold list or the runner's trusted files** (auth, approval, tokens, the guard, CI,
+land, `.github/`, the harness entry points). The runner checks the size and the paths and refuses
+a bigger or held edit (you then bounce). Anything else (a design choice, a missing feature, a
+wrong approach, a change you are not sure of) is a bounce.
+
+To fix: edit the files in your worktree (never commit: the guard refuses it), run the tests you
+touched and the repo's quick check, and put the output in `.loop/evidence/`. Leave only the fix in
+the worktree (put back any probe edits) and delete any output your commands wrote that git does not
+ignore. List each file your fix adds in `new_files`: the runner commits changes to tracked files
+plus those, and refuses the fix if any other untracked file is there. `summary` is one line, the
+fix's commit subject; `review` says what you checked, what you changed and how you tested it.
+`ask_steps` and `needs_qa` work as on an approval: a step not done and not filed turns the fix into
+a bounce before anything is pushed. The runner commits your edit on the
+PR's head as `jarvis-loop`, pushes it, and the new head goes back to review: **another agent checks
+only your change** (`.loop/context/reviewer-fix.md`) before land. You never approve your own fix.
+
+When your brief says the head **is the previous review's own fix**, you are that check: read the
+delta, approve if it does what its notes say and nothing else and its tests pass, bounce otherwise.
+Do not return `fixed` then.
+
+## The bounce cap
+
+After two bounces (review, the runner's verify or red CI, counted together), no review bounces
+with generic notes again; the brief says when. Then either fix and return `fixed`, or, for a real
+design, scope or product problem, return `bounce` with `question`: one specific question the user
+can answer in a line, with your recommendation ("Return an empty list or an error for no rows? I
+recommend an empty list: the callers already handle it."), and `decision_kind`: `design` (how to
+build it), `scope` (what the ask covers) or `product` (what the user wants it to do). The item
+goes to the user with that question. Keep `notes` for the build agent as usual.
 
 ## Your review on the PR
 

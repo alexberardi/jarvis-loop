@@ -383,6 +383,9 @@ type run struct {
 	carry *ApprovalDelta
 	// independent: this review is a held item's independent review (IndependentHoldReview).
 	independent bool
+	// fixHead: the reviewed head is the previous review's own fix (reviewfix.go): this review
+	// checks that delta and may not fix it again.
+	fixHead bool
 	// trustCarried is the head verify carried the OK to (its trusted files' diff is the one the
 	// approver OK'd, digest trustDiffSHA), reported with the outcome for loopd to check.
 	trustCarried string
@@ -941,6 +944,11 @@ func (r *Runner) prepareBuild(ctx context.Context, ru *run, info *RunInfo) error
 	for _, f := range info.Triage { // the newest CI failure log (land's, or triage's for a red main)
 		if strings.HasSuffix(f.Name, "-"+CIFailureLog) {
 			info.CILog = &TriageFile{Name: ".loop/triage/" + f.Name, Label: f.Label}
+		}
+	}
+	if info.CILog != nil {
+		if raw, err := os.ReadFile(filepath.Join(ru.wt, info.CILog.Name)); err == nil {
+			info.CIFirst = CIFirstFailure(string(raw))
 		}
 	}
 	if ru.item.BounceCount > 0 {

@@ -310,6 +310,9 @@ func DecideNight(c NightCase, set NightSetting, now time.Time, loc *time.Locatio
 		if c.NeedsYouOutcome != Bounce {
 			return NightStay, "the item's question is not a review bounce"
 		}
+		if strings.HasPrefix(it.Question, DecisionPrefix) {
+			return NightStay, "a review's decision question past the bounce cap is the user's"
+		}
 	}
 	if (e.Class == ClassVerifyFlake || e.Class == ClassBounceLimit) && !Rebuildable(it) {
 		return NightStay, "the item has no build to send back"

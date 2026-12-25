@@ -1,0 +1,25 @@
+{
+  "name": "held-review-never-fixes",
+  "about": "A held item (auth path, independent review on) is never fixed by its review: a held item merges only on a review of its whole head. The review returns fixed; the runner refuses it back to the agent, which bounces as before; nothing is pushed and no back_to_review is reported (docs/decisions/2026-12-24-review-finishes.md).",
+  "stages": ["build", "review"],
+  "steps": [
+    {"do": "reload_runner", "independent_hold_review": true},
+    {"do": "add", "item": "a", "title": "Shorten the session timeout"},
+    {"do": "triage", "item": "a"},
+    {"do": "script", "item": "a", "play": "good", "file": "internal/modules/auth/session.go"},
+    {"do": "script", "item": "a", "for": "review", "play": "review_fix"},
+    {"do": "runner", "claims": "a"},
+    {"do": "runner_idle"},
+    {"do": "runner", "claims": "a"},
+    {"do": "runner_idle"}
+  ],
+  "expect": {
+    "stage": {"a": "build"},
+    "events": [{"item": "a", "kind": "advanced", "outcome": "bounce", "actor": "runner", "data": {"bounce_count": "^1$"}, "count": 1}],
+    "no_events": [{"item": "a", "kind": "advanced", "outcome": "back_to_review"}],
+    "run_files": [{"item": "a", "stage": "review", "file": "brief.md", "text": "Independent review of a held change"},
+                  {"item": "a", "stage": "review", "file": "brief.md", "text": "a review never fixes a held PR itself"}],
+    "remote": {"branches": {"a": "^feat: add a feature$"}},
+    "agent_runs": {"build": 1, "review": 1}
+  }
+}

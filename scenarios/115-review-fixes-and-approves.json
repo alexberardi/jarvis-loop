@@ -1,0 +1,33 @@
+{
+  "name": "review-fixes-and-approves",
+  "about": "The review finds one small point (a missing test) and fixes it itself instead of bouncing: it edits the worktree and returns fixed; the runner commits that edit on the PR's head as jarvis-loop and pushes it, and the item goes back to review with the new head, no bounce counted. A second review run gets the fix's delta (.loop/context/reviewer-fix.md) and the brief says to check only it; it approves, and land merges. One build run in all (docs/decisions/2026-12-24-review-finishes.md).",
+  "stages": ["build", "review", "land"],
+  "steps": [
+    {"do": "add", "item": "a", "title": "Fix the digest wording"},
+    {"do": "triage", "item": "a"},
+    {"do": "script", "item": "a", "for": "review", "play": "review_fix"},
+    {"do": "ci", "main": {"ci": "pass"}},
+    {"do": "runner", "claims": "a"},
+    {"do": "runner_idle"},
+    {"do": "runner", "claims": "a"},
+    {"do": "runner_idle"},
+    {"do": "expect", "stage": {"a": "review"},
+     "events": [{"item": "a", "kind": "advanced", "outcome": "back_to_review", "actor": "runner",
+                 "data": {"reviewer_fix": "^true$", "fixed_from": "^[0-9a-f]{40}$", "notes": "^Review fixed it itself .*add the empty-case test$"}, "count": 1}],
+     "no_events": [{"item": "a", "kind": "advanced", "outcome": "bounce"}],
+     "remote": {"branches": {"a": "^review: add the empty-case test$"}, "files": {"a": ["feature_test.txt"]}},
+     "pr": {"a": {"state": "OPEN", "comments": 1, "comment": "^## Loop review: fixed by the review"}}},
+    {"do": "runner", "claims": "a"},
+    {"do": "runner_idle"},
+    {"do": "expect", "stage": {"a": "land"},
+     "run_files": [{"item": "a", "stage": "review", "file": "brief.md", "text": "This head is the previous review's own fix"}]},
+    {"do": "ci", "item": "a", "checks": {"check": "pass"}},
+    {"do": "runner", "claims": "a"},
+    {"do": "runner_idle"}
+  ],
+  "expect": {
+    "stage": {"a": "done"},
+    "agent_runs": {"build": 1, "review": 2},
+    "pr": {"a": {"state": "MERGED", "comments": 2, "comment": "^## Loop review: approved"}}
+  }
+}
