@@ -8,6 +8,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -67,6 +68,9 @@ type VerifyResult struct {
 	// this runner (basecheck.go): main's failure, not the change's, so the step counts as passed.
 	FailsOnBase []string
 	BaseSHA     string
+	// Cmd is the step's own command (the first word of its run, past VAR= assignments): the only
+	// program whose "not found" VerifyConfigReason blames on runner.json.
+	Cmd string `json:"-"`
 }
 
 // Passed reports whether the step passed (a skipped step passes).
@@ -588,7 +592,7 @@ func anyMatch(globs []string, paths []pipeline.ChangedPath) bool {
 // verifyStep runs one step: in the worktree, or a fresh checkout of another configured repo at its
 // base; output to a log in the run dir; files from LOOP_EVIDENCE_DIR collected.
 func (r *Runner) verifyStep(ctx context.Context, ru *run, n int, st VerifyStep, head string, limit time.Duration, deadline time.Time) (VerifyResult, error) {
-	res := VerifyResult{Name: st.Name}
+	res := VerifyResult{Name: st.Name, Cmd: stepCmd(st.Run)}
 	tag := fmt.Sprintf("verify-%d-%s", n, Slug(st.Name))
 	dir := filepath.Join(ru.dir, "verify", tag)
 	evDir := filepath.Join(dir, "evidence")
@@ -672,9 +676,9 @@ func (r *Runner) verifyStep(ctx context.Context, ru *run, n int, st VerifyStep, 
 		f.Name = tag + "-" + safeName(f.Name)
 		res.Evidence = append(res.Evidence, f)
 	}
-	if !res.Passed() && res.Err == "" && res.Masked == "" && st.Pipeline == nil && st.Pytest == nil && st.Repo == "" && !verifyEnvFailure(res) {
+	if !res.Passed() && res.Err == "" && res.Masked == "" && st.Pipeline == nil && st.Pytest == nil && st.Repo == "" && !verifyEnvFailure(res) && VerifyConfigReason(res) == "" {
 		// Does main fail it too? (A pipeline or pytest step compares with the base itself; another repo's
-		// checkout is at its base already.)
+		// checkout is at its base already. A step failing on its own config fails on main too: #112.)
 		if err := r.checkBase(ctx, ru, st, head, dir, tag, string(b), limit, deadline, &res); err != nil {
 			return res, err
 		}
@@ -819,6 +823,63 @@ func VerifyFailedReason(v VerifyResult) string {
 func VerifyMaskedReason(v VerifyResult) string {
 	return fmt.Sprintf("the runner's verify %q could not read %s: verify_mask hides it from fenced steps, "+
 		"so this is the runner's config, not the change; nothing was pushed", v.Name, v.Masked)
+}
+
+// verifyConfigWithin is how fast a failed step must have ended for VerifyConfigReason to blame its
+// config: a step that tested anything takes longer.
+const verifyConfigWithin = 10
+
+// verifyConfigLine is the shell's own complaint about a missing command or path: group 1 is what
+// is missing ("bash: npx: command not found", "scripts/shots: line 4: cd: .sandbox/x: No such file
+// or directory"). Only the step's own command, a cd or an ls counts (verifyConfigBlames): a
+// program the step runs failing on a file ("cat: testdata/x.txt: ...", a missing repo script the
+// check calls) is the change's.
+var verifyConfigLine = regexp.MustCompile(`^\S+: (?:line \d+: )?(cd: )?([^\s:]+): (?:command not found|No such file or directory)$`)
+
+// verifyConfigBlames reports whether log line l says the step's own config is wrong: its command
+// cmd missing, a cd into a missing dir, or ls of a missing path.
+func verifyConfigBlames(l, cmd string) bool {
+	if strings.HasPrefix(l, "ls: cannot access '") {
+		return true
+	}
+	m := verifyConfigLine.FindStringSubmatch(l)
+	return m != nil && (m[1] != "" || cmd != "" && m[2] == cmd)
+}
+
+// stepCmd is the first word of a step's run past leading VAR=value assignments.
+func stepCmd(run string) string {
+	for _, f := range strings.Fields(run) {
+		if !strings.Contains(f, "=") {
+			return f
+		}
+	}
+	return ""
+}
+
+// VerifyConfigReason is the error for a step that failed at once on its own config (runner.json):
+// its command not found or a path its shell needs missing, within seconds, before it tested the
+// change (#84). "" when the failure may be the change's (pipeline.InfraClass reads the "runner
+// config: " prefix).
+// shortcut: a line-shape guess, not a re-run on the merge base (basecheck.go); upgrade if it misfires.
+func VerifyConfigReason(v VerifyResult) string {
+	if v.TimedOut || v.Seconds > verifyConfigWithin || len(v.Regressed) > 0 {
+		return ""
+	}
+	why := ""
+	for _, l := range strings.Split(v.Log, "\n") {
+		if l = strings.TrimSpace(l); verifyConfigBlames(l, v.Cmd) {
+			why = l
+			break
+		}
+	}
+	if why == "" && v.ExitCode != 127 && v.ExitCode != 126 {
+		return ""
+	}
+	if why == "" {
+		why = "command not found"
+	}
+	return fmt.Sprintf("runner config: verify %q failed at once (exit %d in %ds: %s); the step, not the change, nothing was pushed",
+		v.Name, v.ExitCode, v.Seconds, clip(why, 300))
 }
 
 // VerifyLogTail is what of a failed step's output goes in the next build run's notes: from the

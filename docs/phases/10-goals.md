@@ -182,7 +182,10 @@ moved 148 items out of needs_you; the user moved about 310 by button or command.
   (a table of known stderr patterns, each with a test) and retried with backoff on the same or
   another runner. Only the third failure of the same class goes to the orchestrator, never straight
   to the user. A `gh` warning on stderr with exit 0 is not a failure: the GraphQL "Projects
-  (classic)" deprecation made `gh pr edit` look failed.
+  (classic)" deprecation made `gh pr edit` look failed. *2026-12-24 (#112): a failure of the
+  runner, its toolchain or its config (setup, a runner.json step failing at once, the cap, a stale
+  review head) waits on one infra item per cause for the operator, never the user
+  ([decision](../decisions/2026-12-24-infra-failures-to-operator.md)).*
 - **Land handles CI itself.** It updates a branch that is behind, then re-runs a failed job once.
   A job that also fails on main's head is not this PR's fault: land merges, and the red job goes to
   the existing broken-main P1. Only a failure this PR causes bounces back to build, with the log.

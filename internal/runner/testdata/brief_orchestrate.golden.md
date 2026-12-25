@@ -152,6 +152,19 @@ leases) and the last error. Work out why from its events before you act:
 After twice the stage's time the item is also in the user's brief, so your escalation is what they
 read next to it: make it a decision with a recommendation.
 
+## Operator items
+
+A run that failed on the runner, its toolchain or its config (setup failed, a runner.json verify
+step failed at once, the memory cap killed it after its retry, a review of a head the PR had left)
+never reaches the user: loopd files one P1 infra item per cause (`source` infra, `audience`
+operator in the snapshot), in needs_you with the hand step, and parks every item it blocks on it
+([decision](../../docs/decisions/2026-12-24-infra-failures-to-operator.md)). Those are the
+operator session's, listed in `loop brief` under OPERATOR: do the step if you can, then drop the
+infra item (what it blocks goes back to its stage), or answer it with the code fix to build. Never
+escalate them to the user: an escalation about an operator item is shown in the brief only. Pings
+to the user are for product decisions, goal approvals and steps only they can do (their accounts,
+a check by eye or ear, prod writes).
+
 ## Proofs for items in QA
 
 A `proof_needed` trigger names an item that reached qa without a proof (the proof sweep: once for

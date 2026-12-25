@@ -47,6 +47,8 @@ type standupData struct {
 	Merged, InFlight, Waiting, NeedsU []standupLine
 	// WaitLong is the items parked in waiting for more than a day (pipeline.WaitLongAfter).
 	WaitLong []standupLine
+	// Operator is how many infra items are open: the operator's, so a count, never their lines.
+	Operator int
 	// Did is what the orchestrator did in the window: a count per action, and its lines.
 	Did      map[string]int
 	DidLines []string
@@ -120,6 +122,9 @@ func standupText(d standupData, loc *time.Location) string {
 	section("Waiting", d.Waiting)
 	section("Waiting over a day", d.WaitLong)
 	section("Needs you", d.NeedsU)
+	if d.Operator > 0 {
+		fmt.Fprintf(&sb, "\n*Operator* · %d runner or config fixes open for the operator session (`loop brief`, OPERATOR): nothing for you\n", d.Operator)
+	}
 	if len(d.Merged)+len(d.InFlight)+len(d.Waiting)+len(d.WaitLong)+len(d.NeedsU) == 0 {
 		sb.WriteString("\nNothing open, nothing merged.\n")
 	}
@@ -306,6 +311,8 @@ func (b *Bot) standupData(ctx context.Context, at time.Time) (standupData, error
 		st := pipeline.Stage(it.Stage)
 		l := standupLine{ID: it.ID, Title: it.Title}
 		switch {
+		case it.Source == pipeline.SourceInfra && st != pipeline.Done && st != pipeline.Closed:
+			d.Operator++
 		case st == pipeline.NeedsYou:
 			l.Note = "needs you: " + it.Question
 			if r := recommends[it.ID]; r != "" {

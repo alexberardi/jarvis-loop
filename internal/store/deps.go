@@ -139,6 +139,11 @@ func followedBy(tx *sql.Tx, id int64) ([]int64, error) {
 // dependencyClosed moves the open items that depend on dep, just dropped or closed, to needs_you
 // (pipeline.ApplyDependencyClosed), in the transaction that closed it.
 func (s *Store) dependencyClosed(tx *sql.Tx, dep int64) error {
+	if d, err := loadItem(tx, dep); err != nil {
+		return err
+	} else if pipeline.Operator(d) {
+		return s.infraClosed(tx, dep)
+	}
 	rows, err := tx.Query(`SELECT `+itemCols+` FROM items WHERE ',' || depends_on || ',' LIKE ? ORDER BY id`,
 		"%,"+strconv.FormatInt(dep, 10)+",%")
 	if err != nil {

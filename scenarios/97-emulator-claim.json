@@ -1,6 +1,6 @@
 {
   "name": "emulator-claim",
-  "about": "#546: an item triage tagged with resources=[emulator] reaches a runner that has the capability, and the run finally says what that means. The agent's own sandbox can never reach an emulator (no /dev/kvm, no Android tooling, adb denied), so the build's brief names the item's resources and the route it does have: here the mobile repo's verify steps, which run in the runner's fence after the agent. An emulator item on a repo with no route at all (no harness for its agents, no verify step) does not start an agent: the run fails with what to add to the runner's config and the item goes to the user.",
+  "about": "#546: an item triage tagged with resources=[emulator] reaches a runner that has the capability, and the run finally says what that means. The agent's own sandbox can never reach an emulator (no /dev/kvm, no Android tooling, adb denied), so the build's brief names the item's resources and the route it does have: here the mobile repo's verify steps, which run in the runner's fence after the agent. An emulator item on a repo with no route at all (no harness for its agents, no verify step) does not start an agent: the run fails with what to add to the runner's config, and since that is the runner's config, not a call about the item, the item waits on the operator's infra item (#112) instead of going to the user.",
   "capabilities": ["emulator"],
   "stages": ["build"],
   "steps": [
@@ -22,12 +22,13 @@
     {"do": "runner_idle"}
   ],
   "expect": {
-    "stage": {"a": "review", "b": "needs_you"},
-    "question": {"b": "needs the emulator, which no agent's sandbox can reach .*has neither a harness for its agents \\(repos\\.jarvis-loop\\.harness"},
+    "stage": {"a": "review", "b": "waiting"},
+    "infra": {"b": "^infra: setup on runner sandbox: .*needs the emulator"},
     "agent_runs": {"build": 1},
     "events": [
       {"item": "a", "kind": "advanced", "outcome": "pr_opened", "actor": "runner", "count": 1},
-      {"item": "b", "kind": "advanced", "outcome": "failed", "actor": "runner", "count": 1}
+      {"item": "b", "kind": "waiting", "outcome": "failed", "actor": "runner",
+       "data": {"infra_class": "^setup$", "error": "needs the emulator, which no agent's sandbox can reach .*has neither a harness for its agents \\(repos\\.jarvis-loop\\.harness"}, "count": 1}
     ]
   }
 }

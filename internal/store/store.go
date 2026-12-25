@@ -1623,8 +1623,11 @@ func (s *Store) Advance(ctx context.Context, runnerName string, id int64, outcom
 		}
 		// A transient failure (network, git lock) goes back to its stage after a backoff, not to
 		// the user; it changes no code, so it applies now even in a frozen repo.
+		// An infra failure (the runner, its toolchain or its config: pipeline.InfraClass) once its
+		// retries are spent waits on the operator's infra item for its cause, not the user.
 		if outcome == pipeline.Failed {
-			if class := pipeline.TransientClass(fields["error"]); class != "" {
+			class := pipeline.TransientClass(fields["error"])
+			if class != "" {
 				prior, err := autoRetriesSince(tx, id, class)
 				if err != nil {
 					return err
@@ -1634,6 +1637,20 @@ func (s *Store) Advance(ctx context.Context, runnerName string, id int64, outcom
 						return err
 					}
 					out = retry.Item
+					return nil
+				}
+			}
+			if ic := pipeline.InfraClass(fields["error"], class); ic != "" {
+				parked, ok, err := s.infraWait(tx, actor, it, tr, ic, fields["error"], now)
+				if err != nil {
+					return err
+				}
+				if ok {
+					parked.Item.UpdatedAt = now
+					if err := s.applyAdvance(tx, actor, id, l.ID, parked, fields, now); err != nil {
+						return err
+					}
+					out = parked.Item
 					return nil
 				}
 			}

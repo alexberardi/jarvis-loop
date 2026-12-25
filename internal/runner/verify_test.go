@@ -457,8 +457,10 @@ func TestSetupRunsBeforeTheAgent(t *testing.T) {
 	g2.r.Cfg.Repos["demo"] = rc
 	id = g2.toBuild("Add a feature")
 	g2.runOnce()
-	if d := g2.item(id); d.Item.Stage != pipeline.NeedsYou || !strings.Contains(d.Item.Question, "npm ERR! missing lockfile") {
-		t.Fatalf("%s %q", d.Item.Stage, d.Item.Question)
+	// A setup failure is the runner's (#112): the item waits on the operator's infra item.
+	d = g2.item(id)
+	if d.Item.Stage != pipeline.Waiting || len(d.Item.DependsOn) != 1 || !strings.Contains(g2.item(d.Item.DependsOn[0]).Item.Question, "npm ERR! missing lockfile") {
+		t.Fatalf("%s %v", d.Item.Stage, d.Item.DependsOn)
 	}
 }
 
@@ -468,7 +470,7 @@ func ItemBranchName(id int64, title string) string {
 }
 
 // A step that fails reading a file the fence masks (verify_mask) is the runner's problem, not the
-// change's: the item goes to the user without a bounce, and the message names the path, never its
+// change's: the item waits on the operator's infra item without a bounce (#112), and the message names the path, never its
 // contents.
 func TestVerifyMaskedFileIsNotTheChangesFault(t *testing.T) {
 	g := newRig(t, fakeclaude.Good)
@@ -484,10 +486,11 @@ func TestVerifyMaskedFileIsNotTheChangesFault(t *testing.T) {
 	id := g.toBuild("Add a feature")
 	g.runOnce()
 	d := g.item(id)
-	if d.Item.Stage != pipeline.NeedsYou || d.Item.BounceCount != 0 || d.Item.PR != 0 {
+	if d.Item.Stage != pipeline.Waiting || d.Item.BounceCount != 0 || d.Item.PR != 0 {
 		t.Fatalf("stage %s bounces %d pr %d (question %q); log:\n%s", d.Item.Stage, d.Item.BounceCount, d.Item.PR, d.Item.Question, g.logs.String())
 	}
-	ev := g.advanced(id)
+	evs := g.events(id, "waiting") // parked on the operator's infra item (#112)
+	ev := evs[len(evs)-1]
 	msg, _ := ev.Data["error"].(string)
 	want := `the runner's verify "pipeline scenarios" could not read ` + secret + `: verify_mask hides it from fenced steps, so this is the runner's config, not the change; nothing was pushed`
 	if ev.Outcome != "failed" || !strings.HasPrefix(msg, want) || strings.Contains(msg, "SECRET-ID") {
@@ -926,6 +929,79 @@ func TestVerifyOutOfMemoryNamesPytestRound(t *testing.T) {
 	}
 	if !strings.Contains(g.logs.String(), `step="pytest round 1"`) {
 		t.Fatalf("the memory log does not name the round:\n%s", g.logs.String())
+	}
+}
+
+// #84/#109: a runner.json step that fails at once on a missing path or command is its config,
+// not the change; a slow failure or a test's is the change's.
+func TestVerifyConfigReason(t *testing.T) {
+	for _, c := range []struct {
+		v    VerifyResult
+		want string
+	}{
+		{VerifyResult{Name: "admin UI screenshots", ExitCode: 2, Seconds: 0, Log: "+ cd .sandbox/default\nscripts/shots: line 4: cd: .sandbox/default: No such file or directory\n"},
+			`runner config: verify "admin UI screenshots" failed at once (exit 2 in 0s: scripts/shots: line 4: cd: .sandbox/default: No such file or directory); the step, not the change, nothing was pushed`},
+		{VerifyResult{Name: "unit", Cmd: "npx", ExitCode: 127, Seconds: 1, Log: "bash: npx: command not found\n"},
+			`runner config: verify "unit" failed at once (exit 127 in 1s: bash: npx: command not found); the step, not the change, nothing was pushed`},
+		{VerifyResult{Name: "unit", ExitCode: 127, Seconds: 1, Log: ""},
+			`runner config: verify "unit" failed at once (exit 127 in 1s: command not found); the step, not the change, nothing was pushed`},
+		// The change's.
+		{VerifyResult{Name: "unit", ExitCode: 1, Seconds: 2, Log: "--- FAIL: TestX\n"}, ""},
+		{VerifyResult{Name: "unit", ExitCode: 1, Seconds: 95, Log: "open testdata/x.json: no such file or directory\n"}, ""},
+		{VerifyResult{Name: "unit", ExitCode: 1, Seconds: 3, Log: "no such file or directory", Regressed: []string{"TestX"}}, ""},
+		{VerifyResult{Name: "unit", ExitCode: -1, Seconds: 0, TimedOut: true, Log: "command not found"}, ""},
+		{VerifyResult{Name: "admin UI screenshots", ExitCode: 2, Seconds: 0, Log: "ls: cannot access '.sandbox/shots': No such file or directory\n"},
+			`runner config: verify "admin UI screenshots" failed at once (exit 2 in 0s: ls: cannot access '.sandbox/shots': No such file or directory); the step, not the change, nothing was pushed`},
+		// The review's probe: fast test failures on a missing file are the change's.
+		{VerifyResult{Name: "unit", ExitCode: 1, Seconds: 4, Log: "--- FAIL: TestGolden\n    golden_test.go:12: open testdata/golden.json: no such file or directory\nFAIL\n"}, ""},
+		{VerifyResult{Name: "pytest", ExitCode: 1, Seconds: 3, Log: "E   FileNotFoundError: [Errno 2] No such file or directory: 'fixtures/a.json'\n"}, ""},
+		{VerifyResult{Name: "jest", ExitCode: 1, Seconds: 6, Log: "Error: ENOENT: no such file or directory, open 'src/config.json'\n"}, ""},
+		// The second probe: a program the step runs, or a repo script its check calls, missing a
+		// file is the change's; only the step's own command counts.
+		{VerifyResult{Name: "check", Cmd: "scripts/check", ExitCode: 1, Seconds: 1, Log: "cat: testdata/x.txt: No such file or directory\n"}, ""},
+		{VerifyResult{Name: "check", Cmd: "scripts/check", ExitCode: 1, Seconds: 1, Log: "scripts/check: line 9: ./scripts/new-gen: No such file or directory\n"}, ""},
+		{VerifyResult{Name: "check", Cmd: "scripts/check", ExitCode: 1, Seconds: 1, Log: "bash: npx: command not found\n"}, ""},
+		{VerifyResult{Name: "check", Cmd: "scripts/check", ExitCode: 127, Seconds: 0, Log: "bash: line 1: scripts/check: No such file or directory\n"},
+			`runner config: verify "check" failed at once (exit 127 in 0s: bash: line 1: scripts/check: No such file or directory); the step, not the change, nothing was pushed`},
+	} {
+		if got := VerifyConfigReason(c.v); got != c.want {
+			t.Errorf("VerifyConfigReason(%+v)\n got %q\nwant %q", c.v, got, c.want)
+		}
+	}
+}
+
+func TestStepCmd(t *testing.T) {
+	for run, want := range map[string]string{"npx playwright test": "npx", "CI=1 FOO=x scripts/check -v": "scripts/check", "": ""} {
+		if got := stepCmd(run); got != want {
+			t.Errorf("stepCmd(%q) = %q, want %q", run, got, want)
+		}
+	}
+}
+
+// #84 end to end: a build whose runner.json step fails at once on a path the box lacks waits on
+// one infra item for the operator (verify_config), with no bounce and nothing pushed (#112).
+func TestVerifyConfigStepWaitsOnInfra(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("the pass-through fence below stands in for bubblewrap")
+	}
+	g := newRig(t, fakeclaude.Good)
+	// The step runs as it is (bubblewrap is not the subject); the base check would see the same
+	// failure, so this also proves a config failure is not compared with the base.
+	fake := filepath.Join(t.TempDir(), "bwrap")
+	os.WriteFile(fake, []byte("#!/bin/sh\nwhile [ \"$1\" != -- ]; do shift; done\nshift\nexec \"$@\"\n"), 0o755)
+	g.r.Cfg.Bwrap = fake
+	g.verifyRepo(VerifyStep{Name: "admin UI screenshots", Run: `ls .sandbox/shots`})
+	id := g.toBuild("Add a feature")
+	g.runOnce()
+	d := g.item(id)
+	if d.Item.Stage != pipeline.Waiting || d.Item.BounceCount != 0 || d.Item.PR != 0 || len(d.Item.DependsOn) != 1 {
+		t.Fatalf("stage %s bounces %d pr %d deps %v; log:\n%s", d.Item.Stage, d.Item.BounceCount, d.Item.PR, d.Item.DependsOn, g.logs.String())
+	}
+	if infra := g.item(d.Item.DependsOn[0]).Item; infra.Source != pipeline.SourceInfra || !strings.HasPrefix(infra.Title, "infra: verify_config ") {
+		t.Fatalf("infra item %q (source %s)", infra.Title, infra.Source)
+	}
+	if g.remoteHead(ItemBranchName(id, "Add a feature")) != "" || g.prs.calls() != 0 {
+		t.Fatal("pushed after a config failure")
 	}
 }
 

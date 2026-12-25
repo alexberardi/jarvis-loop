@@ -18,7 +18,7 @@ func stuck(t *testing.T, s *Store, id int64, outcome pipeline.Outcome) {
 	if c == nil || c.Item.ID != id {
 		t.Fatalf("claim: %+v", c)
 	}
-	f := map[string]string{"error": "the runner could not prepare the run: git worktree add -q /w/1-build: fatal: '/w/1-build' already exists"}
+	f := map[string]string{"error": "the agent exited (code 1) without a usable .loop/result.json (open .loop/result.json: no such file or directory)"}
 	if outcome == pipeline.Question {
 		f = map[string]string{"question": "can't run the emulator: skip the screenshots?"}
 	}

@@ -1,0 +1,30 @@
+{
+  "name": "infra-setup-fails",
+  "about": "#112, replaying #69: the runner's setup for the demo repo fails (npm: command not found, a toolchain missing on the box). That is the runner's, not the items': neither goes to needs_you. loopd files one P1 infra item for the cause in jarvis-loop, the operator's (in loop brief under OPERATOR, no ping, no DM), and both items wait on it. Once the operator has fixed the box and drops the infra item, both go back to build (docs/decisions/2026-12-24-infra-failures-to-operator.md).",
+  "stages": ["build"],
+  "setup_broken": true,
+  "steps": [
+    {"do": "add", "item": "a", "title": "Chime volume"},
+    {"do": "add", "item": "b", "title": "Chime pitch"},
+    {"do": "triage", "item": "a"},
+    {"do": "triage", "item": "b"},
+    {"do": "runner", "claims": "a"},
+    {"do": "runner_idle"},
+    {"do": "runner", "claims": "b"},
+    {"do": "runner_idle"},
+    {"do": "expect", "stage": {"a": "waiting", "b": "waiting"},
+     "infra": {"a": "^infra: setup on runner sandbox: ", "b": "^infra: setup on runner sandbox: "},
+     "events": [
+       {"item": "a", "kind": "waiting", "outcome": "failed", "actor": "runner",
+        "data": {"infra_class": "^setup$", "return_stage": "^build$", "error": "^the runner could not prepare the run: setup "}, "count": 1},
+       {"item": "b", "kind": "waiting", "outcome": "failed", "data": {"infra_class": "^setup$"}, "count": 1},
+       {"kind": "created", "data": {"source": "^infra$", "priority": "^P1$"}, "count": 1},
+       {"kind": "infra_seen", "count": 2}],
+     "no_events": [{"kind": "advanced", "outcome": "failed"}],
+     "no_messages": [{"text": "needs you"}, {"text": "P1, filed by the loop"}, {"channel": "dm"}]},
+    {"do": "runner", "claims": "none"},
+    {"do": "command", "as": "approver", "text": "drop 3"},
+    {"do": "expect", "stage": {"a": "build", "b": "build"},
+     "events": [{"item": "a", "kind": "released", "count": 1}, {"item": "b", "kind": "released", "count": 1}]}
+  ]
+}

@@ -85,7 +85,18 @@ func (b *Bot) digestMessage(ctx context.Context, from, to time.Time, evs []store
 		seen[k] = true
 		s.ids = append(s.ids, id)
 	}
+	operator := map[int64]bool{}
 	for _, e := range evs {
+		op, ok := operator[e.ItemID]
+		if !ok && e.ItemID != 0 {
+			if d, err := b.c.Store.GetItem(ctx, e.ItemID); err == nil {
+				op = pipeline.Operator(d.Item)
+			}
+			operator[e.ItemID] = op
+		}
+		if op {
+			continue // the operator's (infra, #112): the user sees only the standup's daily count
+		}
 		out := pipeline.Outcome(e.Outcome)
 		if e.Kind == "advanced" && out == pipeline.Merged {
 			addTo(secs[0], e.ItemID)

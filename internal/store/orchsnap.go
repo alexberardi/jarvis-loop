@@ -50,6 +50,9 @@ type OrchSnapItem struct {
 	WaitsOn     string            `json:"waits_on,omitempty"`
 	ReturnStage string            `json:"return_stage,omitempty"`
 	WaitPRs     []pipeline.WaitPR `json:"wait_prs,omitempty"`
+	// Audience is "operator" for an infra item (pipeline.Operator): a hand step for the operator
+	// session, never a question for the user.
+	Audience string `json:"audience,omitempty"`
 }
 
 // OrchSnapRunner is a runner's health.
@@ -276,7 +279,7 @@ func (s *Store) OrchSnapshot(ctx context.Context) (OrchSnapshot, error) {
 		snap.Items = append(snap.Items, OrchSnapItem{Unmoved: still, ID: it.ID, Title: it.Title, Repo: it.Repo, Priority: it.Priority, Stage: string(it.Stage),
 			Leased: leased[it.ID], DependsOn: it.DependsOn, WaitingOn: waitingOn(it, deps), BounceCount: it.BounceCount,
 			AgeInStage: int64(now.Sub(it.UpdatedAt) / time.Second), Question: it.Question, QAUser: it.QAUser, QAAttempts: it.QAAttempts, HoldReason: it.HoldReason, PR: it.PR, HeadSHA: it.HeadSHA, Resources: it.Resources,
-			Unservable: flagged[it.ID], ReopenedDeps: reopened[it.ID]})
+			Unservable: flagged[it.ID], ReopenedDeps: reopened[it.ID], Audience: audience(it)})
 		if len(waitingOn(it, deps)) == 0 && flagged[it.ID] == nil {
 			st, err := stuckInfo(s.r, it, now)
 			if err != nil {

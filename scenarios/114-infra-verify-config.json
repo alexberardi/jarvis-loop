@@ -1,0 +1,28 @@
+{
+  "name": "infra-verify-config",
+  "about": "#112, replaying #84/#109: a runner.json verify step (mobile shots) fails at once because a directory it needs is not there (ls: cannot access '.sandbox/shots'). That is the step's config, not the change: nothing is pushed, the item is not bounced to build and not sent to the user, but waits on one P1 infra item for the cause, the operator's (in loop brief under OPERATOR, no ping, no DM). Once the step is fixed and the operator drops the infra item, the item builds again and opens its PR (docs/decisions/2026-12-24-infra-failures-to-operator.md).",
+  "stages": ["build"],
+  "steps": [
+    {"do": "add", "item": "a", "via": "slack", "title": "show the pairing code larger", "text": "[mobile] show the pairing code larger"},
+    {"do": "triage", "item": "a"},
+    {"do": "verify", "outcome": "config"},
+    {"do": "runner", "claims": "a"},
+    {"do": "runner_idle"},
+    {"do": "expect", "stage": {"a": "waiting"},
+     "infra": {"a": "^infra: verify_config on runner sandbox: verify \"mobile shots\" failed at once"},
+     "events": [
+       {"item": "a", "kind": "waiting", "outcome": "failed", "actor": "runner",
+        "data": {"infra_class": "^verify_config$", "return_stage": "^build$",
+                 "error": "^runner config: verify \"mobile shots\" failed at once \\(exit 2 in 0s: ls: cannot access '\\.sandbox/shots': No such file or directory\\); the step, not the change, nothing was pushed\\."}, "count": 1},
+       {"kind": "created", "data": {"source": "^infra$", "priority": "^P1$"}, "count": 1}],
+     "no_events": [{"item": "a", "kind": "advanced", "outcome": "verify_failed"}, {"item": "a", "kind": "advanced", "outcome": "failed"}],
+     "prs": 0,
+     "no_messages": [{"text": "needs you"}, {"text": "P1, filed by the loop"}, {"channel": "dm"}, {"text": "Back to build"}]},
+    {"do": "verify", "outcome": "pass"},
+    {"do": "command", "as": "approver", "text": "drop 2"},
+    {"do": "expect", "stage": {"a": "build"}},
+    {"do": "runner", "claims": "a"},
+    {"do": "runner_idle"},
+    {"do": "expect", "stage": {"a": "review"}}
+  ]
+}

@@ -109,6 +109,42 @@ func (p *player) problems(e Expect, negatives bool) []string {
 			add("%s's question is %q, want /%s/ %v", alias, d.Item.Question, e.Question[alias], errOrNil(err))
 		}
 	}
+	if len(e.Infra) > 0 {
+		snap, err := p.s.Store.OrchSnapshot(p.ctx)
+		if err != nil {
+			add("snapshot: %v", err)
+		}
+		operator := map[int64]bool{}
+		for _, it := range snap.Items {
+			if it.Audience == "operator" && it.Stage == string(pipeline.NeedsYou) {
+				operator[it.ID] = true
+			}
+		}
+		for _, alias := range sortedKeys(e.Infra) {
+			r, err := p.ref(alias)
+			if err != nil {
+				add("%v", err)
+				continue
+			}
+			d, _ := p.s.Store.GetItem(p.ctx, r.id)
+			var infra []pipeline.Item
+			for _, id := range d.Item.DependsOn {
+				if dd, err := p.s.Store.GetItem(p.ctx, id); err == nil && pipeline.Operator(dd.Item) {
+					infra = append(infra, dd.Item)
+				}
+			}
+			if len(infra) != 1 {
+				add("%s depends on %d infra items, want 1", alias, len(infra))
+				continue
+			}
+			if ok, err := matches(e.Infra[alias], infra[0].Title); err != nil || !ok {
+				add("%s's infra item #%d is %q, want /%s/ %v", alias, infra[0].ID, infra[0].Title, e.Infra[alias], errOrNil(err))
+			}
+			if !operator[infra[0].ID] {
+				add("%s's infra item #%d (%s) is not under OPERATOR in the brief", alias, infra[0].ID, infra[0].Stage)
+			}
+		}
+	}
 	for _, alias := range sortedKeys(e.Leased) {
 		r, err := p.ref(alias)
 		if err != nil {

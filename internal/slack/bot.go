@@ -357,8 +357,8 @@ func (b *Bot) handleEvent(ctx context.Context, e store.Event) {
 // "drop everything" work nobody asked for must reach someone. The user's own P1s need no ping.
 func (b *Bot) urgentFinding(ctx context.Context, d store.Detail, ts string) {
 	it := d.Item
-	if it.Priority != "P1" || it.Source == "user" {
-		return
+	if it.Priority != "P1" || it.Source == "user" || pipeline.Operator(it) {
+		return // the user's own, or the operator's (#112)
 	}
 	text := fmt.Sprintf("<@%s> P1, filed by the loop: %s", Approver, b.field(it.Title, 300, it.ID))
 	b.post(ctx, "urgent finding", Message{Channel: ChannelLoop, ThreadTS: ts, Text: text, Blocks: []map[string]any{section(text)}})
@@ -603,6 +603,11 @@ func (b *Bot) describe(ctx context.Context, e store.Event, d store.Detail) (Mess
 	if to == pipeline.NeedsYou && e.From != string(pipeline.NeedsYou) && str(e.Data, pipeline.FieldTrustSHA) != "" {
 		return b.trustMessage(e, d), true
 	}
+	if to == pipeline.NeedsYou && e.From != string(pipeline.NeedsYou) && pipeline.Operator(it) {
+		// The operator's hand step (#112): in the thread for the record, no ping and no buttons.
+		text := fmt.Sprintf("For the operator (loop brief, OPERATOR), not you: %s", b.field(it.Question, 1500, id))
+		return Message{Text: text, Blocks: []map[string]any{section(text)}}, true
+	}
 	if to == pipeline.NeedsYou && e.From != string(pipeline.NeedsYou) {
 		q := it.Question
 		if it.Stage != pipeline.NeedsYou {
@@ -652,6 +657,9 @@ func (b *Bot) describe(ctx context.Context, e store.Event, d store.Detail) (Mess
 		m.Blocks = append([]map[string]any{section(lead)}, m.Blocks...)
 		m.Text = lead + "\n" + m.Text
 		return m, true
+	}
+	if e.Kind == store.KindOrchEscalated && str(e.Data, "audience") == "operator" {
+		return Message{}, false // the operator's: loop brief only (#112)
 	}
 	if e.Kind == store.KindOrchEscalated {
 		// Only when loopd runs without the @orchestrator app (it posts these, with Accept).
@@ -817,6 +825,9 @@ func (b *Bot) describe(ctx context.Context, e store.Event, d store.Detail) (Mess
 		text += ". It goes back by itself once they are done."
 	case "released":
 		text = "No longer waiting: " + f("note", 600) + "."
+	case store.KindInfraSeen:
+		n, _ := e.Data["item"].(float64)
+		text = fmt.Sprintf("%s waits on this: a %s failure of the runner.", b.refID(ctx, int64(n)), f("class", 40))
 	case "wait_pr_merged":
 		text = fmt.Sprintf("%s merged.", f("pr", 200))
 	case pipeline.KindUnlinked:
