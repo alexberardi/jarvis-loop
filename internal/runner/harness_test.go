@@ -98,17 +98,25 @@ func (g *rig) runGuard(wt string) (dir string) {
 // as the runner does before the agent starts, and makes it the test's working directory.
 func (g *rig) harnessSession() (*harnessSession, string) {
 	g.t.Helper()
-	wt := filepath.Join(g.r.Cfg.WorkRoot, "5-build")
+	s, wt, _ := g.harnessSessionFor(5, nil)
+	g.t.Chdir(wt)
+	return s, wt
+}
+
+// harnessSessionFor opens a session for a build run of item id (needing resources) in a fresh
+// worktree, as the runner does before the agent starts.
+func (g *rig) harnessSessionFor(id int64, resources []string) (*harnessSession, string, *run) {
+	g.t.Helper()
+	wt := filepath.Join(g.r.Cfg.WorkRoot, fmt.Sprintf("%d-build", id))
 	os.MkdirAll(filepath.Join(wt, ".loop", "scratch"), 0o755)
 	os.MkdirAll(filepath.Join(wt, ".loop", "evidence"), 0o755)
-	ru := &run{item: Item{ID: 5}, stage: StageBuild, repoKey: "demo", repo: g.r.Cfg.Repos["demo"], wt: wt,
-		scratch: filepath.Join(wt, ".loop", "scratch"), sandbox: "loop-5", dir: g.runGuard(wt)}
+	ru := &run{item: Item{ID: id, Resources: resources}, stage: StageBuild, repoKey: "demo", repo: g.r.Cfg.Repos["demo"], wt: wt,
+		scratch: filepath.Join(wt, ".loop", "scratch"), sandbox: fmt.Sprintf("loop-%d", id), dir: g.runGuard(wt)}
 	s, err := g.r.startHarness(g.ctx, ru)
 	if err != nil || s == nil {
 		g.t.Fatalf("session %v %v", s, err)
 	}
-	g.t.Chdir(wt)
-	return s, wt
+	return s, wt, ru
 }
 
 // call is loop-harness from the working directory.
@@ -122,6 +130,107 @@ func call(t *testing.T, op, cmd string) (int, string, error) {
 	var out bytes.Buffer
 	code, err := harness.Call(f, harness.Request{Op: op, Cmd: cmd}, &out, nil)
 	return code, out.String(), err
+}
+
+// passThroughFence stands a fence that runs the command as it is in for bubblewrap, for tests
+// about the locks and the clock around a fenced command, not the fence.
+func (g *rig) passThroughFence() {
+	g.t.Helper()
+	if runtime.GOOS != "linux" {
+		g.t.Skip("the pass-through fence stands in for bubblewrap")
+	}
+	fake := filepath.Join(g.t.TempDir(), "bwrap")
+	os.WriteFile(fake, []byte("#!/bin/sh\nwhile [ \"$1\" != -- ]; do shift; done\nshift\nexec \"$@\"\n"), 0o755)
+	g.r.Cfg.Bwrap = fake
+}
+
+// callIn is loop-harness from wt; safe off the test's goroutine.
+func callIn(wt, op, cmd string) (int, string, error) {
+	f, err := harness.Find(wt)
+	if err != nil {
+		return 0, "", err
+	}
+	var out bytes.Buffer
+	code, err := harness.Call(f, harness.Request{Op: op, Cmd: cmd}, &out, nil)
+	return code, out.String(), err
+}
+
+// Two emulator items' sessions on one runner (#145): the second's `run` starts its command only
+// once the first's has returned, and the wait counts as lock wait; a session whose item needs no
+// emulator never waits; `up` holds the emulator for its own command only, not for the keeper it
+// leaves.
+func TestHarnessRunWaitsForTheEmulator(t *testing.T) {
+	g := newRig(t, fakeclaude.Good)
+	g.passThroughFence()
+	dir := filepath.Dir(g.harnessRepo(""))
+	emu := []string{pipeline.ResourceEmulator}
+	_, wt1, _ := g.harnessSessionFor(6, emu)
+	_, wt2, ru2 := g.harnessSessionFor(7, emu)
+	_, wt3, _ := g.harnessSessionFor(8, nil)
+	type res struct {
+		code int
+		out  string
+		err  error
+	}
+	async := func(wt, op, cmd string) <-chan res {
+		c := make(chan res, 1)
+		go func() {
+			code, out, err := callIn(wt, op, cmd)
+			c <- res{code, out, err}
+		}()
+		return c
+	}
+	within := func(what string, c <-chan res) res {
+		t.Helper()
+		select {
+		case r := <-c:
+			if r.err != nil || r.code != 0 {
+				t.Fatalf("%s: %d %q %v; log:\n%s", what, r.code, r.out, r.err, g.logs.String())
+			}
+			return r
+		case <-time.After(30 * time.Second):
+			t.Fatalf("%s did not return; log:\n%s", what, g.logs.String())
+		}
+		return res{}
+	}
+
+	// up returns with its keeper alive and the emulator free: the other item's run goes on.
+	within("up", async(wt1, harness.OpUp, ""))
+	within("a run after the other item's up", async(wt2, harness.OpRun, "echo after-up"))
+	if ru2.waitingForEmulator() || strings.Contains(g.logs.String(), waitEmulator) {
+		t.Fatal("the keeper up left holds the emulator")
+	}
+
+	started, gate, second := filepath.Join(dir, "first-started"), filepath.Join(dir, "go"), filepath.Join(dir, "second-ran")
+	first := async(wt1, harness.OpRun, `touch "$HARNESS_TEST_DIR/first-started"; while [ ! -e "$HARNESS_TEST_DIR/go" ]; do sleep 0.05; done; echo first-done`)
+	waitFile(t, started)
+	next := async(wt2, harness.OpRun, `echo ran > "$HARNESS_TEST_DIR/second-ran"`)
+	for i := 0; !ru2.waitingForEmulator(); i++ {
+		if i > 3000 {
+			t.Fatalf("the second run does not wait for the emulator; log:\n%s", g.logs.String())
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	g.clk.Advance(2 * time.Minute)
+	// A session that needs no emulator runs while the first holds it.
+	if r := within("a run that needs no emulator", async(wt3, harness.OpRun, "echo plain-ok")); !strings.Contains(r.out, "plain-ok") {
+		t.Fatalf("plain run %q", r.out)
+	}
+	time.Sleep(200 * time.Millisecond)
+	if _, err := os.Stat(second); err == nil {
+		t.Fatal("the second run's command started while the first held the emulator")
+	}
+	os.WriteFile(gate, nil, 0o600)
+	if r := within("the first run", first); !strings.Contains(r.out, "first-done") {
+		t.Fatalf("first run %q", r.out)
+	}
+	within("the second run", next)
+	if _, err := os.Stat(second); err != nil {
+		t.Fatal("the second run's command did not run once the emulator was free")
+	}
+	if w := ru2.lockWaitS(g.clk.Now()); w != 120 {
+		t.Fatalf("the second run's lock wait %ds, want 120", w)
+	}
 }
 
 // The spool's protocol: the run's token is checked, an unknown op is refused, output and exit

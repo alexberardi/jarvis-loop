@@ -318,6 +318,11 @@ func (r *Runner) runRegression(ctx context.Context, ru *run, reg Regression, log
 		return rep, err
 	}
 	defer release()
+	releaseEmu, err := r.acquireEmulatorLock(ctx, ru, slices.Contains(pipeline.SuiteResources(reg.Suite), pipeline.ResourceEmulator))
+	if err != nil {
+		return rep, err
+	}
+	defer releaseEmu()
 
 	writable := []string{ru.dir}
 	if mobileDir != "" {
