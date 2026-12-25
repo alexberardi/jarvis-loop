@@ -1390,13 +1390,37 @@ func (s *Store) sweep(tx *sql.Tx) error {
 				return err
 			}
 			if pipeline.LockBound(l.Activity, l.ClaimedAt, now, ctl.MaxRun()) {
-				// Over only for waiting on a shared lock: back to its queue, not to the user.
-				tr := pipeline.OvertimeRequeue(it, l.Note, time.Duration(l.Activity.LockWaitS)*time.Second)
-				tr.Data["lease"], tr.Data["runner"], tr.Data["agent"] = l.ID, l.Runner, l.Agent
-				if err := s.event(tx, transitionEvent(l.ItemID, "loopd", tr)); err != nil {
+				prior, err := lockRequeuesSince(tx, it.ID)
+				if err != nil {
 					return err
 				}
-				continue
+				if prior < pipeline.MaxLockRequeues {
+					// Over only for waiting on a shared lock: back to its queue, not to the user.
+					tr := pipeline.OvertimeRequeue(it, l.Note, time.Duration(l.Activity.LockWaitS)*time.Second)
+					tr.Data["lease"], tr.Data["runner"], tr.Data["agent"] = l.ID, l.Runner, l.Agent
+					if err := s.event(tx, transitionEvent(l.ItemID, "loopd", tr)); err != nil {
+						return err
+					}
+					continue
+				}
+				// Requeued enough: the lock is the runner's problem, the operator's, not the user's.
+				tr := pipeline.Overtime(it, l.Note, ctl.MaxRun())
+				tr.Outcome = pipeline.Failed
+				parked, ok, err := s.infraWait(tx, "runner:"+l.Runner, it, tr, pipeline.InfraLockWait, pipeline.LockWaitInfraError, now)
+				if err != nil {
+					return err
+				}
+				if ok {
+					parked.Item.UpdatedAt = now
+					if err := saveItem(tx, parked.Item); err != nil {
+						return err
+					}
+					parked.Data["lease"], parked.Data["runner"], parked.Data["agent"] = l.ID, l.Runner, l.Agent
+					if err := s.event(tx, transitionEvent(l.ItemID, "loopd", parked)); err != nil {
+						return err
+					}
+					continue
+				}
 			}
 			tr := pipeline.Overtime(it, l.Note, ctl.MaxRun())
 			var fell *pipeline.Note
@@ -1691,6 +1715,16 @@ func (s *Store) Advance(ctx context.Context, runnerName string, id int64, outcom
 // and what follows from it.
 // autoRetriesSince is how many transient failures of class the item was retried for since its
 // last real advance.
+// lockRequeuesSince counts the item's lock-bound requeues (run_requeued, reason lock_wait) since
+// it last changed stage.
+func lockRequeuesSince(tx *sql.Tx, id int64) (int, error) {
+	var n int
+	err := tx.QueryRow(`SELECT COUNT(*) FROM events WHERE item_id = ? AND kind = 'run_requeued'
+		AND json_extract(data, '$.reason') = 'lock_wait'
+		AND id > COALESCE((SELECT MAX(id) FROM events WHERE item_id = ? AND from_stage != to_stage), 0)`, id, id).Scan(&n)
+	return n, err
+}
+
 func autoRetriesSince(tx *sql.Tx, id int64, class string) (int, error) {
 	rows, err := tx.Query(`SELECT kind, json_extract(data, '$.class') FROM events
 		WHERE item_id = ? AND kind IN ('advanced', ?) ORDER BY id DESC`, id, pipeline.KindAutoRetried)

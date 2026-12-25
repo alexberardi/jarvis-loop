@@ -676,6 +676,39 @@ func TestLandLimitMigration(t *testing.T) {
 	}
 }
 
+// Migration 0048 gives a control row without gpu_total the default of 2 (#132); one already set
+// stays.
+func TestGPUTotalMigration(t *testing.T) {
+	for _, c := range []struct {
+		before string
+		want   int
+	}{
+		{`{"gpu":2,"review":2}`, 2},
+		{`{"gpu":2,"gpu_total":4,"review":2}`, 4},
+	} {
+		dir := t.TempDir()
+		clk := clock.NewFake(t0)
+		s, err := Open(dir, clk)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.w.Exec(`DELETE FROM schema_migrations WHERE version = 48`); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.w.Exec(`UPDATE control SET limits = ?`, c.before); err != nil {
+			t.Fatal(err)
+		}
+		s.Close()
+		if s, err = Open(dir, clk); err != nil {
+			t.Fatal(err)
+		}
+		if ctl, _ := s.Control(context.Background()); ctl.Limits["gpu_total"] != c.want || ctl.Limits["gpu"] != 2 {
+			t.Errorf("%s: limits after %v, want gpu_total %d", c.before, ctl.Limits, c.want)
+		}
+		s.Close()
+	}
+}
+
 // toDone takes an item through every stage, merged by runnerName.
 func toDone(t *testing.T, s *Store, runnerName string) pipeline.Item {
 	t.Helper()
@@ -1092,4 +1125,49 @@ func TestOvertimeFromALockWaitRequeues(t *testing.T) {
 	if got := claim(t, s, "b"); got.Item.ID != it.ID {
 		t.Fatalf("not claimable again: %+v", got.Item)
 	}
+}
+
+// A lock-bound overtime requeues an item at most pipeline.MaxLockRequeues times in one stage
+// (#132): the next one parks it on the runner's infra item, so it does not cycle all night.
+func TestLockWaitRequeuesAreCapped(t *testing.T) {
+	s, clk := open(t)
+	ctx := context.Background()
+	it := add(t, s, "x", "")
+	for n := range pipeline.MaxLockRequeues + 1 {
+		c := claim(t, s, "a")
+		if c.Item.ID != it.ID {
+			t.Fatalf("run %d: claimed %+v", n, c.Item)
+		}
+		for i := range 19 { // 76 minutes, the last 40 waiting for the lock
+			clk.Advance(4 * time.Minute)
+			wait := &pipeline.Activity{Phase: "verify", Step: "waiting for the verify lock", LockWaitS: int64(max(0, (i+1)*4-36) * 60)}
+			if _, err := s.HeartbeatActivity(ctx, runner, c.Lease.ID, "waiting for the verify lock", wait); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := s.Sweep(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	d, _ := s.GetItem(ctx, it.ID)
+	if got := countKind(d.Events, "run_requeued"); got != pipeline.MaxLockRequeues {
+		t.Fatalf("requeues: %d, want %d", got, pipeline.MaxLockRequeues)
+	}
+	if d.Item.Stage == pipeline.NeedsYou || len(d.Item.DependsOn) != 1 {
+		t.Fatalf("after the capped requeue: %+v", d.Item)
+	}
+	inf, _ := s.GetItem(ctx, d.Item.DependsOn[0])
+	if inf.Item.Source != pipeline.SourceInfra || !strings.Contains(inf.Item.Title, "infra: lock_wait on runner "+runner) {
+		t.Fatalf("infra item: %+v", inf.Item)
+	}
+}
+
+func countKind(evs []Event, kind string) int {
+	n := 0
+	for _, e := range evs {
+		if e.Kind == kind {
+			n++
+		}
+	}
+	return n
 }
