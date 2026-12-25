@@ -58,6 +58,24 @@ loop now does itself.
 
 The hold rules (`pipeline.DefaultHoldRules`) and the control row are unchanged.
 
+## Follow-ups from the review of #226 (#181)
+
+- **Another agent.** loopd records the agent whose review set `security_review` on the item
+  (`security_agent`). Claim never gives that item's review to that agent, and loopd refuses that
+  agent's independent approval (`same_agent`), as it refuses a builder's own approval. Agent ids are
+  per claim (`<runner>-<hex>`), so another claim, another agent, can always take the review: the
+  refusal never strands the item, even on a single runner.
+- **No earlier review in the independent run.** It gets no evidence uploaded under a review lease
+  and no earlier reviews' notes; the flag reaches it only as the hold reason, `content: <security_why>`.
+- **`security_why` is required** with `security_review` (the runner checks the result, loopd the
+  fields): the hold reason is never a placeholder.
+- **An item already held** (a hold rule, an earlier flag) is not sent back to review by a plain
+  review's `security_review`: with `independent_hold_review` on, a held item's review is already the
+  independent one, so a plain review of it only happens with the user's approval of an older head
+  in hand, and it goes on to land, where the merge gate wants an approval of the head.
+- The plain review brief says that with `independent_hold_review` off, `security_review` goes to the
+  user.
+
 ## Tests
 
 `TestSecurityReviewGoesToIndependentReview` and `TestSecurityReviewThenIndependentApprovalMerges`
@@ -67,3 +85,8 @@ independent review), `TestRouteSecurityReview` (runner: on → loopd, off → `n
 an independent review), `TestReviewBriefIndependent` (the checklist), the review golden brief, and
 scenario `119-security-review-approves-content-hold` (a PR adding an authenticated route merges
 after the independent security review, with no held stop).
+#181 adds `TestSecurityReviewBypassProbes` (an approval of another head after the flag is refused;
+a plain approval of the flagged item goes to land and the merge gate wants an approval; the flagging
+agent's independent approval is refused, another agent's is recorded; a second flag on a held item
+stays held and goes to land), the `security_why` cases, the claim case, and
+`TestIndependentReviewLeavesOutReviewEvidence` (runner).

@@ -123,6 +123,7 @@ func TestChoose(t *testing.T) {
 		// 5. review independence
 		{"builder cannot review", ctl, []Item{{ID: 1, Stage: Review, Priority: "P1", BuilderAgent: "agent-1", CreatedAt: t0}, waiting(2, Build, "P5", 0)}, nil, allCaps, 2},
 		{"another agent can review", ctl, []Item{{ID: 1, Stage: Review, Priority: "P1", BuilderAgent: "agent-2", CreatedAt: t0}}, nil, allCaps, 1},
+		{"the agent that asked for the security review cannot be it", ctl, []Item{{ID: 1, Stage: Review, Priority: "P1", Risk: RiskHold, BuilderAgent: "agent-2", SecurityAgent: "agent-1", CreatedAt: t0}, waiting(2, Build, "P5", 0)}, nil, allCaps, 2},
 		{"builder may build again", ctl, []Item{{ID: 1, Stage: Build, Priority: "P1", BuilderAgent: "agent-1", CreatedAt: t0}}, nil, allCaps, 1},
 
 		// 6. order
