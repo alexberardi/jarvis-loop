@@ -42,6 +42,14 @@ options (`--opt=value` or `--opt value`).
 A command whose wrapper fails these checks also fails the syntax allowlist (`simple`), so it never
 gets the fast path.
 
+**watch and coproc** (review of #214, also on main):
+- Without `-x`, watch joins its words and runs them with `sh -c`, so the guard judges the command
+  as `sh -c '<joined words>'`, exactly as a `bash -c` script is judged. That means `$` or a
+  substitution in it is refused, and the rest is checked as a script. With `-x`, watch runs the
+  command itself, and it is unwrapped like any wrapper.
+- `coproc` in front of a command or a group (`coproc rm …`, `coproc { …; }`, `coproc NAME { …; }`)
+  is refused, like the other launchers above. No refusal in the friction logs uses it.
+
 ## Evidence
 
 `internal/guard/friction_test.go` has a refused row for each case above. 28 of the 32 fail on main;
