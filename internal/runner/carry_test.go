@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/alexberardi/jarvis-loop/internal/pipeline"
 )
 
 // carryRepo is a repo with main and a PR branch, origin/main standing in for the mirror's base.
@@ -213,5 +215,29 @@ func TestKeptOutsideConflicts(t *testing.T) {
 	}
 	if keptOutsideConflicts("no markers\n", "changed\n") || !keptOutsideConflicts("same\n", "same\n") {
 		t.Error("a file without markers must be unchanged")
+	}
+}
+
+// A build adding a CI workflow with a non-ASCII name still holds: the changed paths git lists come
+// back unquoted, so the ci glob sees them.
+func TestDiffPathsNonASCIIHolds(t *testing.T) {
+	r := newCarryRepo(t)
+	os.MkdirAll(filepath.Join(r.dir, ".github/workflows"), 0o755)
+	r.write(".github/workflows/cé.yml", "on: push\n")
+	r.commit("ci")
+	ctx := context.Background()
+	lines, err := Git{}.DiffPaths(ctx, r.dir, "main", "HEAD", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(lines, []string{"A\t.github/workflows/cé.yml"}) {
+		t.Errorf("DiffPaths = %q, want the plain path", lines)
+	}
+	paths, err := pipeline.ParseChangedPaths(lines)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m := pipeline.MatchHoldRules(pipeline.DefaultHoldRules(), pipeline.LoopRepo, paths); len(m) != 1 || m[0].Rule != "ci" {
+		t.Errorf("%v matched %v, want ci", lines, m)
 	}
 }

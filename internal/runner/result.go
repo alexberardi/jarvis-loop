@@ -372,6 +372,11 @@ func normPaths(lines []string) []string {
 			continue
 		}
 		parts[0] = strings.ToUpper(parts[0][:1])
+		for i, p := range parts[1:] {
+			if u, err := strconv.Unquote(p); err == nil && strings.HasPrefix(p, `"`) { // git C-quotes some names
+				parts[i+1] = u
+			}
+		}
 		out = append(out, strings.Join(parts, "\t"))
 	}
 	sort.Strings(out)
