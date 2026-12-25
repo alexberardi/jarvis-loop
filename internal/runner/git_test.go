@@ -111,14 +111,23 @@ func TestAddWorktreeResumes(t *testing.T) {
 	if n, err := r.g.AddWorktree(r.ctx, r.mirror, wt, "loop/1-x", "main", Recorded{}); err != nil || n != 2 || gitT(t, wt, "rev-parse", "HEAD") != ahead {
 		t.Fatalf("remote resume: %d %v", n, err)
 	}
-	// Diverged: refused, so neither side's commits are lost.
-	r.commitIn(wt, "local.txt")
-	r.commitIn(other, "remote.txt")
+	// Diverged (#154): this run's commit was never pushed, and another runner pushed since. The
+	// remote is the record: the mirror's commit is kept under refs/backup/ and the run builds on
+	// the remote's head.
+	unpushed := r.commitIn(wt, "local.txt")
+	theirs := r.commitIn(other, "remote.txt")
 	gitT(t, other, "push", "-q", "origin", "loop/1-x")
 	r.g.RemoveWorktree(r.ctx, r.mirror, wt)
 	r.g.EnsureMirror(r.ctx, r.mirror, RepoConfig{Remote: r.remote, Base: "main"})
-	if _, err := r.g.AddWorktree(r.ctx, r.mirror, wt, "loop/1-x", "main", Recorded{}); err == nil || !strings.Contains(err.Error(), "diverged") {
-		t.Fatalf("diverged: %v", err)
+	// Unless the user OK'd the mirror's head: resetting would drop the OK, so it is refused.
+	if _, err := r.g.AddWorktree(r.ctx, r.mirror, wt, "loop/1-x", "main", Recorded{Heads: []string{unpushed}}); err == nil || !strings.Contains(err.Error(), "diverged") {
+		t.Fatalf("diverged over an OK'd head: %v", err)
+	}
+	if n, err := r.g.AddWorktree(r.ctx, r.mirror, wt, "loop/1-x", "main", Recorded{}); err != nil || n != 3 || gitT(t, wt, "rev-parse", "HEAD") != theirs {
+		t.Fatalf("diverged: %d %v", n, err)
+	}
+	if h := gitT(t, r.mirror, "rev-parse", "refs/backup/1-"+unpushed); h != unpushed {
+		t.Fatalf("backup %s, want %s", h, unpushed)
 	}
 }
 
@@ -145,9 +154,8 @@ func rebaseRig(t *testing.T) (r gitRig, wt, prev, rebased string) {
 
 func TestAddWorktreeContinuesARecordedRebase(t *testing.T) {
 	r, wt, prev, rebased := rebaseRig(t)
-	// Not recorded (no Trust for the rebased head, or the remote is not the PR's head): refused.
+	// The rebased head is OK'd, but the remote is not the PR's recorded head: refused.
 	for name, rec := range map[string]Recorded{
-		"nothing recorded":    {},
 		"remote not the PR's": {Prev: rebased, Heads: []string{rebased}},
 		"no previous head":    {Heads: []string{rebased}},
 	} {
@@ -215,12 +223,11 @@ func staleMirrorRig(t *testing.T) (r gitRig, wt, old, recorded string) {
 
 func TestAddWorktreeResetsAStaleMirrorToTheRecordedHead(t *testing.T) {
 	r, wt, old, recorded := staleMirrorRig(t)
-	// The remote is not the head loopd recorded (someone else pushed), or nothing is recorded:
-	// refused as before, nothing reset.
+	// The mirror's head is one the user OK'd and the remote is not the recorded head: refused,
+	// nothing reset.
 	for name, rec := range map[string]Recorded{
-		"nothing recorded":       {},
-		"the mirror's is the PR": {Prev: old},
-		"another head":           {Prev: strings.Repeat("a", 40)},
+		"the mirror's is the PR": {Prev: old, Heads: []string{old}},
+		"another head":           {Prev: strings.Repeat("a", 40), Heads: []string{old}},
 	} {
 		if _, err := r.g.AddWorktree(r.ctx, r.mirror, wt, "loop/1-x", "main", rec); err == nil || !strings.Contains(err.Error(), "diverged") {
 			t.Fatalf("%s: %v", name, err)
@@ -229,9 +236,9 @@ func TestAddWorktreeResetsAStaleMirrorToTheRecordedHead(t *testing.T) {
 			t.Fatalf("%s: the mirror's branch moved to %s", name, h)
 		}
 	}
-	// The remote is the recorded head: it is the truth. The mirror's branch is kept under
-	// refs/backup/ and reset to the remote's.
-	if n, err := r.g.AddWorktree(r.ctx, r.mirror, wt, "loop/1-x", "main", Recorded{Prev: recorded}); err != nil || n != 1 {
+	// Otherwise the remote is the truth, recorded (here) or not (#154). The mirror's branch is kept
+	// under refs/backup/ and reset to the remote's.
+	if n, err := r.g.AddWorktree(r.ctx, r.mirror, wt, "loop/1-x", "main", Recorded{Prev: old}); err != nil || n != 1 {
 		t.Fatalf("stale mirror: %d %v", n, err)
 	}
 	if h := gitT(t, wt, "rev-parse", "HEAD"); h != recorded {

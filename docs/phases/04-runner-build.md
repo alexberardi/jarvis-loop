@@ -68,7 +68,8 @@ partly inferred.**
   report → cleanup. Several items in parallel up to its slots.
 - **Prepare:** a fresh worktree at `<work root>/<item>-<stage>` from `origin/main` (or, when the
   item's branch already has commits in the mirror or on the remote, from that branch: a re-run
-  continues the work, and the brief says so; if the two diverged, the run fails) on branch
+  continues the work, and the brief says so; if the two diverged, the remote's wins and the
+  mirror's head is kept under `refs/backup/`, unless the user OK'd it: then the run fails) on branch
   `loop/<item>-<slug>` (never in the user's checkout; `git worktree add` against a dedicated bare
   mirror clone the runner owns, not the user's clone). For jarvis-server, fetch the sherpa libs
   into the worktree. Copy the item's evidence so far (triage's notes and repro, from loopd's

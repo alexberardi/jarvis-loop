@@ -23,6 +23,8 @@ branch itself and its push had failed. Each needed a push or ref fix by hand.
      branch is reset to the remote's. The runner logs the reset.
 3. **Anything else** (no recorded head, or the remote is not it: someone else pushed): refused as
    before; the item goes to the user.
+   Amended by [2026-12-25](2026-12-25-diverged-mirror-takes-the-remote.md): refused only when the
+   mirror's head is an OK'd one; otherwise as in 2, backup and reset.
 
 Nothing in the runner deletes `refs/backup/*` (the mirror's `fetch --prune` only prunes
 `refs/remotes/`), so a reset never loses a commit.
