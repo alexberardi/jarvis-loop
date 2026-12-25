@@ -16,6 +16,26 @@ merges, mutations), and more: `rm` of those protected paths, or `rm -r` of a dir
 refused before: relative writes after a cd it can follow, `rm -r` through variables it knows and in
 a `$(mktemp -d)` dir, detached worktrees in the run's area, and kill of the run's own processes.
 
+- **Fail closed: a syntax allowlist first** (`simple` in `state.go`, after two security review
+  rounds on #207 each found bypasses of the same kinds). Everything below that is new (following a
+  cd, expanding variables, trusting `$(mktemp -d)` and `$!`, the `LOOP_*` variables under
+  `loop-harness run`) applies only when the **whole** command passes it; otherwise the guard reads
+  the command as before 2026-12-24 (only a literal absolute cd is followed, with the old directory
+  kept; no variable is known). A nested script (`bash -c`, `loop-harness run`, a substitution)
+  inherits a failure and is checked against the list itself. The list rejects:
+  - a line break between commands (a trailing one, and the break that starts a here-document body
+    after a plain command, are fine; an opener line ending in `||`, `&&`, `|` or `(` is not), a
+    backslash continuation, `|&`;
+  - a function definition, `function`, `alias`, `eval`, `source`/`.`, `exec`;
+  - the names `PATH`, `IFS`, `CDPATH`, `hash`, `enable` anywhere (they change which program a name
+    runs or how words split);
+  - an array assignment `X=(`, ANSI-C quoting `$'…'`;
+  - `command`/`builtin` with options, anything but `builtin`/`command` (`env`, `nohup`, an
+    assignment) before a cd, a cd with more than one word or with an option (bare `cd -` and `popd`
+    are fine; they stop the following anyway).
+  The textual checks skip here-document bodies (data), so `python3 - <<'EOF'` with `t=(1, 2)` in it
+  still passes. Assignments in substitutions, subshells, groups or branches never feed the
+  expansion (below).
 - **cd is followed** to an absolute path, a relative one, `$TMPDIR`, `$HOME`, `$PWD` or a variable
   it knows. As before, every directory the shell may be in is kept (a cd may fail and leave the old
   one); new: after `cd X &&` the commands chained by `&&` (in the same parentheses) run only in X,
@@ -81,18 +101,27 @@ a `$(mktemp -d)` dir, detached worktrees in the run's area, and kill of the run'
 - The build, review, triage and QA skills say what the guard follows, so agents stop working
   around it.
 
+- **Removals the guard did not see before** (also on main): `rm` with an option word it cannot read
+  (`F=-rf; rm $F x`, `rm -$F x`) counts as `rm -r` with an unknown path; `unlink` is judged as rm;
+  `find … -delete` or `-exec rm` is judged as `rm -r` of its starting points; `xargs rm` is refused
+  (paths from input); `git clean -x`/`-X` is refused (it deletes the ignored `.loop/`); `mv` of a
+  protected path is refused. `command -p cd` / `command -- cd` are read as cd (the flags used to hide
+  it). A write target in `$'…'` is refused on any reading.
+
 ## Evidence
 
 Replaying this dev box's own refusal reports (`~/.cache/jarvis-loop/work/runs/*/refusals.jsonl`,
 each against its run's `guard.json`; reports keep 300 characters, so a cut command was replayed up
 to its last complete line, and rows where that cut removed the refused part are not counted):
 
+Final numbers, with the allowlist (more runs than the first count; cut rows excluded):
+
 | rule | refused before | still refused | why still refused |
 | --- | --- | --- | --- |
-| write_protected | 115 | 3 | 2 define a shell function next to a cd (deliberate); 1 edits a trusted file |
-| rm_outside | 34 | 0 (before the review fixes) | after them, an `rm -r` in a shared `$TMPDIR` dir is refused again |
-| git_worktree | 37 | 2 | `cd ../../..` after a `;` whose earlier cd may have failed (could be outside the worktree) |
-| denied_command | 11 | 4 | `systemctl`, `systemd-run` and `adb` (deliberate); the reports cut the other 7 before their `kill`, so the kill forms are proven by the test table instead |
+| write_protected | 118 | 5 | 2 define a shell function next to a cd, 2 are multi-line commands with a relative cd (strict reading), 1 edits a trusted file |
+| rm_outside | 31 | 8 | 6 `rm -r` in the shared `$TMPDIR` (`cd $TMPDIR && rm -rf x`, `b=$TMPDIR/x; rm -rf $b`), 2 multi-line commands |
+| git_worktree | 37 | 3 | `cd ../../..` after a `;` whose earlier cd may have failed (could be outside the worktree) |
+| denied_command | 10 | 4 | `systemctl`, `systemd-run` and `adb` (deliberate); the reports cut the other 6 before their `kill`, so the kill forms are proven by the test table instead |
 
 `internal/guard/friction_test.go` holds the real commands (now allowed) and the dangerous variants
 (still refused).

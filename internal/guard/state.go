@@ -56,6 +56,70 @@ type scope struct {
 	noExpand bool
 	// harness: the script runs under loop-harness run, where Config.Vars are set.
 	harness bool
+	// strict: the command (or one it runs in) is not simple (simple below), so the guard reads it as
+	// it did before 2026-12-24: only a literal absolute cd is followed, no variable is known.
+	strict bool
+}
+
+// unsimpleNames may not appear anywhere in a command the guard expands: they change what a word
+// or a command name means.
+var unsimpleNames = []string{"PATH", "IFS", "CDPATH", "hash", "enable"}
+
+// simple is the allowlist a command must pass before the guard follows its cds and expands its
+// variables (fail closed: anything unusual gets the old, stricter reading). Real agent commands are
+// one line of plain commands.
+func simple(raw string, sc script) bool {
+	if sc.multiline {
+		return false
+	}
+	r := sc.text
+	for _, bad := range []string{"|&", "=(", "$'"} {
+		if strings.Contains(r, bad) {
+			return false
+		}
+	}
+	for _, tok := range nameRe.FindAllString(r, -1) {
+		if slices.Contains(unsimpleNames, tok) {
+			return false
+		}
+	}
+	for i, sg := range sc.segs {
+		if sg.end == "(" && i+1 < len(sc.segs) && sc.segs[i+1].sep == ")" {
+			return false // a function definition
+		}
+		w := sg.words
+		if slices.Contains(w, "function") {
+			return false
+		}
+		for j, a := range w {
+			if (a == "command" || a == "builtin") && j+1 < len(w) && strings.HasPrefix(w[j+1], "-") {
+				return false
+			}
+		}
+		argv := stripWrappers(w)
+		prefix := w[:len(w)-len(argv)]
+		if slices.Contains(prefix, "exec") {
+			return false
+		}
+		if len(argv) == 0 {
+			continue
+		}
+		switch filepath.Base(unmark(argv[0])) {
+		case "alias", "eval", "source", ".", "exec":
+			return false
+		case "cd", "pushd", "popd":
+			for _, p := range prefix {
+				if !slices.Contains(kwOther, p) && !slices.Contains(kwOpen, p) && !slices.Contains(kwClose, p) && p != "builtin" && p != "command" {
+					return false // env, nohup, an assignment
+				}
+			}
+			// One plain word; `cd -` and popd are allowed here because cd() stops following at them.
+			if len(argv) > 2 || len(argv) == 2 && argv[1] != "-" && (strings.HasPrefix(argv[1], "-") || strings.HasPrefix(argv[1], "+")) {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 var nameRe = regexp.MustCompile(`[A-Za-z_][A-Za-z0-9_]*`)
@@ -67,8 +131,9 @@ func newScope(raw string, sc script, parent *scope) scope {
 		for k, v := range parent.spelled {
 			s.spelled[k] += v
 		}
-		s.noExpand, s.harness = parent.noExpand, parent.harness
+		s.noExpand, s.harness, s.strict = parent.noExpand, parent.harness, parent.strict
 	}
+	s.strict = s.strict || !simple(raw, sc)
 	for _, m := range nameRe.FindAllStringIndex(raw, -1) {
 		i, j := m[0], m[1]
 		if i > 0 {
@@ -215,7 +280,7 @@ func varRef(s string) (string, int) {
 
 // lookup is every value a variable can have here, or false when the guard cannot know it.
 func (c *Config) lookup(name string, st *shellState) ([]string, bool) {
-	if st.sc.noExpand {
+	if st.sc.noExpand || st.sc.strict {
 		return nil, false
 	}
 	if v, ok := st.vars[name]; ok {
@@ -309,7 +374,7 @@ func (c *Config) assign(sg segment, depth int, subs []string, st *shellState) {
 	for _, a := range w {
 		plain = plain && isAssignment(a)
 	}
-	if !plain {
+	if !plain || st.sc.strict {
 		return
 	}
 	for _, a := range w {
@@ -370,9 +435,12 @@ func (c *Config) cd(name string, args []string, andThen bool, paren int, st *she
 		return
 	}
 	vals, ok := c.expand(args[0], st)
-	if !ok {
-		st.moved = true
+	if !ok || st.sc.strict && !(len(vals) == 1 && filepath.IsAbs(vals[0])) {
+		st.moved = true // strict: only a literal absolute cd is followed, as before
 		return
+	}
+	if st.sc.strict {
+		andThen = false
 	}
 	var add []string
 	for _, v := range vals {

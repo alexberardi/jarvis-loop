@@ -315,6 +315,9 @@ func (c *Config) checkWriteTarget(t string, st *shellState, target string) Decis
 	if t == "" || fdLike(t) {
 		return Decision{}
 	}
+	if strings.Contains(t, "$'") {
+		return deny(RuleWriteProtected, target, "a write target in $'...' quoting cannot be checked; spell the path plainly")
+	}
 	vals, ok := c.expand(t, st)
 	if !ok {
 		e := c.expandHome(unmark(t))
@@ -483,7 +486,7 @@ func (c *Config) checkScript(script string, from *shellState, target string, dep
 			}
 			// A fresh shell in the fence, but if this one can assign unseen it may also hand it
 			// something else than its text says.
-			return &shellState{dirs: []string{dir}, sc: scope{harness: true, noExpand: st.sc.noExpand}}
+			return &shellState{dirs: []string{dir}, sc: scope{harness: !st.sc.strict, noExpand: st.sc.noExpand, strict: st.sc.strict}}
 		}
 		return &shellState{dirs: st.all, moved: st.moved, sc: st.sc}
 	}
@@ -523,6 +526,9 @@ func (c *Config) checkScript(script string, from *shellState, target string, dep
 			argv[i] = unmark(w)
 		}
 		name := filepath.Base(argv[0])
+		if slices.Contains([]string{"rm", "rmdir", "unlink", "shred"}, name) && slices.Contains(raw[:len(raw)-len(rawArgv)], "xargs") {
+			return deny(RuleRmOutside, target, "xargs "+name+" removes paths read from input, which the guard cannot check"+rmHow)
+		}
 		switch name {
 		case "bash", "sh", "zsh", "dash", "ksh":
 			for i := 1; i+1 < len(argv); i++ {
@@ -725,10 +731,16 @@ func (c *Config) checkArgv(name string, argv, rawArgv []string, st *shellState, 
 		return c.checkGit(argv[1:], rawArgv[1:], st, target)
 	case "gh":
 		return checkGH(argv[1:], target)
-	case "rm", "rmdir":
+	case "rm", "rmdir", "unlink":
 		return c.checkRm(rawArgv[1:], st, target)
+	case "find":
+		return c.checkFind(rawArgv[1:], st, target)
 	case "tee", "touch", "mkdir", "truncate", "cp", "mv", "install", "ln", "dd", "sed":
-		for _, dst := range writeDests(name, rawArgv[1:]) {
+		dsts := writeDests(name, rawArgv[1:])
+		if name == "mv" {
+			dsts = append(dsts, nonFlags(rawArgv[1:])...) // a moved file is removed from where it was
+		}
+		for _, dst := range dsts {
 			if d := c.checkWriteTarget(dst, st, target); d.Deny {
 				return d
 			}
@@ -864,6 +876,15 @@ func (c *Config) checkGit(args, raw []string, st *shellState, target string) Dec
 		return deny(RuleGitCommit, target, "a triage or review run never commits or rewrites history (git "+sub+"); say what should change in your result instead")
 	}
 	switch sub {
+	case "clean":
+		for _, a := range rest {
+			if a == "--" {
+				break
+			}
+			if strings.HasPrefix(a, "-") && !strings.HasPrefix(a, "--") && strings.ContainsAny(a, "xX") {
+				return deny(RuleRmOutside, target, "git clean -x/-X also removes ignored files (.loop/ is the runner's); git clean -fd removes untracked files only")
+			}
+		}
 	case "push":
 		return c.checkPush(rest, target)
 	case "remote":
@@ -990,7 +1011,19 @@ func (c *Config) checkRm(raw []string, st *shellState, target string) Decision {
 	var paths []string
 	opts := true
 	for _, r := range raw {
-		a := unmark(r)
+		vals, ok := c.expand(r, st)
+		if !ok {
+			// A word the guard cannot read may be an option (F=-rf; rm $F x): assume -r.
+			if opts {
+				recursive = true
+			}
+			paths = append(paths, r)
+			continue
+		}
+		a := vals[0]
+		if len(vals) != 1 {
+			a = r
+		}
 		switch {
 		case opts && a == "--":
 			opts = false
@@ -1051,6 +1084,34 @@ func (c *Config) checkRm(raw []string, st *shellState, target string) Decision {
 	return Decision{}
 }
 
+// checkFind judges a find that deletes (-delete, or -exec rm and the like): its starting points
+// must pass as rm -r would.
+func (c *Config) checkFind(raw []string, st *shellState, target string) Decision {
+	deletes := false
+	for i, r := range raw {
+		a := unmark(r)
+		if a == "-delete" || slices.Contains([]string{"-exec", "-execdir", "-ok", "-okdir"}, a) && i+1 < len(raw) &&
+			slices.Contains([]string{"rm", "rmdir", "unlink", "shred"}, filepath.Base(unmark(raw[i+1]))) {
+			deletes = true
+		}
+	}
+	if !deletes {
+		return Decision{}
+	}
+	starts := []string{"-r"}
+	for _, r := range raw {
+		a := unmark(r)
+		if strings.HasPrefix(a, "-") || a == "(" || a == "!" || a == "," {
+			break
+		}
+		starts = append(starts, r)
+	}
+	if len(starts) == 1 {
+		starts = append(starts, ".")
+	}
+	return c.checkRm(starts, st, target)
+}
+
 func allAbs(vals []string) bool {
 	for _, v := range vals {
 		if !filepath.IsAbs(v) {
@@ -1068,7 +1129,13 @@ func stripWrappers(w []string) []string {
 		switch {
 		case isAssignment(a):
 			w = w[1:]
-		case slices.Contains([]string{"!", "{", "}", "if", "then", "else", "elif", "do", "while", "until", "time", "nohup", "command", "builtin", "exec", "noglob", "setsid"}, a):
+		case a == "command" || a == "builtin":
+			// command -p cd, command -- cd: the flags are command's, the next word is the command.
+			w = w[1:]
+			for len(w) > 0 && strings.HasPrefix(w[0], "-") {
+				w = w[1:]
+			}
+		case slices.Contains([]string{"!", "{", "}", "if", "then", "else", "elif", "do", "while", "until", "time", "nohup", "exec", "noglob", "setsid"}, a):
 			w = w[1:]
 		case a == "timeout":
 			w = w[1:]
