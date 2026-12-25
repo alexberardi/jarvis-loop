@@ -17,7 +17,7 @@
     "stage": {"a": "build"},
     "events": [{"item": "a", "kind": "advanced", "outcome": "bounce", "actor": "runner", "data": {"bounce_count": "^1$"}, "count": 1}],
     "no_events": [{"item": "a", "kind": "advanced", "outcome": "back_to_review"}],
-    "run_files": [{"item": "a", "stage": "review", "file": "brief.md", "text": "Independent review of a held change"},
+    "run_files": [{"item": "a", "stage": "review", "file": "brief.md", "text": "Independent security review of a held change"},
                   {"item": "a", "stage": "review", "file": "brief.md", "text": "a review never fixes a held PR itself"}],
     "remote": {"branches": {"a": "^feat: add a feature$"}},
     "agent_runs": {"build": 1, "review": 1}

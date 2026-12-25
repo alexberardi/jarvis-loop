@@ -153,6 +153,9 @@ const (
 	ReviewFix   = "review_fix"
 	ApproveHold = "approve_hold" // approved, with needs_review (content a path rule cannot see)
 	ApproveQA   = "approve_qa"   // approved, with needs_qa (the user should check it once merged)
+	// ApproveSecurity approves with security_review (a content risk); the independent security
+	// review it leads to approves as Approve does.
+	ApproveSecurity = "approve_security"
 	// ApproveToolState is approve, with a tool's own state left in .loop/evidence/.claude/ (as on
 	// #26); ApproveNamesDir also names that directory as evidence, which the runner refuses;
 	// ApproveNamesDirOnce names it only until the runner's one retry.
@@ -222,7 +225,7 @@ const (
 
 var stagePlays = map[string][]string{
 	"triage": {Reproduce, Duplicate, NotRepro, TriageQuestion, TriageBadRepo, Route, Hang, UsageLimit, Exit3, Background},
-	"review": {Approve, Bounce, ReviewCommit, ReviewFix, ApproveHold, ApproveQA, ApproveToolState, ApproveNamesDir, ApproveNamesDirOnce, ApproveUndone, ApproveFiled, Hang, UsageLimit, Exit3, Background},
+	"review": {Approve, Bounce, ReviewCommit, ReviewFix, ApproveHold, ApproveQA, ApproveSecurity, ApproveToolState, ApproveNamesDir, ApproveNamesDirOnce, ApproveUndone, ApproveFiled, Hang, UsageLimit, Exit3, Background},
 	// Plan personas.
 	"product":     {PlanBrief, PlanEscape, PlanWait, Hang, UsageLimit, Exit3},
 	"engineering": {PlanBlueprint, BackToBrief, PlanCycle, PlanKeep, PlanUnanswered, PlanEscape, PlanWait, Hang, UsageLimit, Exit3},
@@ -998,6 +1001,10 @@ func (f *fake) review(play string, brief []byte) int {
 		}
 		if play == ApproveQA {
 			r["needs_qa"] = true
+		}
+		if play == ApproveSecurity && !strings.Contains(string(brief), "Independent security review") {
+			r["security_review"], r["security_why"] = true, "adds an authenticated route"
+			r["review"] = "**Approved, for a security review.** `" + file + "` adds an authenticated route."
 		}
 		if play == ApproveUndone || play == ApproveFiled {
 			step2 := map[string]any{"step": "2. the admin UI", "status": "not_done", "reason": "left for part 2"}

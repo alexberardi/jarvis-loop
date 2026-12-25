@@ -951,6 +951,9 @@ func (b *Bot) describe(ctx context.Context, e store.Event, d store.Detail) (Mess
 			}
 		case pipeline.Approved:
 			text = "Review approved → land: " + f("summary", 600)
+			if e.Data["security_review_held"] == true {
+				text = "Review approved, marked for a security review (" + f("security_why", 300) + ") → independent review: " + f("summary", 600)
+			}
 		case pipeline.Bounce:
 			text = fmt.Sprintf("Bounced back to build (%v): %s", bounceCount(e.Data), f("notes", 600))
 		case pipeline.VerifyFailed:

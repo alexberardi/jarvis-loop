@@ -42,6 +42,30 @@ func needsReview(f fields) (bool, error) {
 	}
 }
 
+// securityReview reads a plain review's security_review: a content risk (auth, tokens, secrets,
+// new hosts, what a merge ships) that an independent review settles instead of the user. The
+// runner sends it only with independent_hold_review on (otherwise as needs_review). It returns the
+// hold reason, or "" when the review goes to land as usual: no security_review, an independent
+// review's own (it is the security review), needs_review (the user decides), or the user's
+// approval of this head already (docs/decisions/2026-12-25-security-review-approves-content-holds.md).
+func securityReview(it Item, f fields, nr bool) (string, error) {
+	switch strings.TrimSpace(f["security_review"]) {
+	case "", "false":
+		return "", nil
+	case "true":
+	default:
+		return "", errf(CodeInvalidField, "security_review must be true or false")
+	}
+	if nr || strings.TrimSpace(f["independent"]) == "true" || it.Approval != nil && it.Approval.HeadSHA == it.HeadSHA {
+		return "", nil
+	}
+	why := strings.TrimSpace(f["security_why"])
+	if why == "" {
+		why = "marked for a security review"
+	}
+	return "content: " + why, nil
+}
+
 // reviewApproves checks a review's approval: of the PR's head, by an agent other than the
 // builder. A reviewer's needs_review holds the merge.
 func reviewApproves(it *Item, a Advance, f fields) error {

@@ -1,0 +1,32 @@
+{
+  "name": "security-review-approves-content-hold",
+  "about": "With independent_hold_review on, a PR adding an authenticated route in a file no hold rule names: the first review approves with security_review (a content risk). loopd holds it for content and sends it back to review, where the independent security review (no builder summary or PR body, the security checklist) approves; loopd records that approval for the head and land merges it with no held stop and no user (docs/decisions/2026-12-25-security-review-approves-content-holds.md).",
+  "stages": ["build", "review", "land"],
+  "steps": [
+    {"do": "reload_runner", "independent_hold_review": true},
+    {"do": "add", "item": "a", "title": "Add a shared-recipes API route for members"},
+    {"do": "triage", "item": "a"},
+    {"do": "script", "item": "a", "play": "good", "file": "internal/modules/recipes/share_route.go"},
+    {"do": "script", "item": "a", "for": "review", "play": "approve_security"},
+    {"do": "ci", "main": {"ci": "pass"}},
+    {"do": "runner", "claims": "a"},
+    {"do": "runner_idle"},
+    {"do": "ci", "item": "a", "checks": {"check": "pass"}},
+    {"do": "runner", "claims": "a"},
+    {"do": "runner_idle"},
+    {"do": "expect", "stage": {"a": "review"},
+     "events": [{"item": "a", "kind": "advanced", "outcome": "approved", "actor": "runner", "data": {"security_review_held": "^true$", "security_why": "authenticated route"}, "count": 1}]},
+    {"do": "runner", "claims": "a"},
+    {"do": "runner_idle"},
+    {"do": "expect", "stage": {"a": "land"},
+     "events": [{"item": "a", "kind": "advanced", "outcome": "approved", "actor": "runner", "data": {"independent_approval": "^true$"}, "count": 1}]},
+    {"do": "runner", "claims": "a"},
+    {"do": "runner_idle"}
+  ],
+  "expect": {
+    "stage": {"a": "done"},
+    "agent_runs": {"build": 1, "review": 2, "land": 0},
+    "pr": {"a": {"state": "MERGED", "merge_calls": 1}},
+    "no_events": [{"item": "a", "kind": "advanced", "outcome": "hold"}]
+  }
+}

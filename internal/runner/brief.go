@@ -251,7 +251,7 @@ func StaticBrief(stage string) string {
 		b.WriteString(`{"outcome": "approved", "summary": "one paragraph: why it can merge",
  "review": "markdown for the PR comment: verdict, what you checked and how, findings",
  "not_verified": ["…"], "evidence": [{"file": "evidence/check.log", "label": "scripts/check at the head"}],
- "needs_review": false, "needs_qa": false,
+ "needs_review": false, "security_review": false, "security_why": "with security_review: the content risk, one line", "needs_qa": false,
  "ask_steps": [{"step": "1. the ask's first step", "status": "done"},
   {"step": "2. …", "status": "not_done", "reason": "why", "follow_up": 12},
   {"step": "3. …", "status": "out_of_scope", "reason": "why"}]}`)
@@ -266,8 +266,8 @@ func StaticBrief(stage string) string {
  "evidence": [{"file": "evidence/check.log", "label": "the touched tests after the fix"}],
  "ask_steps": [{"step": "1. the ask's first step", "status": "done"}]}`)
 		b.WriteString("\n```\n\n```json\n{\"outcome\": \"wait\", \"on\": [472], \"prs\": [\"owner/name#444\"], \"reason\": \"one line: what must be done first, and why\"}\n```\n\n")
-		b.WriteString("`fixed` is for a PR you would approve but for small, mechanical points (see \"Fix it yourself\"): edit the files in your worktree (never commit), run the tests you touched, list each file you add in `new_files`, and the runner commits and pushes your edit; another review then checks only your change before land. Never on a held item, and never with `needs_review`. A bounce past the cap adds `question` and `decision_kind` (the brief says when). ")
-		b.WriteString("The runner posts `review` on the PR as a comment (never a GitHub approval), with the commit you reviewed, uploads `.loop/evidence/`, and reports the outcome for the head commit named below; `head_sha`, if you give it, must be that commit. `needs_review: true` on an approval holds the merge for the user (see \"Content the hold list cannot see\"). `needs_qa: true` on an approval means only the user can check the change once merged (on their phone or hardware): the item then waits in qa after it lands instead of going to done. `ask_steps` lists each step of the item's ask, judged against the diff: `done`, `not_done` or `out_of_scope`, with a `reason` for any step not done; `follow_up` is the loop item filed for a step not done (it must be an open item filed after this one, `loop add --after`). An approval with a step `not_done` and no such follow-up is a bounce: the runner turns it into one. `wait` (see below) parks the item when the PR cannot pass review until other work is done. No other fields.\n\n" + waitNote)
+		b.WriteString("`fixed` is for a PR you would approve but for small, mechanical points (see \"Fix it yourself\"): edit the files in your worktree (never commit), run the tests you touched, list each file you add in `new_files`, and the runner commits and pushes your edit; another review then checks only your change before land. Never on a held item, and never with `needs_review` or `security_review`. A bounce past the cap adds `question` and `decision_kind` (the brief says when). ")
+		b.WriteString("The runner posts `review` on the PR as a comment (never a GitHub approval), with the commit you reviewed, uploads `.loop/evidence/`, and reports the outcome for the head commit named below; `head_sha`, if you give it, must be that commit. `security_review: true` on an approval (with `security_why`) sends the change to an independent security review before it merges, for the content risks in \"Content the hold list cannot see\". `needs_review: true` on an approval holds the merge for the user: only for what no review can settle (a product or design choice the spec leaves to the user, or proof no agent can obtain), named as a question in your review. `needs_qa: true` on an approval means only the user can check the change once merged (on their phone or hardware): the item then waits in qa after it lands instead of going to done. `ask_steps` lists each step of the item's ask, judged against the diff: `done`, `not_done` or `out_of_scope`, with a `reason` for any step not done; `follow_up` is the loop item filed for a step not done (it must be an open item filed after this one, `loop add --after`). An approval with a step `not_done` and no such follow-up is a bounce: the runner turns it into one. `wait` (see below) parks the item when the PR cannot pass review until other work is done. No other fields.\n\n" + waitNote)
 	case StageQA:
 		b.WriteString("Write `.loop/result.json` as your last step, exactly one of:\n\n```json\n")
 		b.WriteString(`{"outcome": "verified", "summary": "one line: what you checked and saw, as the user would",
@@ -349,11 +349,19 @@ func Brief(stage string, it Item, r RunInfo) string {
 		}
 		switch {
 		case r.Independent:
-			fmt.Fprintf(&b, "- **Independent review of a held change** (%s). No person reviews it after you: your approval merges it. "+
+			fmt.Fprintf(&b, "- **Independent security review of a held change** (%s). No person reviews it after you: your approval merges it. "+
 				"You are not given the builder's summary or PR description on purpose; judge the diff against the ask yourself. "+
-				"Approve only when it is correct, complete and safe: check auth and permission paths, secrets, input from outside, "+
-				"what a mistake here would break for users, and that tests cover the change. Request changes for anything wrong or "+
-				"unproven; set needs_review only if a person must decide something you cannot.\n", orDash(it.HoldReason))
+				"Approve only when it is correct, complete and safe. Go through each point below and write it up in your review, one heading each (say \"not touched\" where it does not apply):\n"+
+				"  1. **Authn/authz** on every new or changed route or handler: a non-member, another member, another household, a child or guest, a node or agent token; and IDOR through ids in the path or query.\n"+
+				"  2. **Secrets and tokens:** never logged, never in URLs or query strings, never in non-secure storage, never in error text, sent only to the intended endpoint.\n"+
+				"  3. **Input from outside** (network, QR codes and deep links, device announcements, mail, LLM output): validated, and no injection (SQL, shell, path, template).\n"+
+				"  4. **SSRF:** the server never reaches a host the user did not pick.\n"+
+				"  5. **Permissions added** (mobile app.json or manifest, OS sandbox, fence or SBPL rules): each needed, and minimal.\n"+
+				"  6. **What a mistake would break**, and that tests cover the risky paths; do a revert or mutation check where it is cheap.\n"+
+				"  7. **Code you cannot run** (macOS- or Windows-only): say so, and reason from the code.\n"+
+				"  Then approve (your approval merges it), or bounce with each blocking finding in `notes` as `file:line`: the attack, and what done looks like. "+
+				"Non-blocking points go in the review text; file the ones worth doing as their own items (`loop add --after`), or list them as follow-ups. "+
+				"Do not set `security_review`: this is the security review. Never set `needs_review` because a change is sensitive: set it only for a product or design decision the user owns, and name it as a question in your review.\n", orDash(it.HoldReason))
 		case it.HoldReason != "":
 			fmt.Fprintf(&b, "- On the hold list: %s (the user approves the merge after you)\n", it.HoldReason)
 		}

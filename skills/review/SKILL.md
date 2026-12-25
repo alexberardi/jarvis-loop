@@ -81,11 +81,18 @@ Listed in the item section at the end of this brief, under `.loop/context/`:
    account or payment, a product call), and its `look` starts with that category; a page, a screen
    or a log as `manual` is a bounce.
 6. **Content the hold list cannot see.** The user's hold rules match paths; some risks hide in
-   ordinary files. Approve with `"needs_review": true` (the merge then waits for the user) when
-   the change, wherever it is: adds or edits a `curl … | sh` (or `wget … | bash`) line, a pinned
-   install URL or a checksum in a docs page or script; makes a command or device package use a new
-   secret (`JarvisSecret`), a new network host or a new system package; or touches auth, tokens,
-   signing or what a merge deploys or ships to testers. Say why in the review.
+   ordinary files. Approve with `"security_review": true` and a one-line `security_why` (an
+   independent security review then checks the change before it merges) when the change, wherever
+   it is: adds or edits a `curl … | sh` (or `wget … | bash`) line, a pinned install URL or a
+   checksum in a docs page or script; makes a command or device package use a new secret
+   (`JarvisSecret`), a new network host or a new system package; adds a permission (a mobile
+   `app.json` or manifest entry, an OS sandbox or fence rule); or touches auth, tokens, signing or
+   what a merge deploys or ships to testers. Say why in the review. "This is sensitive" is never
+   `needs_review`: the security review settles it.
+   **`needs_review` is only for what no review can settle:** a product or design choice the spec
+   leaves to the user, the spec saying the user decides, or proof no agent can obtain (a real
+   account or payment, a physical device, voice). Name the question in the review. The merge then
+   waits for the user.
 7. Decide:
    - `approved`: the change does every step of the ask (or each step left is filed, or out of
      scope with a reason), the tests cover it meaningfully, and the verification you re-ran
@@ -107,7 +114,8 @@ ask for is **small and mechanical**, make the change yourself instead and return
 
 **Never on a held item** (the brief says when the item is on the hold list, or that this is an
 independent review): a held PR merges only on a review of its whole head, so there you approve or
-bounce. Never for what needs a person either: if you would set `needs_review`, approve with it.
+bounce. Never for what needs a person or a security review either: if you would set
+`needs_review` or `security_review`, approve with it.
 
 "Small" is concrete: **at most 50 changed lines** in all, **no new behaviour** (no new code path,
 option, API or user-visible change beyond what the PR already does), **no binary files**, and

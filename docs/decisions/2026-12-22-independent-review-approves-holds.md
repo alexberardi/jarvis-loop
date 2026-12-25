@@ -1,5 +1,9 @@
 # An independent review approves held merges, not the user (2026-12-22)
 
+*Extended 2026-12-25:* review's content risks (`security_review`) now go to this independent
+review too, and it became a security review with a checklist:
+[2026-12-25-security-review-approves-content-holds](2026-12-25-security-review-approves-content-holds.md).
+
 **Asked:** the user is the bottleneck: auth, signing, CI and the other hold-list PRs wait for their
 approval. They asked to drop that, with "an unbiased Claude review on the PR, and only go through
 when it is right".
