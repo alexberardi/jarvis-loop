@@ -308,15 +308,12 @@ func (s *Store) queueRegression(tx *sql.Tx, actor, suite, via string) (Regressio
 }
 
 // autoRegression queues a run itself (#160, via auto) when none is open and some qa item's e2e
-// check waits on a merge newer than the last run's claim (an older one, that run already had the
-// chance to decide), once the newest such merge is pipeline.AutoRegressionSettle old, for the
-// suite their tests need (pipeline.AutoSuite), and only while a runner seen can take it.
+// check waits on a merge newer than the claim of the last run of a suite that plays its tests (an
+// older one, that run already had the chance to decide), once the newest such merge is
+// pipeline.AutoRegressionSettle old, for the suite their tests need (pipeline.AutoSuite), and only
+// while a runner seen can take it.
 func (s *Store) autoRegression(tx *sql.Tx, cs claimState, now time.Time) error {
 	if open, err := openRegression(tx); err != nil || open != nil {
-		return err
-	}
-	var last int64
-	if err := tx.QueryRow(`SELECT COALESCE(MAX(claimed_at), 0) FROM regressions`).Scan(&last); err != nil {
 		return err
 	}
 	items, err := e2eItems(tx)
@@ -326,6 +323,21 @@ func (s *Store) autoRegression(tx *sql.Tx, cs claimState, now time.Time) error {
 	var tests []string
 	var newest int64
 	for _, it := range items {
+		var waiting []string
+		for _, c := range it.Proof.Checks {
+			if c.Kind == pipeline.ProofE2E && c.State == pipeline.CheckWaiting {
+				waiting = append(waiting, c.Tests...)
+			}
+		}
+		if len(waiting) == 0 {
+			continue
+		}
+		// Only a run of a suite that plays its tests had the chance to decide them.
+		var last int64
+		if err := tx.QueryRow(`SELECT COALESCE(MAX(claimed_at), 0) FROM regressions WHERE suite IN (?, ?)`,
+			pipeline.AutoSuite(waiting), pipeline.SuiteAll).Scan(&last); err != nil {
+			return err
+		}
 		since, err := mergedAt(tx, it.ID)
 		if err != nil {
 			return err
@@ -334,11 +346,7 @@ func (s *Store) autoRegression(tx *sql.Tx, cs claimState, now time.Time) error {
 			continue
 		}
 		newest = max(newest, since)
-		for _, c := range it.Proof.Checks {
-			if c.Kind == pipeline.ProofE2E && c.State == pipeline.CheckWaiting {
-				tests = append(tests, c.Tests...)
-			}
-		}
+		tests = append(tests, waiting...)
 	}
 	if len(tests) == 0 || now.Sub(time.Unix(0, newest)) < pipeline.AutoRegressionSettle {
 		return nil

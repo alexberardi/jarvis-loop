@@ -178,7 +178,18 @@ func TestAutoRegression(t *testing.T) {
 	// A new merge after that run gets one, for its own tests.
 	proofQA(t, s, `[{"kind":"e2e","tests":["e2e/web/tests/inbox.spec.ts"]}]`)
 	clk.Advance(pipeline.AutoRegressionSettle)
-	if c := claimReg(t, s, "emulator"); c == nil || c.Reg == nil || c.Reg.Suite != pipeline.SuiteWeb {
+	c = claimReg(t, s, "emulator")
+	if c == nil || c.Reg == nil || c.Reg.Suite != pipeline.SuiteWeb {
 		t.Fatalf("after a new merge: %+v", c)
+	}
+	// A phone merge just before that web run was claimed: the web run never played its flow, so it
+	// still gets a mobile run of its own.
+	proofQA(t, s, `[{"kind":"e2e","tests":[".maestro/inbox.yaml"]}]`)
+	reportRun(t, s, c.Reg.ID)
+	queueReg(t, s, pipeline.SuiteWeb)
+	reportRun(t, s, claimReg(t, s, "emulator").Reg.ID)
+	clk.Advance(pipeline.AutoRegressionSettle)
+	if c := claimReg(t, s, "emulator"); c == nil || c.Reg == nil || c.Reg.Suite != pipeline.SuiteMobile {
+		t.Fatalf("a web run hid a mobile merge: %+v", c)
 	}
 }
