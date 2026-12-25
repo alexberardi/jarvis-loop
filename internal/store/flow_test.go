@@ -111,6 +111,7 @@ func TestFlow(t *testing.T) {
 	f.exec(`INSERT INTO orch_turns (status, runner, claimed_at, created_at, updated_at) VALUES ('done', 'devbox', ?, ?, ?)`, h(10), h(10), h(10.5))
 	f.exec(`INSERT INTO runners (name, capabilities, last_seen, slots) VALUES ('devbox', '', ?, 2), ('mac', 'macos', ?, 0), ('old', '', ?, 1)`,
 		h(30), h(29), h(0))
+	f.exec(`UPDATE runners SET state = 'upgrading' WHERE name = 'mac'`)
 
 	got, err := s.Flow(context.Background(), "24h")
 	if err != nil {
@@ -170,7 +171,7 @@ func TestFlow(t *testing.T) {
 	idle := 2*24*60 - 225.0
 	wantRunners := []FlowRunner{
 		{Runner: "devbox", Slots: 2, LastSeen: t0.Add(30 * time.Hour), Runs: 5, BusyMinutes: 225, CapacityMinutes: 2880, IdleMinutes: &idle},
-		{Runner: "mac", LastSeen: t0.Add(29 * time.Hour), Runs: 1, BusyMinutes: 60},
+		{Runner: "mac", LastSeen: t0.Add(29 * time.Hour), State: "upgrading", Runs: 1, BusyMinutes: 60},
 	}
 	if !reflect.DeepEqual(got.Runners, wantRunners) || got.BusyMinutes != 285 || got.ActiveAgents != 4 {
 		t.Errorf("runners (busy %v, agents %d):\n got %+v\nwant %+v", got.BusyMinutes, got.ActiveAgents, got.Runners, wantRunners)

@@ -488,3 +488,21 @@ func TestLockBound(t *testing.T) {
 		}
 	}
 }
+
+// gpu is the house's one live model, not each machine's own: the default gpu_total keeps a second
+// GPU runner from doubling its load (docs/decisions/2026-12-24-runner-self-care.md).
+func TestDefaultGPUTotalCapsAcrossRunners(t *testing.T) {
+	ctl := DefaultControl()
+	items := []Item{waiting(3, Build, "P2", 0, "gpu")}
+	live := []LiveLease{
+		{ItemID: 1, Runner: "devbox", Stage: Build, Resources: []string{"gpu"}},
+		{ItemID: 2, Runner: "devbox", Stage: Build, Resources: []string{"gpu"}},
+	}
+	mini := ClaimRequest{Runner: "mini", Agent: "b", Capabilities: []string{"gpu"}}
+	if got, ok := Choose(ctl, items, nil, live, mini, nil); ok {
+		t.Fatalf("a third gpu lease on another runner: got #%d", got.ID)
+	}
+	if got, ok := Choose(ctl, items, nil, live[:1], mini, nil); !ok || got.ID != 3 {
+		t.Fatalf("the second gpu lease: got #%d (ok %v)", got.ID, ok)
+	}
+}

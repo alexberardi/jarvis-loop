@@ -18,6 +18,10 @@ import (
 // RunnerDraining is the state a draining runner reports to loopd (the board shows it).
 const RunnerDraining = "draining"
 
+// RunnerUpgrading is the state of a runner holding its claims until its live runs end, to swap
+// in a new build (Upgrade).
+const RunnerUpgrading = "upgrading"
+
 // Config is the runner's current config: Cfg, or the last one Reload took. A run reads the one
 // it started with (run.cfg) instead.
 func (r *Runner) Config() *Config {

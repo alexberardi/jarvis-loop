@@ -1034,6 +1034,15 @@ func LockBound(a *Activity, claimedAt, now time.Time, maxRun time.Duration) bool
 	return now.Sub(claimedAt)-wait < maxRun
 }
 
+// MaxLockRequeues is how often one stage of an item goes back to its queue for a lock-bound
+// overtime (OvertimeRequeue); the next one parks it on the runner's infra item (InfraLockWait),
+// so one item cannot cycle all night on a lock something else holds.
+const MaxLockRequeues = 2
+
+// LockWaitInfraError is the error an item parked for its lock-bound overtimes waits on: one infra
+// item per runner (InfraTitle), whichever item hit it.
+const LockWaitInfraError = "runs keep going over their cap waiting for the runner's shared locks (the verify lock)"
+
 // OvertimeRequeue puts an item whose run went over its cap waiting for a lock (LockBound) back in
 // its stage's queue: the next claim starts it again.
 func OvertimeRequeue(it Item, note string, lockWait time.Duration) Transition {

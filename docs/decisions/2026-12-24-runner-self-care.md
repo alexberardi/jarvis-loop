@@ -25,6 +25,10 @@ lock" and went to the user.
   `limits.<resource>_total` (unset: none). A lease with no runner counts against every runner
   (conservative). The flow panel, which has no asking runner, reads a resource as full when its
   live runs fill every runner seen offering it. Stage limits and `qwen` stay loop-wide.
+  `gpu` is the exception in effect (#132): it is the house's one live model, not each machine's,
+  so `gpu_total` defaults to 2 (migration 0048 sets it on a control row without one): a second GPU
+  runner shares those 2 rather than doubling the model's load. This supersedes "Limits stay
+  global" in [2026-10-17-mac-runners](2026-10-17-mac-runners.md) for the resource limits.
 - **A busy runner upgrades within one poll.** Why the dev box never upgraded: `Upgrade` built only
   when `runMu` was free and no run was live, and an 8-slot runner always has one. Now, at the first
   check that loopd runs a newer build, the runner builds and smoke-tests it next to the old one
@@ -34,7 +38,13 @@ lock" and went to the user.
 - **Lock waits.** #119 already took the verify-lock wait (up to 30 min) out of the cap. On top:
   the wait for the item's earlier run to end counts as a lock wait too, and a run that still goes
   over its cap, but would be inside it without its whole lock wait, goes back to its stage's queue
-  (`run_requeued`, "back in the <stage> queue" in its thread) instead of to the user.
+  (`run_requeued`, "back in the <stage> queue" in its thread) instead of to the user. At most
+  twice per stage (#132, `pipeline.MaxLockRequeues`): the third parks the item on the runner's
+  `lock_wait` infra item for the operator, so one item cannot cycle all night.
+- **The upgrade hold is a runner state** (#132): a runner holding its claims for a built upgrade
+  reports `upgrading` (as `draining`), so the board, the flow panel and `loop brief` show it.
+  A swap that fails twice tells loopd as a build failure does, and stale `.upgrade-*` build dirs
+  are swept at the first upgrade check and whenever a prepared build is dropped.
 
 ## Not done
 

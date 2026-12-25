@@ -398,3 +398,70 @@ func TestMainResultIgnoresTheLoopDeploy(t *testing.T) {
 		t.Fatalf("only a deploy run: %q", res)
 	}
 }
+
+// A swap that fails twice tells loopd as a build failure does (#132).
+func TestUpgradeSwapFailsTwiceThenSaysSo(t *testing.T) {
+	u := newUpgradeRig(t)
+	u.loopdBuild.Set(u.after, "")
+	u.r.Revision = u.before
+	// loop-guard.prev a non-empty directory: the old loop-guard cannot move aside.
+	os.MkdirAll(filepath.Join(u.bin, "loop-guard.prev", "x"), 0o755)
+	u.r.Upgrade(u.ctx)
+	if _, ok := u.failed(); ok {
+		t.Fatal("told loopd after one failure")
+	}
+	u.r.Upgrade(u.ctx)
+	e, ok := u.failed()
+	if !ok || e.Data["what"] != "upgrade" || e.Data["step"] != "swap" || e.Data["revision"] != u.after {
+		t.Fatalf("second swap failure: %v %+v; log:\n%s", ok, e, u.logs.String())
+	}
+	if got := readFile(t, filepath.Join(u.bin, "loop-runner")); got != string(script("old")) || u.r.Draining() {
+		t.Fatalf("old build not kept: %q, draining %v", got, u.r.Draining())
+	}
+}
+
+// A build dir a crash left behind (.upgrade-*) is swept at the runner's first upgrade check (#132).
+func TestUpgradeSweepsStaleBuildDirs(t *testing.T) {
+	u := newUpgradeRig(t)
+	u.loopdBuild.Set(u.before, "")
+	u.r.Revision = u.before
+	stale := filepath.Join(u.bin, ".upgrade-123")
+	os.Mkdir(stale, 0o755)
+	writeBin(t, stale, "loop-runner", script("half"))
+	u.r.Upgrade(u.ctx)
+	if _, err := os.Stat(stale); !os.IsNotExist(err) {
+		t.Fatalf("stale build dir kept: %v", err)
+	}
+}
+
+// A runner holding its claims for an upgrade says so to loopd, which shows it as the runner's
+// state, and clears it once the hold ends (#132).
+func TestUpgradeHoldIsARunnerState(t *testing.T) {
+	u := newUpgradeRig(t)
+	u.loopdBuild.Set(u.after, "")
+	u.r.Revision = u.before
+	state := func() string {
+		t.Helper()
+		sts, err := u.st.RunnerStates(u.ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, s := range sts {
+			if s.Name == "devbox" {
+				return s.State
+			}
+		}
+		return ""
+	}
+	u.r.runMu.RLock()
+	u.r.Upgrade(u.ctx)
+	u.r.runMu.RUnlock()
+	if got := state(); got != RunnerUpgrading {
+		t.Fatalf("held: state %q", got)
+	}
+	u.loopdBuild.Set(u.before, "")
+	u.r.Upgrade(u.ctx)
+	if got := state(); got != "" {
+		t.Fatalf("hold dropped: state %q", got)
+	}
+}

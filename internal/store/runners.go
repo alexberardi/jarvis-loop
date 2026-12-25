@@ -15,6 +15,10 @@ import (
 // restart (docs/decisions/2026-10-18-runner-reload-drain.md).
 const RunnerDraining = "draining"
 
+// RunnerUpgrading is a runner that holds its claims until its live runs end, to swap in a new
+// build and then drain (runner.Upgrade).
+const RunnerUpgrading = "upgrading"
+
 // RunnerState is a runner that said it is in a state other than working.
 type RunnerState struct {
 	Name  string
@@ -22,11 +26,12 @@ type RunnerState struct {
 	Since time.Time
 }
 
-// SetRunnerState records what runnerName says it is doing: RunnerDraining, or "" (working). Its
+// SetRunnerState records what runnerName says it is doing: RunnerDraining, RunnerUpgrading, or
+// "" (working). Its
 // next claim clears it too, so a runner that restarted is no longer shown draining.
 func (s *Store) SetRunnerState(ctx context.Context, runnerName, state string) error {
-	if state != "" && state != RunnerDraining {
-		return &pipeline.Error{Code: pipeline.CodeInvalidField, Message: "state must be \"draining\" or \"\", got " + strconv.Quote(state)}
+	if state != "" && state != RunnerDraining && state != RunnerUpgrading {
+		return &pipeline.Error{Code: pipeline.CodeInvalidField, Message: "state must be \"draining\", \"upgrading\" or \"\", got " + strconv.Quote(state)}
 	}
 	return s.tx(ctx, func(tx *sql.Tx) error {
 		now := s.clock.Now().UnixNano()

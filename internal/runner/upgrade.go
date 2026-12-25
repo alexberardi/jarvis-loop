@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"maps"
 	"os"
 	"os/exec"
@@ -187,17 +188,7 @@ func (r *Runner) Upgrade(ctx context.Context) {
 		log.Info("upgrade: loopd runs a newer build; building it")
 		out, names, step, err := r.buildUpgrade(ctx, key, repo, rev)
 		if err != nil {
-			if st.Fails == nil {
-				st.Fails = map[string]int{}
-			}
-			st.Fails[rev]++
-			log.Warn("upgrade failed", "step", step, "attempt", st.Fails[rev], "err", err)
-			if st.Fails[rev] >= UpgradeFailsMax {
-				st.Notice = &UpgradeNotice{What: "upgrade", Step: step, Revision: rev}
-				if r.Client.LoopFailed(ctx, "upgrade", step, rev) == nil {
-					st.Notice = nil
-				}
-			}
+			r.upgradeFailed(ctx, &st, rev, step, err, log)
 			save()
 			return
 		}
@@ -205,6 +196,10 @@ func (r *Runner) Upgrade(ctx context.Context) {
 		log.Info("upgrade: built; claiming nothing new until the live runs end, then swapping")
 		// Claim nothing new: the live runs end within the run cap, then the swap and the restart.
 		r.upgradeHold.Store(true)
+		// The board and the brief show the hold, so the items it leaves waiting do not just look stuck.
+		if err := r.Client.SetState(ctx, RunnerUpgrading); err != nil {
+			log.Warn("upgrade: tell loopd the claims are held", "err", err)
+		}
 	}
 	// Swap only on an idle runner: live runs exec loop-guard and loop on every tool call. Holding
 	// runMu keeps new claims off (claimAndRunIn) until the drain stops them for good.
@@ -224,11 +219,7 @@ func (r *Runner) Upgrade(ctx context.Context) {
 	names, step, err := r.swapUpgrade(p.out, p.names)
 	r.dropPrepared()
 	if err != nil {
-		if st.Fails == nil {
-			st.Fails = map[string]int{}
-		}
-		st.Fails[rev]++
-		log.Warn("upgrade failed", "step", step, "attempt", st.Fails[rev], "err", err)
+		r.upgradeFailed(ctx, &st, rev, step, err, log)
 		save()
 		return
 	}
@@ -262,13 +253,36 @@ type preparedUpgrade struct {
 	names    []string
 }
 
-// dropPrepared removes a prepared build (one swapped, or loopd moved on) and lets claims go on.
-func (r *Runner) dropPrepared() {
-	if r.prepared != nil {
-		os.RemoveAll(r.prepared.out)
-		r.prepared = nil
+// upgradeFailed counts a failed upgrade to rev at step; at UpgradeFailsMax it tells loopd (or
+// keeps the notice for the next pass when loopd cannot be told now).
+func (r *Runner) upgradeFailed(ctx context.Context, st *UpgradeState, rev, step string, err error, log *slog.Logger) {
+	if st.Fails == nil {
+		st.Fails = map[string]int{}
 	}
-	r.upgradeHold.Store(false)
+	st.Fails[rev]++
+	log.Warn("upgrade failed", "step", step, "attempt", st.Fails[rev], "err", err)
+	if st.Fails[rev] >= UpgradeFailsMax {
+		st.Notice = &UpgradeNotice{What: "upgrade", Step: step, Revision: rev}
+		if r.Client.LoopFailed(ctx, "upgrade", step, rev) == nil {
+			st.Notice = nil
+		}
+	}
+}
+
+// dropPrepared removes a prepared build (one swapped, or loopd moved on), and any build dir a
+// crashed runner left (.upgrade-*), and lets claims go on. Upgrade's first pass calls it, so a
+// restart sweeps them too.
+func (r *Runner) dropPrepared() {
+	r.prepared = nil
+	stale, _ := filepath.Glob(filepath.Join(r.BinDir, ".upgrade-*"))
+	for _, d := range stale {
+		os.RemoveAll(d)
+	}
+	if r.upgradeHold.Swap(false) {
+		if err := r.Client.SetState(context.Background(), ""); err != nil {
+			r.Log.Warn("upgrade: tell loopd the claims go on", "err", err)
+		}
+	}
 }
 
 // upgradeTo builds rev, smoke-tests it and swaps it in for the shipped binaries next to

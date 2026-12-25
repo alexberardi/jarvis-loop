@@ -23,6 +23,7 @@ const (
 	InfraVerifyConfig = "verify_config" // a runner.json verify step failed before testing the change
 	InfraCap          = "cap"           // the memory cap killed the run again after its retry
 	InfraStaleHead    = "stale_head"    // the review was of a head the PR had left
+	InfraLockWait     = "lock_wait"     // runs keep going over their cap waiting for a shared lock (MaxLockRequeues)
 )
 
 var infraFailures = []struct {
@@ -87,6 +88,7 @@ var infraStep = map[string]string{
 	InfraVerifyConfig: "fix the verify step in the runner's runner.json (its command or the paths it needs)",
 	InfraCap:          "raise the runner's memory cap for the repo in runner.json, or move the item to a bigger runner",
 	InfraStaleHead:    "nothing, usually: the PR moved while it was reviewed; drop this to send the item back",
+	InfraLockWait:     "find what holds the runner's verify lock so long (a hung verify or build) on that box, or give it fewer slots",
 }
 
 // InfraQuestion is the infra item's question: what the operator does, by hand or as code.
