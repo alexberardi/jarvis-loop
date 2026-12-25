@@ -125,7 +125,10 @@ func simple(raw string, sc script) bool {
 				return false
 			}
 		}
-		argv := stripWrappers(w)
+		argv, chdir, bad := unwrap(w)
+		if bad != "" || chdir {
+			return false
+		}
 		prefix := w[:len(w)-len(argv)]
 		if slices.Contains(prefix, "exec") {
 			return false
