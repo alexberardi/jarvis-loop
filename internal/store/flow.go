@@ -134,13 +134,16 @@ type FlowBounceText struct {
 // unknown, a runner that predates it); CapacityMinutes is slots × the window for a runner seen
 // in it, and IdleMinutes what of that was not busy (nil when Slots is unknown).
 type FlowRunner struct {
-	Runner          string    `json:"runner"`
-	Slots           int       `json:"slots"`
-	LastSeen        time.Time `json:"last_seen"`
-	Runs            int       `json:"runs"`
-	BusyMinutes     float64   `json:"busy_minutes"`
-	CapacityMinutes float64   `json:"capacity_minutes"`
-	IdleMinutes     *float64  `json:"idle_minutes"`
+	Runner   string    `json:"runner"`
+	Slots    int       `json:"slots"`
+	LastSeen time.Time `json:"last_seen"`
+	// State is what the runner says it is doing besides working (store.RunnerDraining,
+	// RunnerUpgrading; "" working).
+	State           string   `json:"state,omitempty"`
+	Runs            int      `json:"runs"`
+	BusyMinutes     float64  `json:"busy_minutes"`
+	CapacityMinutes float64  `json:"capacity_minutes"`
+	IdleMinutes     *float64 `json:"idle_minutes"`
 }
 
 // FlowKilled is the killed runs for one reason.
@@ -409,16 +412,16 @@ func (f *Flow) runs(tx *sql.Tx, since, until int64) error {
 	}
 	f.LostMinutes = round1(f.LostMinutes)
 
-	seen, err := tx.Query(`SELECT name, slots, last_seen FROM runners`)
+	seen, err := tx.Query(`SELECT name, slots, last_seen, state FROM runners`)
 	if err != nil {
 		return err
 	}
 	defer seen.Close()
 	for seen.Next() {
-		var name string
+		var name, state string
 		var slots int
 		var last int64
-		if err := seen.Scan(&name, &slots, &last); err != nil {
+		if err := seen.Scan(&name, &slots, &last, &state); err != nil {
 			return err
 		}
 		r := busy[name]
@@ -429,7 +432,7 @@ func (f *Flow) runs(tx *sql.Tx, since, until int64) error {
 			r = &FlowRunner{Runner: name}
 			busy[name] = r
 		}
-		r.Slots, r.LastSeen = slots, fromNanos(last)
+		r.Slots, r.LastSeen, r.State = slots, fromNanos(last), state
 	}
 	if err := seen.Err(); err != nil {
 		return err
