@@ -394,6 +394,9 @@ type Brief struct {
 	Item  pipeline.Item  `json:"item"`
 }
 
+// SkippedHeader is on a claim's 204: why each waiting item in its stages was left (store.ClaimWhy).
+const SkippedHeader = "Loop-Skipped"
+
 func (s *server) claim(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Runner       string   `json:"runner"`
@@ -481,12 +484,15 @@ func (s *server) claim(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	c, err := s.st.Claim(r.Context(), p.Name, pipeline.ClaimRequest{Runner: p.Name, Agent: body.Agent, Capabilities: caps, OnlyResources: only, PollSeconds: body.PollSeconds, RunnerStages: runnerStages, Stages: stages, Kinds: body.Kinds, RunnerKinds: body.RunnerKinds, Builders: body.Builders, Slots: body.Slots, Repos: body.Repos})
+	c, why, err := s.st.ClaimWhy(r.Context(), p.Name, pipeline.ClaimRequest{Runner: p.Name, Agent: body.Agent, Capabilities: caps, OnlyResources: only, PollSeconds: body.PollSeconds, RunnerStages: runnerStages, Stages: stages, Kinds: body.Kinds, RunnerKinds: body.RunnerKinds, Builders: body.Builders, Slots: body.Slots, Repos: body.Repos})
 	if err != nil {
 		s.fail(w, err)
 		return
 	}
 	if c == nil {
+		if why != "" {
+			w.Header().Set(SkippedHeader, why) // a 204 has no body: why the waiting items were left (#172)
+		}
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}

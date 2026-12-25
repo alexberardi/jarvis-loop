@@ -1,0 +1,32 @@
+{
+  "name": "qwen-build-claimed-while-qwen-item-reviews",
+  "about": "#172: a review run of a qwen-built item is a claude run, so it does not fill the qwen limit (1). Item a (builder qwen) builds with qwen, and its review hangs with a live lease that carries builder qwen. Item b, routed to qwen (builder qwen), is claimed by the qwen runner on its next poll and builds with qwen; before the fix it sat in build unclaimed (limit qwen:1).",
+  "qwen": true,
+  "stages": ["build", "review"],
+  "slots": 2,
+  "steps": [
+    {"do": "add", "item": "a", "title": "Fix the digest wording"},
+    {"do": "triage", "item": "a"},
+    {"do": "builder", "item": "a", "builder": "qwen"},
+    {"do": "script", "item": "a", "for": "review", "play": "hang"},
+    {"do": "runner", "claims": "a"},
+    {"do": "wait", "stage": {"a": "review"}, "leased": {"a": false}},
+    {"do": "runner", "claims": "a"},
+    {"do": "agent_running", "item": "a"},
+    {"do": "add", "item": "b", "title": "Tidy the digest footer"},
+    {"do": "triage", "item": "b"},
+    {"do": "builder", "item": "b", "builder": "qwen"},
+    {"do": "runner", "claims": "b"},
+    {"do": "wait", "stage": {"b": "review"}, "leased": {"b": false}},
+    {"do": "expect", "stage": {"a": "review"}, "leased": {"a": true}}
+  ],
+  "expect": {
+    "events": [
+      {"item": "a", "kind": "advanced", "outcome": "pr_opened", "actor": "runner", "data": {"builder": "^qwen$"}, "count": 1},
+      {"item": "b", "kind": "advanced", "outcome": "pr_opened", "actor": "runner", "data": {"builder": "^qwen$"}, "count": 1}
+    ],
+    "run_files": [
+      {"item": "b", "stage": "build", "run": 1, "file": "argv.json", "text": "^\\[\"run\","}
+    ]
+  }
+}

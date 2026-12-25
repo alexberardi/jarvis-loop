@@ -105,6 +105,8 @@ type Runner struct {
 	drainC   chan struct{} // closed by Drain
 	draining atomic.Bool
 	waits    waitSet // what Run waits on, for the drain's log
+	// skipped is the last why loopd left the waiting items, per lane's stages (logSkipped).
+	skipped sync.Map
 
 	// prepared is a new build waiting to be swapped in (Upgrade; its goroutine only), and
 	// upgradeHold keeps claims off meanwhile, so the live runs end and the runner goes idle.
@@ -332,8 +334,11 @@ func (r *Runner) claimAndRunIn(claimCtx, ctx context.Context, stages []string) (
 		return false, nil
 	}
 	agent := cfg.Name + "-" + randHex(4)
-	cl, err := r.Client.ClaimRepos(claimCtx, agent, cfg, stages, repos)
+	cl, why, err := r.Client.ClaimRepos(claimCtx, agent, cfg, stages, repos)
 	if err != nil || cl == nil {
+		if err == nil {
+			r.logSkipped(stages, why)
+		}
 		return false, err
 	}
 	defer r.waits.add(fmt.Sprintf("#%d %s", cl.Item.ID, cl.Stage), r.Clock.Now())()
@@ -355,6 +360,19 @@ func (r *Runner) claimAndRunIn(claimCtx, ctx context.Context, stages []string) (
 	}
 	r.work(ctx, cl, agent)
 	return true, nil
+}
+
+// logSkipped logs why loopd left the waiting items in a lane's stages (#172), once per change, not
+// every poll.
+func (r *Runner) logSkipped(stages []string, why string) {
+	lane := strings.Join(stages, ",")
+	if prev, _ := r.skipped.Swap(lane, why); prev == why || prev == nil && why == "" {
+		return
+	}
+	if why == "" {
+		why = "nothing waits"
+	}
+	r.Log.Info("claim: nothing claimed", "stages", lane, "skipped", why)
 }
 
 var slugRe = regexp.MustCompile(`[^a-z0-9]+`)

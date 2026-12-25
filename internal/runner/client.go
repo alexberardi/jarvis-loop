@@ -85,10 +85,21 @@ func (c *Client) AddItem(ctx context.Context, n NewItem) (int64, error) {
 }
 
 func (c *Client) do(ctx context.Context, method, path, contentType string, body io.Reader, out any) (int, error) {
+	st, _, err := c.doHeader(ctx, method, path, contentType, body, out)
+	return st, err
+}
+
+// doHeader is do, with the answer's header.
+func (c *Client) doHeader(ctx context.Context, method, path, contentType string, body io.Reader, out any) (int, http.Header, error) {
 	resp, err := c.send(ctx, method, path, contentType, body)
 	if err != nil {
-		return 0, err
+		return 0, nil, err
 	}
+	st, err := c.read(resp, method, path, out)
+	return st, resp.Header, err
+}
+
+func (c *Client) read(resp *http.Response, method, path string, out any) (int, error) {
 	defer resp.Body.Close()
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
 	if err != nil {
@@ -126,7 +137,8 @@ func (c *Client) json(ctx context.Context, method, path string, in, out any) (in
 // are not item stages: they ask for plan or orchestrate turns too (kinds), and alone, for those
 // only.
 func (c *Client) Claim(ctx context.Context, agent string, caps, stages []string) (*Claim, error) {
-	return c.claim(ctx, agent, caps, nil, stages, 0, nil, nil, 0, nil)
+	cl, _, err := c.claim(ctx, agent, caps, nil, stages, 0, nil, nil, 0, nil)
+	return cl, err
 }
 
 // ClaimFor is the runner's claim in stages under cfg, the config of this claim (a reload
@@ -140,11 +152,13 @@ func (c *Client) Claim(ctx context.Context, agent string, caps, stages []string)
 // A runner with qwen (cfg.Qwen) claiming builds says it can build with it too
 // (pipeline.BuilderQwen): a paced claim may route a build there.
 func (c *Client) ClaimFor(ctx context.Context, agent string, cfg *Config, stages []string) (*Claim, error) {
-	return c.ClaimRepos(ctx, agent, cfg, stages, cfg.RepoNames())
+	cl, _, err := c.ClaimRepos(ctx, agent, cfg, stages, cfg.RepoNames())
+	return cl, err
 }
 
-// ClaimRepos is ClaimFor naming only repos (the runner's claimRepos).
-func (c *Client) ClaimRepos(ctx context.Context, agent string, cfg *Config, stages, repos []string) (*Claim, error) {
+// ClaimRepos is ClaimFor naming only repos (the runner's claimRepos). With no claim it says
+// why loopd left the waiting items in stages (skippedHeader; "": none waits, or an older loopd).
+func (c *Client) ClaimRepos(ctx context.Context, agent string, cfg *Config, stages, repos []string) (*Claim, string, error) {
 	var builders []string
 	if cfg.Qwen != nil && (len(stages) == 0 || slices.Contains(stages, StageBuild)) {
 		builders = []string{pipeline.BuilderQwen}
@@ -152,7 +166,10 @@ func (c *Client) ClaimRepos(ctx context.Context, agent string, cfg *Config, stag
 	return c.claim(ctx, agent, cfg.Capabilities, cfg.OnlyResources, stages, cfg.PollSeconds, cfg.Stages, builders, cfg.Slots, repos)
 }
 
-func (c *Client) claim(ctx context.Context, agent string, caps, only, stages []string, pollSeconds int, cfgStages, builders []string, slots int, repos []string) (*Claim, error) {
+// skippedHeader is api.SkippedHeader: on a claim's 204, why loopd left the waiting items.
+const skippedHeader = "Loop-Skipped"
+
+func (c *Client) claim(ctx context.Context, agent string, caps, only, stages []string, pollSeconds int, cfgStages, builders []string, slots int, repos []string) (*Claim, string, error) {
 	body := map[string]any{"agent": agent, "capabilities": caps, "stages": stages}
 	if len(repos) > 0 {
 		body["repos"] = repos
@@ -185,15 +202,19 @@ func (c *Client) claim(ctx context.Context, agent string, caps, only, stages []s
 	if items, kinds := claimKinds(stages); len(kinds) > 0 && !slices.Equal(kinds, []string{pipeline.WorkItem}) {
 		body["stages"], body["kinds"] = items, kinds
 	}
-	var cl Claim
-	st, err := c.json(ctx, "POST", "/claim", body, &cl)
+	b, err := json.Marshal(body)
 	if err != nil {
-		return nil, err
+		return nil, "", err
+	}
+	var cl Claim
+	st, h, err := c.doHeader(ctx, "POST", "/claim", "application/json", bytes.NewReader(b), &cl)
+	if err != nil {
+		return nil, "", err
 	}
 	if st == http.StatusNoContent {
-		return nil, nil
+		return nil, h.Get(skippedHeader), nil
 	}
-	return &cl, nil
+	return &cl, "", nil
 }
 
 var turnKinds = map[string]string{StagePlan: pipeline.WorkPlan, StageOrchestrate: pipeline.WorkOrchestrate, StageRegression: pipeline.WorkRegression}
