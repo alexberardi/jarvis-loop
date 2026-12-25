@@ -39,7 +39,7 @@ func RunScenario(sc *Scenario, dir string, bin Binaries) Result {
 	}
 	s, err := StartStack(Options{Dir: filepath.Join(dir, "stack"), Bin: bin, Log: logw, Stages: sc.Stages, Slots: sc.Slots, ExtraRepo: sc.ExtraRepo,
 		Capabilities: sc.Capabilities, Qwen: sc.Qwen, PipelineVerify: sc.PipelineVerify, SlowPrepare: sc.SlowPrepare, GoBroken: sc.GoBroken, SandboxBroken: sc.SandboxBroken,
-		MaestroHome: sc.MaestroHome, PythonBroken: sc.PythonBroken, NodeBroken: sc.NodeBroken, SetupBroken: sc.SetupBroken, NoOrchestratorApp: sc.NoOrchestratorApp, MemoryMax: sc.MemoryMax})
+		MaestroHome: sc.MaestroHome, PythonBroken: sc.PythonBroken, NodeBroken: sc.NodeBroken, AndroidBroken: sc.AndroidBroken, SetupBroken: sc.SetupBroken, NoOrchestratorApp: sc.NoOrchestratorApp, MemoryMax: sc.MemoryMax})
 	if err != nil {
 		res.Failures = []string{"starting the stack: " + err.Error()}
 		res.Seconds = time.Since(start).Seconds()

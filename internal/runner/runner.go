@@ -80,8 +80,12 @@ type Runner struct {
 	// NodeProbe says why a mise node spec's npm cannot run ("" when it can); nil runs
 	// `mise exec <spec> -- npm --version` (toolchain.go).
 	NodeProbe func(ctx context.Context, spec string) string
-	pyMu      sync.Mutex
-	pyh       map[string]*goHealth // per python path and node spec
+	// AndroidProbe says why the runner cannot build an Android app ("" when it can); nil checks
+	// the SDK's NDK and build-tools and runs `java -version` (toolchain.go).
+	AndroidProbe func(ctx context.Context) string
+	androidh     goHealth
+	pyMu         sync.Mutex
+	pyh          map[string]*goHealth // per python path and node spec
 
 	fenceOnce sync.Once
 	fenceErr  error
@@ -333,8 +337,12 @@ func (r *Runner) claimAndRunIn(claimCtx, ctx context.Context, stages []string) (
 	if len(stages) == 0 {
 		return false, nil
 	}
+	claimCfg := r.claimConfig(claimCtx, cfg)
+	if claimCfg == nil {
+		return false, nil
+	}
 	agent := cfg.Name + "-" + randHex(4)
-	cl, why, err := r.Client.ClaimRepos(claimCtx, agent, cfg, stages, repos)
+	cl, why, err := r.Client.ClaimRepos(claimCtx, agent, claimCfg, stages, repos)
 	if err != nil || cl == nil {
 		if err == nil {
 			r.logSkipped(stages, why)

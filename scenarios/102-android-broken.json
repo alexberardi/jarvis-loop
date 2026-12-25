@@ -1,0 +1,22 @@
+{
+  "name": "android-broken",
+  "about": "A runner that offers the emulator but cannot build the Android app (#175: the mbp's SDK had no NDK or build-tools, so each Android build, review and QA it took failed). Its Android probe fails, so it claims without the emulator: the emulator item waits untouched for another runner (no failure, no needs_you), while an item needing nothing is claimed as usual. An hour later it probes again and still leaves the emulator item.",
+  "capabilities": ["emulator"],
+  "stages": ["build"],
+  "android_broken": true,
+  "steps": [
+    {"do": "add", "item": "a", "title": "the four Maestro flows"},
+    {"do": "triage", "item": "a", "resources": "emulator"},
+    {"do": "runner", "claims": "none"},
+    {"do": "add", "item": "b", "title": "Chime volume"},
+    {"do": "triage", "item": "b"},
+    {"do": "runner", "claims": "b"},
+    {"do": "runner_idle"},
+    {"do": "clock", "advance": "61m"},
+    {"do": "runner", "claims": "none"}
+  ],
+  "expect": {
+    "stage": {"a": "build", "b": "review"},
+    "no_events": [{"item": "a", "kind": "claimed", "actor": "runner"}, {"item": "a", "kind": "failed"}]
+  }
+}

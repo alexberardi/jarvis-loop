@@ -124,6 +124,8 @@ type Options struct {
 	// NodeBroken gives the demo repo an npm setup under a mise node whose npm probe fails (#90):
 	// the runner claims none of its work.
 	NodeBroken bool
+	// AndroidBroken makes the runner's Android probe fail (#175): it claims without the emulator.
+	AndroidBroken bool
 	// SetupBroken gives the demo repo a setup that fails with npm not found (#69).
 	SetupBroken bool
 	// MemoryMax is the runner's memory_max (Scenario.MemoryMax).
@@ -501,6 +503,11 @@ func StartStack(opts Options) (st *Stack, err error) {
 	}
 	if opts.PythonBroken {
 		s.Runner.PythonProbe = func(context.Context, string) string { return "ModuleNotFoundError: No module named 'venv'" }
+	}
+	// No host SDK check in the sandbox: the Android toolchain works unless the scenario says not.
+	s.Runner.AndroidProbe = func(context.Context) string { return "" }
+	if opts.AndroidBroken {
+		s.Runner.AndroidProbe = func(context.Context) string { return "no ndk in /Users/x/Library/Android/sdk" }
 	}
 	if opts.NodeBroken {
 		s.Runner.NodeProbe = func(context.Context, string) string {
