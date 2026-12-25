@@ -43,7 +43,7 @@ func cappedBounce(it Item, f fields) (string, error) {
 }
 
 // applyReviewerFix checks a review's back_to_review for its own fix: of the head under review,
-// from review only. The fixer becomes the new head's builder, so it can never approve its own fix
+// from review only, never on a held item; a needs_qa the review set carries to the item. The fixer becomes the new head's builder, so it can never approve its own fix
 // (reviewApproves, claim): another agent checks the delta.
 func applyReviewerFix(it *Item, a Advance, from Stage) error {
 	if from != Review {
@@ -55,6 +55,16 @@ func applyReviewerFix(it *Item, a Advance, from Stage) error {
 	if a.Agent == "" {
 		return errf(CodeMissingField, "agent is required for a reviewer's fix")
 	}
+	// A held item merges on a review of its whole head (independent review or the user), never on
+	// a check of a review's fix alone: its review bounces instead.
+	if it.Risk == RiskHold {
+		return errf(CodeInvalidField, "the item is on the hold list (%s): a review never fixes it itself", it.HoldReason)
+	}
+	qa, err := fields(a.Fields).needsQA()
+	if err != nil {
+		return err
+	}
+	it.NeedsQA = it.NeedsQA || qa
 	it.BuilderAgent = a.Agent
 	return nil
 }

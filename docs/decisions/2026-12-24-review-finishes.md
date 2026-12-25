@@ -21,9 +21,17 @@ PR title, a doc line), and each cost a build run, another review and another CI 
    - The next review is another agent. Its brief says the head is the previous review's own fix,
      and `.loop/context/reviewer-fix.md` has that delta (`git diff fixed_from..head`) and its
      notes: it approves if the delta does what the notes say and nothing else, or bounces. It may
-     not return `fixed` (no fix of a fix). For a held item, that review is the independent review
-     as before (the whole diff, no builder text), so its approval still merges only a head an
-     agent other than its author judged.
+     not return `fixed` (no fix of a fix).
+   - **Never on a held item.** A held item merges only on a review of its whole head (the
+     independent review or the user), so its review never fixes it: the runner refuses `fixed`
+     when the item is on the hold list or the review is independent (back to the agent, which
+     bounces as before), and loopd refuses a `reviewer_fix` on a held item. An independent review
+     never gets the delta-only brief.
+   - `fixed` carries `ask_steps`, `needs_qa` and `new_files`. A step not done and not filed turns
+     it into a bounce before anything is pushed, as for an approval; `needs_qa` carries to the
+     item; `needs_review` refuses the fix (the agent approves with it instead). The runner stages
+     only changes to tracked files plus the files `new_files` names, and refuses the fix when any
+     other untracked file is there. A refused push puts the mirror's branch back.
    "Small" is defined for the agent in `skills/review/SKILL.md`: a missing test for code already
    right, wording, a one-line fix not in doubt; no new behaviour.
 2. **Bounce cap.** Once an item was sent back `BounceCap` (2) times, a review's bounce must carry
@@ -32,10 +40,11 @@ PR title, a doc line), and each cost a build run, another review and another CI 
    first. The item goes to needs-you with "Review asks (<kind>): <question>" instead of the notes.
    Bounces the runner makes itself (ask steps not filed, a blocking Gemini opinion) get a runner
    question of kind `scope`. The night shift does not auto-rebuild such a question. Qwen builds'
-   bounces are qwen's (never counted), so they are not capped.
+   bounces are qwen's (never counted), so neither loopd nor the runner caps them.
 3. **Red CI goes straight to the failing test.** Land already attached `ci-failure.log` with the
    failing tests. A build after that now also gets, in its brief, the log's "Failing tests:" line
-   and the first failure's first 20 lines (`CIFirstFailure`), so it starts there.
+   and the first failure's first 20 lines (`CIFirstFailure`, each clipped to 300 characters, in a
+   fence longer than any in the log), so it starts there.
 
 ## Not done
 
@@ -48,7 +57,10 @@ PR title, a doc line), and each cost a build run, another review and another CI 
 
 ## Tests
 
-`TestBounceCap`, `TestReviewerFix` (pipeline), `TestCheckReviewCap`, `TestCheckReviewerFix`,
-`TestReviewerFixFrom`, `TestCapBounce`, `TestCIFirstFailure`, `TestValidateReview` (runner), the
-night-shift row "bounce cap question"; scenarios `115-review-fixes-and-approves` (fix, push,
-delta check, land, one build run) and `116-third-bounce-asks` (needs-you with the question).
+`TestBounceCap`, `TestReviewerFix`, `TestReviewerFixRefusedOnHeld` (pipeline), `TestCheckReviewCap`,
+`TestCheckReviewerFix` (renames, type changes), `TestStageReviewFix` (stray files, moved head),
+`TestCommitAndPushReviewFix` (refused push restores the mirror), `TestReviewerFixFrom`,
+`TestCapBounce`, `TestCIFirstFailure`, `TestCIFirstFailureClipsLines`, `TestBriefCIFirstFence`,
+`TestReviewBriefCapAndFix`, `TestValidateReview` (runner), the night-shift row "bounce cap
+question"; scenarios `115-review-fixes-and-approves` (fix, push, delta check, land, one build run),
+`116-third-bounce-asks` (needs-you with the question) and `117-held-review-never-fixes`.

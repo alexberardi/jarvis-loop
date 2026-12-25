@@ -326,3 +326,13 @@ func TestCIFirstFailure(t *testing.T) {
 		t.Fatalf("no failure line: %q", got)
 	}
 }
+
+func TestCIFirstFailureClipsLines(t *testing.T) {
+	long := strings.Repeat("x", 1000)
+	got := CIFirstFailure("Failing tests: " + long + "\n--- FAIL: TestX (0.00s)\n    " + long + "\n")
+	for _, l := range strings.Split(got, "\n") {
+		if len([]rune(l)) > ciFirstLineMax+1 {
+			t.Fatalf("a %d-character line", len([]rune(l)))
+		}
+	}
+}

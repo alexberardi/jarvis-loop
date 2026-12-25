@@ -29,6 +29,8 @@ type Item struct {
 	HeadSHA     string   `json:"head_sha"`
 	MergeSHA    string   `json:"merge_sha,omitempty"`
 	Summary     string   `json:"summary"`
+	// BuiltBy is who built the PR's head (pipeline.BuilderQwen: a qwen build, whose bounces never count).
+	BuiltBy string `json:"built_by,omitempty"`
 	// Source is who filed it (finding: the loop itself, as a red main's P1).
 	Source string `json:"source"`
 	// Approval is the user's approval of a held merge, for the head they saw (land reads it).
@@ -260,9 +262,11 @@ func StaticBrief(stage string) string {
 		b.WriteString("\n```\n\n```json\n")
 		b.WriteString(`{"outcome": "fixed", "summary": "one line: what you changed (the commit subject)",
  "review": "markdown for the PR comment: verdict, what you checked, what you fixed and how you tested it",
- "not_verified": ["…"], "evidence": [{"file": "evidence/check.log", "label": "the touched tests after the fix"}]}`)
+ "new_files": ["internal/x/y_test.go"], "not_verified": ["…"], "needs_qa": false,
+ "evidence": [{"file": "evidence/check.log", "label": "the touched tests after the fix"}],
+ "ask_steps": [{"step": "1. the ask's first step", "status": "done"}]}`)
 		b.WriteString("\n```\n\n```json\n{\"outcome\": \"wait\", \"on\": [472], \"prs\": [\"owner/name#444\"], \"reason\": \"one line: what must be done first, and why\"}\n```\n\n")
-		b.WriteString("`fixed` is for a PR you would approve but for small, mechanical points (see \"Fix it yourself\"): edit the files in your worktree (never commit), run the tests you touched, and the runner commits and pushes your edit; another review then checks only your change before land. A bounce past the cap adds `question` and `decision_kind` (the brief says when). ")
+		b.WriteString("`fixed` is for a PR you would approve but for small, mechanical points (see \"Fix it yourself\"): edit the files in your worktree (never commit), run the tests you touched, list each file you add in `new_files`, and the runner commits and pushes your edit; another review then checks only your change before land. Never on a held item, and never with `needs_review`. A bounce past the cap adds `question` and `decision_kind` (the brief says when). ")
 		b.WriteString("The runner posts `review` on the PR as a comment (never a GitHub approval), with the commit you reviewed, uploads `.loop/evidence/`, and reports the outcome for the head commit named below; `head_sha`, if you give it, must be that commit. `needs_review: true` on an approval holds the merge for the user (see \"Content the hold list cannot see\"). `needs_qa: true` on an approval means only the user can check the change once merged (on their phone or hardware): the item then waits in qa after it lands instead of going to done. `ask_steps` lists each step of the item's ask, judged against the diff: `done`, `not_done` or `out_of_scope`, with a `reason` for any step not done; `follow_up` is the loop item filed for a step not done (it must be an open item filed after this one, `loop add --after`). An approval with a step `not_done` and no such follow-up is a bounce: the runner turns it into one. `wait` (see below) parks the item when the PR cannot pass review until other work is done. No other fields.\n\n" + waitNote)
 	case StageQA:
 		b.WriteString("Write `.loop/result.json` as your last step, exactly one of:\n\n```json\n")
@@ -354,14 +358,18 @@ func Brief(stage string, it Item, r RunInfo) string {
 			fmt.Fprintf(&b, "- On the hold list: %s (the user approves the merge after you)\n", it.HoldReason)
 		}
 		switch {
-		case r.ReviewerFix != "":
+		case r.ReviewerFix != "" && !r.Independent:
 			fmt.Fprintf(&b, "- **This head is the previous review's own fix** on top of `%s`: that review judged the rest of the PR right and changed only what `%s` shows. "+
 				"Check that delta: approve if it does what its notes say, nothing else, and the tests it touches pass; bounce otherwise. Do not return `%s`: a fix is never fixed by the next review.\n",
 				short7(r.ReviewerFixFrom), r.ReviewerFix, OutcomeFixed)
-		case it.BounceCount >= pipeline.BounceCap:
-			fmt.Fprintf(&b, "- **Bounce cap: sent back %d time(s) already.** No generic bounce now. If what is left is small and mechanical (see \"Fix it yourself\"), make the change and return `%s`. "+
+		case it.BounceCount >= pipeline.BounceCap && it.BuiltBy != pipeline.BuilderQwen:
+			fix := fmt.Sprintf("If what is left is small and mechanical (see \"Fix it yourself\"), make the change and return `%s`. ", OutcomeFixed)
+			if it.Risk == pipeline.RiskHold || r.Independent {
+				fix = "The item is on the hold list, so you do not fix it yourself. "
+			}
+			fmt.Fprintf(&b, "- **Bounce cap: sent back %d time(s) already.** No generic bounce now. %s"+
 				"If it is a real design, scope or product problem, return `bounce` with `question` (one specific question the user can answer in a line, with your recommendation) and `decision_kind` (%s).\n",
-				it.BounceCount, OutcomeFixed, strings.Join(pipeline.DecisionKinds, ", "))
+				it.BounceCount, fix, strings.Join(pipeline.DecisionKinds, ", "))
 		case it.BounceCount > 0:
 			fmt.Fprintf(&b, "- Review bounced it %d time(s) before; check each earlier point was addressed.\n", it.BounceCount)
 		}
@@ -442,7 +450,11 @@ func Brief(stage string, it Item, r RunInfo) string {
 		fmt.Fprintf(&b, "- **CI failed; the runner fetched its log**: `%s` (%s): the failing tests, then the lines around each failure (or each job's tail), from GitHub Actions. You cannot open the CI run yourself, and the user cannot reproduce it for you. A test that passes locally but fails in CI is usually a race or a timing assumption that a slower machine exposes: look for the race in the code (in Go, `go test -race -count=20 -run <test>`), don't ask the user.\n",
 			r.CILog.Name, strings.Join(strings.Fields(r.CILog.Label), " "))
 		if r.CIFirst != "" {
-			fmt.Fprintf(&b, "  Start there:\n\n```\n%s\n```\n", r.CIFirst)
+			fence := "```"
+			for strings.Contains(r.CIFirst, fence) {
+				fence += "`" // a fence in the log never closes the brief's
+			}
+			fmt.Fprintf(&b, "  Start there:\n\n%s\n%s\n%s\n", fence, r.CIFirst, fence)
 		}
 	}
 	if r.Answers != "" {

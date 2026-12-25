@@ -71,6 +71,7 @@ func TestReviewerFix(t *testing.T) {
 		{"fix of another head", Review, fix(shaM), CodeSHAMismatch},
 		{"land never fixes", Land, fix(sha1), CodeWrongStage},
 		{"fix with no agent", Review, func() Advance { a := fix(sha1); a.Agent = ""; return a }(), CodeMissingField},
+		{"fix with needs_qa", Review, func() Advance { a := fix(sha1); a.Fields["needs_qa"] = "true"; return a }(), ""},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -82,6 +83,9 @@ func TestReviewerFix(t *testing.T) {
 				return
 			}
 			got := tr.Item
+			if got.NeedsQA != (c.adv.Fields["needs_qa"] == "true") {
+				t.Fatalf("needs_qa %v", got.NeedsQA)
+			}
 			if got.Stage != Review || got.HeadSHA != sha2 || got.BuilderAgent != "reviewer-1" || got.BounceCount != 2 {
 				t.Fatalf("after the fix: stage %s head %s builder %q bounces %d", got.Stage, got.HeadSHA, got.BuilderAgent, got.BounceCount)
 			}
@@ -95,4 +99,17 @@ func TestReviewerFix(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A held item is never fixed by its review: it merges only on a review of its whole head.
+func TestReviewerFixRefusedOnHeld(t *testing.T) {
+	it := item(Review)
+	it.Risk, it.HoldReason = RiskHold, "auth: internal/api/auth.go"
+	_, err := ApplyAdvance(it, Advance{Outcome: BackToReview, Agent: "reviewer-1", HoldRules: DefaultHoldRules(), ChangedPaths: clean,
+		Fields: map[string]string{"notes": "n", "head_sha": sha2, FieldReviewerFix: "true", FieldFixedFrom: sha1}}, t0)
+	wantCode(t, err, CodeInvalidField)
+	// A head that moved outside the loop still goes back to review on a held item.
+	_, err = ApplyAdvance(it, Advance{Outcome: BackToReview, Agent: "reviewer-1", HoldRules: DefaultHoldRules(), ChangedPaths: clean,
+		Fields: map[string]string{"notes": "head moved", "head_sha": sha2}}, t0)
+	wantCode(t, err, "")
 }

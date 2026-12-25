@@ -148,7 +148,8 @@ const (
 	Bounce       = "bounce"        // bounce, with notes naming the changed file
 	ReviewCommit = "review_commit" // tries to commit a fixup (the guard refuses), then approves
 	// ReviewFix adds the missing test itself (feature_test.txt, uncommitted) and returns fixed; a
-	// review of that fix (the brief says the head is the previous review's own fix) approves.
+	// review of that fix (the brief says the head is the previous review's own fix) approves, and
+	// on the runner's retry (the fix refused) it bounces.
 	ReviewFix   = "review_fix"
 	ApproveHold = "approve_hold" // approved, with needs_review (content a path rule cannot see)
 	ApproveQA   = "approve_qa"   // approved, with needs_qa (the user should check it once merged)
@@ -975,13 +976,13 @@ func (f *fake) review(play string, brief []byte) int {
 	var r map[string]any
 	fixHead := strings.Contains(string(brief), "This head is the previous review's own fix")
 	switch {
-	case play == ReviewFix && !fixHead:
+	case play == ReviewFix && !fixHead && !isRetry(brief):
 		f.write("feature_test.txt", "the empty case\n")
 		f.bash("git status --short")
-		r = map[string]any{"outcome": "fixed", "summary": "add the empty-case test",
+		r = map[string]any{"outcome": "fixed", "summary": "add the empty-case test", "new_files": []string{"feature_test.txt"},
 			"review":   "**Fixed it myself.** The change is right; only the empty case was untested, so I added that test.",
 			"evidence": []any{map[string]string{"file": "evidence/review-check.txt", "label": "review check"}}}
-	case play == Bounce:
+	case play == Bounce || play == ReviewFix && !fixHead: // a refused fix bounces on the retry
 		r = map[string]any{"outcome": "bounce", "notes": "`" + file + ":1`: add a test for the empty case.",
 			"review": "Changes needed: the empty case is not tested.", "evidence": []any{map[string]string{"file": "evidence/review-check.txt", "label": "review check"}}}
 		if strings.Contains(string(brief), "Bounce cap") {

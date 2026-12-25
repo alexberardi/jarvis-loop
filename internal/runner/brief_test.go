@@ -260,3 +260,46 @@ func TestBriefMacEmulatorSIGILL(t *testing.T) {
 		}
 	}
 }
+
+// A fence in the CI log never closes the brief's own.
+func TestBriefCIFirstFence(t *testing.T) {
+	b := BuildBrief(Item{ID: 1, Title: "t"}, RunInfo{Slug: "a/b", Base: "main", Branch: "loop/1-t",
+		CILog: &TriageFile{Name: ".loop/triage/3-ci-failure.log", Label: "CI failure"}, CIFirst: "--- FAIL: TestX\n```\nprinted a fence\n````"})
+	if !strings.Contains(b, "`````\n--- FAIL: TestX\n```\nprinted a fence\n````\n`````\n") {
+		t.Fatalf("fence:\n%s", b)
+	}
+}
+
+// The review brief's cap and fix lines: a held item is never told to fix, a qwen build is never
+// capped, and an independent review never checks only a fix.
+func TestReviewBriefCapAndFix(t *testing.T) {
+	ri := RunInfo{Slug: "a/b", Base: "main", Branch: "loop/1-t", PR: 3, HeadSHA: strings.Repeat("a", 40)}
+	cases := []struct {
+		name      string
+		it        Item
+		r         RunInfo
+		want, not string
+	}{
+		{"cap", Item{ID: 1, BounceCount: 2}, ri, "make the change and return `fixed`", ""},
+		{"cap on a held item", Item{ID: 1, BounceCount: 2, Risk: "hold"}, ri, "you do not fix it yourself", "make the change and return"},
+		{"qwen build", Item{ID: 1, BounceCount: 2, BuiltBy: "qwen"}, ri, "", "Bounce cap"},
+		{"delta check", Item{ID: 1}, func() RunInfo {
+			r := ri
+			r.ReviewerFix, r.ReviewerFixFrom = ReviewerFixFile, strings.Repeat("b", 40)
+			return r
+		}(), "This head is the previous review", ""},
+		{"independent never a delta check", Item{ID: 1, Risk: "hold"}, func() RunInfo {
+			r := ri
+			r.ReviewerFix, r.ReviewerFixFrom, r.Independent = ReviewerFixFile, strings.Repeat("b", 40), true
+			return r
+		}(), "Independent review of a held change", "This head is the previous review"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			b := Brief(StageReview, c.it, c.r)
+			if c.want != "" && !strings.Contains(b, c.want) || c.not != "" && strings.Contains(b, c.not) {
+				t.Fatalf("want %q, not %q in:\n%s", c.want, c.not, b)
+			}
+		})
+	}
+}

@@ -95,6 +95,10 @@ ask for is **small and mechanical**, make the change yourself instead and return
 - wording: a doc line, a comment, a message (a stale PR title or body is not worth a bounce: say it in your review);
 - a one-line fix whose right form is not in doubt (a typo, an off-by-one the test shows).
 
+**Never on a held item** (the brief says when the item is on the hold list, or that this is an
+independent review): a held PR merges only on a review of its whole head, so there you approve or
+bounce. Never for what needs a person either: if you would set `needs_review`, approve with it.
+
 "Small" is concrete: **at most 50 changed lines** in all, **no new behaviour** (no new code path,
 option, API or user-visible change beyond what the PR already does), **no binary files**, and
 **nothing on the hold list or the runner's trusted files** (auth, approval, tokens, the guard, CI,
@@ -104,8 +108,12 @@ wrong approach, a change you are not sure of) is a bounce.
 
 To fix: edit the files in your worktree (never commit: the guard refuses it), run the tests you
 touched and the repo's quick check, and put the output in `.loop/evidence/`. Leave only the fix in
-the worktree (put back any probe edits). `summary` is one line, the fix's commit subject; `review`
-says what you checked, what you changed and how you tested it. The runner commits your edit on the
+the worktree (put back any probe edits) and delete any output your commands wrote that git does not
+ignore. List each file your fix adds in `new_files`: the runner commits changes to tracked files
+plus those, and refuses the fix if any other untracked file is there. `summary` is one line, the
+fix's commit subject; `review` says what you checked, what you changed and how you tested it.
+`ask_steps` and `needs_qa` work as on an approval: a step not done and not filed turns the fix into
+a bounce before anything is pushed. The runner commits your edit on the
 PR's head as `jarvis-loop`, pushes it, and the new head goes back to review: **another agent checks
 only your change** (`.loop/context/reviewer-fix.md`) before land. You never approve your own fix.
 

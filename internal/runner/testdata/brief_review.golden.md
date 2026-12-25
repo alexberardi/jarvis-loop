@@ -90,6 +90,10 @@ ask for is **small and mechanical**, make the change yourself instead and return
 - wording: a doc line, a comment, a message (a stale PR title or body is not worth a bounce: say it in your review);
 - a one-line fix whose right form is not in doubt (a typo, an off-by-one the test shows).
 
+**Never on a held item** (the brief says when the item is on the hold list, or that this is an
+independent review): a held PR merges only on a review of its whole head, so there you approve or
+bounce. Never for what needs a person either: if you would set `needs_review`, approve with it.
+
 "Small" is concrete: **at most 50 changed lines** in all, **no new behaviour** (no new code path,
 option, API or user-visible change beyond what the PR already does), **no binary files**, and
 **nothing on the hold list or the runner's trusted files** (auth, approval, tokens, the guard, CI,
@@ -99,8 +103,12 @@ wrong approach, a change you are not sure of) is a bounce.
 
 To fix: edit the files in your worktree (never commit: the guard refuses it), run the tests you
 touched and the repo's quick check, and put the output in `.loop/evidence/`. Leave only the fix in
-the worktree (put back any probe edits). `summary` is one line, the fix's commit subject; `review`
-says what you checked, what you changed and how you tested it. The runner commits your edit on the
+the worktree (put back any probe edits) and delete any output your commands wrote that git does not
+ignore. List each file your fix adds in `new_files`: the runner commits changes to tracked files
+plus those, and refuses the fix if any other untracked file is there. `summary` is one line, the
+fix's commit subject; `review` says what you checked, what you changed and how you tested it.
+`ask_steps` and `needs_qa` work as on an approval: a step not done and not filed turns the fix into
+a bounce before anything is pushed. The runner commits your edit on the
 PR's head as `jarvis-loop`, pushes it, and the new head goes back to review: **another agent checks
 only your change** (`.loop/context/reviewer-fix.md`) before land. You never approve your own fix.
 
@@ -164,13 +172,15 @@ Write `.loop/result.json` as your last step, exactly one of:
 ```json
 {"outcome": "fixed", "summary": "one line: what you changed (the commit subject)",
  "review": "markdown for the PR comment: verdict, what you checked, what you fixed and how you tested it",
- "not_verified": ["…"], "evidence": [{"file": "evidence/check.log", "label": "the touched tests after the fix"}]}
+ "new_files": ["internal/x/y_test.go"], "not_verified": ["…"], "needs_qa": false,
+ "evidence": [{"file": "evidence/check.log", "label": "the touched tests after the fix"}],
+ "ask_steps": [{"step": "1. the ask's first step", "status": "done"}]}
 ```
 
 ```json
 {"outcome": "wait", "on": [472], "prs": ["owner/name#444"], "reason": "one line: what must be done first, and why"}
 ```
 
-`fixed` is for a PR you would approve but for small, mechanical points (see "Fix it yourself"): edit the files in your worktree (never commit), run the tests you touched, and the runner commits and pushes your edit; another review then checks only your change before land. A bounce past the cap adds `question` and `decision_kind` (the brief says when). The runner posts `review` on the PR as a comment (never a GitHub approval), with the commit you reviewed, uploads `.loop/evidence/`, and reports the outcome for the head commit named below; `head_sha`, if you give it, must be that commit. `needs_review: true` on an approval holds the merge for the user (see "Content the hold list cannot see"). `needs_qa: true` on an approval means only the user can check the change once merged (on their phone or hardware): the item then waits in qa after it lands instead of going to done. `ask_steps` lists each step of the item's ask, judged against the diff: `done`, `not_done` or `out_of_scope`, with a `reason` for any step not done; `follow_up` is the loop item filed for a step not done (it must be an open item filed after this one, `loop add --after`). An approval with a step `not_done` and no such follow-up is a bounce: the runner turns it into one. `wait` (see below) parks the item when the PR cannot pass review until other work is done. No other fields.
+`fixed` is for a PR you would approve but for small, mechanical points (see "Fix it yourself"): edit the files in your worktree (never commit), run the tests you touched, list each file you add in `new_files`, and the runner commits and pushes your edit; another review then checks only your change before land. Never on a held item, and never with `needs_review`. A bounce past the cap adds `question` and `decision_kind` (the brief says when). The runner posts `review` on the PR as a comment (never a GitHub approval), with the commit you reviewed, uploads `.loop/evidence/`, and reports the outcome for the head commit named below; `head_sha`, if you give it, must be that commit. `needs_review: true` on an approval holds the merge for the user (see "Content the hold list cannot see"). `needs_qa: true` on an approval means only the user can check the change once merged (on their phone or hardware): the item then waits in qa after it lands instead of going to done. `ask_steps` lists each step of the item's ask, judged against the diff: `done`, `not_done` or `out_of_scope`, with a `reason` for any step not done; `follow_up` is the loop item filed for a step not done (it must be an open item filed after this one, `loop add --after`). An approval with a step `not_done` and no such follow-up is a bounce: the runner turns it into one. `wait` (see below) parks the item when the PR cannot pass review until other work is done. No other fields.
 
 `wait` parks the item instead of asking the user when its next step needs other work done first: `on` the loop items (ids) that must be merged, `prs` the PRs that are not loop items (owner/name#444) that must merge on GitHub, `reason` one line. loopd moves it back to this stage by itself once they are all merged; one that is dropped, or a wait that would make a cycle, goes to the user. Use it only when that work exists already (an open item or PR); otherwise ask. A build's work so far stays on the branch. No other fields.

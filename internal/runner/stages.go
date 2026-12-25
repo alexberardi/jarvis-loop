@@ -363,7 +363,10 @@ func (r *Runner) prepareReview(ctx context.Context, ru *run, info *RunInfo) erro
 	if it.BounceCount > 0 {
 		r.reviewContext(ctx, ru, info, filepath.Join(".loop", "context", "previous-reviews.md"), "")
 	}
-	r.reviewerFixContext(ctx, ru, info)
+	if !ru.independent {
+		// An independent review judges the whole head, never only a review's fix.
+		r.reviewerFixContext(ctx, ru, info)
+	}
 	r.answersContext(ctx, ru, info, filepath.Join(".loop", "context", "answers.md"))
 	r.planContext(ctx, ru, info)
 	r.goalContext(ctx, ru, info)
@@ -689,7 +692,8 @@ func (r *Runner) reportReview(ctx context.Context, ru *run, out outcome, raw []b
 		r.advance(ctx, ru, OutcomeWait, r.metrics(ru, out, WaitFields(v)), nil)
 		return
 	}
-	if err := CheckReviewCap(v, it.BounceCount, ru.fixHead); err != nil {
+	if err := CheckReviewCap(v, ReviewCheck{Bounces: it.BounceCount, Qwen: it.BuiltBy == pipeline.BuilderQwen,
+		Held: it.Risk == pipeline.RiskHold || ru.independent, FixHead: ru.fixHead}); err != nil {
 		r.reject(ctx, ru, out, err.Error())
 		return
 	}
@@ -711,9 +715,9 @@ func (r *Runner) reportReview(ctx context.Context, ru *run, out outcome, raw []b
 			return
 		}
 	}
-	if v.Outcome == "approved" {
+	if v.Outcome == "approved" || v.Outcome == OutcomeFixed {
 		// A step of the ask not done and not filed after this item is a bounce, whatever the
-		// verdict (docs/decisions/2026-10-20-partial-prs.md).
+		// verdict (docs/decisions/2026-10-20-partial-prs.md); a fix is checked before it is pushed.
 		var followedBy []int64
 		if unfiled := UnfiledSteps(v.AskSteps, nil); slices.ContainsFunc(unfiled, func(st AskStep) bool { return st.FollowUp != 0 }) {
 			d, err := r.Client.Detail(ctx, it.ID)
@@ -780,7 +784,7 @@ func (r *Runner) reportReview(ctx context.Context, ru *run, out outcome, raw []b
 		fields["second_opinion"] = so.Status
 		if so.Bounced {
 			fields["second_opinion"], fields["notes"] = "bounce", SecondOpinionNotes(so)
-			capBounce(fields, Result{}, it.BounceCount)
+			capBounce(fields, Result{}, it)
 			r.advance(ctx, ru, "bounce", r.metrics(ru, out, fields), nil)
 			return
 		}
@@ -789,6 +793,9 @@ func (r *Runner) reportReview(ctx context.Context, ru *run, out outcome, raw []b
 		// The fix is a new head: another agent reviews it (loopd makes the fixer its builder).
 		fields["head_sha"], fields["notes"] = fix.Head, clip(fmt.Sprintf("Review fixed it itself (`%s` → `%s`): %s", short7(it.HeadSHA), short7(fix.Head), v.Summary), MaxNotes)
 		fields[pipeline.FieldReviewerFix], fields[pipeline.FieldFixedFrom] = "true", it.HeadSHA
+		if v.NeedsQA {
+			fields["needs_qa"] = "true"
+		}
 		if len(v.NotVerified) > 0 {
 			fields["not_verified"] = clip(strings.Join(v.NotVerified, "; "), 1000)
 		}
@@ -816,7 +823,7 @@ func (r *Runner) reportReview(ctx context.Context, ru *run, out outcome, raw []b
 		}
 	} else {
 		fields["notes"] = clip(v.Notes, MaxNotes)
-		capBounce(fields, v, it.BounceCount)
+		capBounce(fields, v, it)
 	}
 	r.advance(ctx, ru, v.Outcome, r.metrics(ru, out, fields), nil)
 }

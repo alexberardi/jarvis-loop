@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -77,51 +78,112 @@ func (r *Runner) commitReviewerFix(ctx context.Context, ru *run, v Result) (fix 
 	if err != nil {
 		return fix, "", fmt.Errorf("the hold rules from loopd: %v", err)
 	}
-	if head, err := r.Git.Head(ctx, ru.wt); err != nil || head != it.HeadSHA {
-		return fix, "", fmt.Errorf("the review worktree is at %q, not the reviewed head %s", head, it.HeadSHA)
+	numstat, names, reject, err := r.Git.stageReviewFix(ctx, ru.wt, it.HeadSHA, v.NewFiles)
+	if err == nil && reject == "" {
+		if why := CheckReviewerFix(numstat, names, ctl.HoldRules, ru.repo.Slug, ru.repo.DenyWrite); why != nil {
+			reject = why.Error()
+		}
 	}
-	if _, err := r.Git.run(ctx, ru.wt, "add", "-A"); err != nil { // .loop/ is excluded in the mirror
-		return fix, "", err
-	}
-	numstat, err := r.Git.run(ctx, ru.wt, "diff", "--cached", "--numstat")
-	if err != nil {
-		return fix, "", err
-	}
-	names, err := r.Git.run(ctx, ru.wt, "diff", "--cached", "--name-status", "-M")
-	if err != nil {
-		return fix, "", err
-	}
-	if why := CheckReviewerFix(splitLines(numstat), splitLines(names), ctl.HoldRules, ru.repo.Slug, ru.repo.DenyWrite); why != nil {
+	if err != nil || reject != "" {
 		_, _ = r.Git.run(ctx, ru.wt, "reset", "-q")
-		return fix, why.Error(), nil
-	}
-	msg := fmt.Sprintf("review: %s\n\nThe review's own fix on #%d (item #%d); another review checks it before land.", v.Summary, it.PR, it.ID)
-	if _, err := r.Git.run(ctx, ru.wt, "-c", "user.name=jarvis-loop", "-c", "user.email=jarvis-loop@localhost",
-		"commit", "-q", "--no-verify", "-m", msg); err != nil {
-		return fix, "", err
-	}
-	if fix.Head, err = r.Git.Head(ctx, ru.wt); err != nil {
-		return fix, "", err
+		return fix, reject, err
 	}
 	push := r.Push
 	if push == nil {
 		push = r.Git.PushBranch
 	}
+	msg := fmt.Sprintf("review: %s\n\nThe review's own fix on #%d (item #%d); another review checks it before land.", v.Summary, it.PR, it.ID)
 	unlock := r.lockMirror(ru.mirror)
-	defer unlock()
-	if _, err := r.Git.run(ctx, ru.mirror, "update-ref", "refs/heads/"+ru.branch, fix.Head); err != nil {
-		return fix, "", err
+	fix.Head, err = r.Git.commitAndPushReviewFix(ctx, ru.wt, ru.mirror, ru.branch, msg, push)
+	if err == nil {
+		fix.Paths, err = r.Git.DiffPaths(ctx, ru.mirror, ru.repo.Base, fix.Head, it.PR)
 	}
-	if err := push(ctx, ru.mirror, ru.branch); err != nil {
-		return fix, "", fmt.Errorf("the runner could not push the review's fix to %s: %v", ru.branch, err)
+	unlock()
+	return fix, "", err
+}
+
+// stageReviewFix stages a review's edit in its worktree wt, which must still be at the reviewed
+// head: the changes to tracked files, and the new files the result names (newFiles). Any other
+// untracked file (build or test output the repo does not ignore) is refused, so nothing the agent
+// did not mean ships. It returns the staged `--numstat` and `--name-status` lines.
+func (g Git) stageReviewFix(ctx context.Context, wt, reviewed string, newFiles []string) (numstat, names []string, reject string, err error) {
+	if head, err := g.Head(ctx, wt); err != nil || head != reviewed {
+		return nil, nil, "", fmt.Errorf("the review worktree is at %q, not the reviewed head %s (%v)", head, reviewed, err)
 	}
-	if remote, err := r.Git.RemoteHead(ctx, ru.mirror, ru.branch); err != nil || remote != fix.Head {
-		return fix, "", fmt.Errorf("after the push, %s on the remote is %q, not the fix %s (%v)", ru.branch, remote, fix.Head, err)
+	out, err := g.run(ctx, wt, "ls-files", "-z", "--others", "--exclude-standard") // .loop/ is excluded in the mirror
+	if err != nil {
+		return nil, nil, "", err
 	}
-	if fix.Paths, err = r.Git.DiffPaths(ctx, ru.mirror, ru.repo.Base, fix.Head, it.PR); err != nil {
-		return fix, "", err
+	var untracked, stray []string
+	for _, f := range strings.Split(out, "\x00") {
+		if f != "" {
+			untracked = append(untracked, f)
+		}
 	}
-	return fix, "", nil
+	for _, f := range untracked {
+		if !slices.Contains(newFiles, f) {
+			stray = append(stray, f)
+		}
+	}
+	for _, f := range newFiles {
+		if !slices.Contains(untracked, f) {
+			return nil, nil, fmt.Sprintf("new_files names %q, which is not a new file in the worktree", f), nil
+		}
+	}
+	if len(stray) > 0 {
+		return nil, nil, fmt.Sprintf("untracked files not in new_files: %s. Delete them, or list each file your fix adds in new_files", strings.Join(stray, ", ")), nil
+	}
+	if _, err := g.run(ctx, wt, "add", "-u"); err != nil {
+		return nil, nil, "", err
+	}
+	if len(newFiles) > 0 {
+		if _, err := g.run(ctx, wt, append([]string{"add", "--"}, newFiles...)...); err != nil {
+			return nil, nil, "", err
+		}
+	}
+	ns, err := g.run(ctx, wt, "diff", "--cached", "--numstat", "-M")
+	if err != nil {
+		return nil, nil, "", err
+	}
+	nm, err := g.run(ctx, wt, "diff", "--cached", "--name-status", "-M")
+	if err != nil {
+		return nil, nil, "", err
+	}
+	return splitLines(ns), splitLines(nm), "", nil
+}
+
+// commitAndPushReviewFix commits the staged fix in wt as jarvis-loop, points the mirror's branch
+// at it and pushes it (never forced; the caller holds the mirror's lock). When the push fails, the
+// mirror's branch goes back to where it was, so the next build does not find it diverged.
+func (g Git) commitAndPushReviewFix(ctx context.Context, wt, mirror, branch, msg string, push func(context.Context, string, string) error) (string, error) {
+	if _, err := g.run(ctx, wt, "-c", "user.name=jarvis-loop", "-c", "user.email=jarvis-loop@localhost",
+		"commit", "-q", "--no-verify", "-m", msg); err != nil {
+		return "", err
+	}
+	head, err := g.Head(ctx, wt)
+	if err != nil {
+		return "", err
+	}
+	ref := "refs/heads/" + branch
+	prev := g.revParse(ctx, mirror, ref)
+	if _, err := g.run(ctx, mirror, "update-ref", ref, head); err != nil {
+		return "", err
+	}
+	restore := func() {
+		if prev != "" {
+			_, _ = g.run(ctx, mirror, "update-ref", ref, prev)
+		} else {
+			_, _ = g.run(ctx, mirror, "update-ref", "-d", ref)
+		}
+	}
+	if err := push(ctx, mirror, branch); err != nil {
+		restore()
+		return "", fmt.Errorf("the runner could not push the review's fix to %s: %v", branch, err)
+	}
+	if remote, err := g.RemoteHead(ctx, mirror, branch); err != nil || remote != head {
+		return "", fmt.Errorf("after the push, %s on the remote is %q, not the fix %s (%v)", branch, remote, head, err)
+	}
+	return head, nil
 }
 
 // reviewerFixFrom is the head the previous review fixed, when the item's head is that review's
@@ -172,8 +234,9 @@ func (r *Runner) reviewerFixContext(ctx context.Context, ru *run, info *RunInfo)
 // capBounce gives a bounce past the cap the question loopd requires (pipeline.BounceCap): the
 // agent's, or for a bounce the runner made itself (steps of the ask not filed, a blocking second
 // opinion) a scope question on the notes.
-func capBounce(fields map[string]string, v Result, bounces int) {
-	if bounces < pipeline.BounceCap {
+func capBounce(fields map[string]string, v Result, it Item) {
+	bounces := it.BounceCount
+	if bounces < pipeline.BounceCap || it.BuiltBy == pipeline.BuilderQwen {
 		return
 	}
 	if strings.TrimSpace(v.Question) != "" {
