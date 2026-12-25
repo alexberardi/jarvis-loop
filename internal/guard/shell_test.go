@@ -19,7 +19,7 @@ func TestParse(t *testing.T) {
 		{"echo $(git push origin main) `id`", [][]string{{"echo", "$SUB", "$SUB"}}, []string{"git push origin main", "id"}},
 		{`echo "x $(kill 1) y"`, [][]string{{"echo", "x $SUB y"}}, []string{"kill 1"}},
 		{"(cd sub && make)", [][]string{{"cd", "sub"}, {"make"}}, nil},
-		{"diff <(sort a) b", [][]string{{"diff", "b"}}, []string{"sort a"}},
+		{"diff <(sort a) b", [][]string{{"diff", "$SUB", "b"}}, []string{"sort a"}},
 		{"cat <<'EOF' > f.txt\nkill everything\nEOF\ngo test", [][]string{{"cat"}, {"go", "test"}}, nil},
 		{"cat <<-EOF\n\tsudo x\n\tEOF\n", [][]string{{"cat"}}, nil},
 		{"ls # sudo rm -rf /", [][]string{{"ls"}}, nil},

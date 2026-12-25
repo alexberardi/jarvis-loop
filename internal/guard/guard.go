@@ -464,6 +464,9 @@ func (c *Config) checkScript(script string, from *shellState, target string, dep
 	if d := c.checkProtected(sc, depth, target); d.Deny {
 		return d
 	}
+	if hiddenEval(script, sc) {
+		return deny(RuleUnparseable, target, "a quoted $( ) or backquote next to arithmetic, ${x@P} or PS4 can be run by them, which the guard does not follow; run the commands directly, or write the script to a file in .loop/scratch and run that file")
+	}
 	st := &shellState{all: slices.Clone(from.dirs), moved: from.moved, vars: map[string][]string{}, bg: map[string]bool{},
 		sc: newScope(script, sc, &from.sc)}
 	if cdUnfollowable(sc) {
@@ -534,34 +537,30 @@ func (c *Config) checkScript(script string, from *shellState, target string, dep
 		if slices.Contains([]string{"rm", "rmdir", "unlink", "shred"}, name) && slices.Contains(raw[:len(raw)-len(rawArgv)], "xargs") {
 			return deny(RuleRmOutside, target, "xargs "+name+" removes paths read from input, which the guard cannot check"+rmHow)
 		}
-		switch name {
-		case "bash", "sh", "zsh", "dash", "ksh":
-			script, file := false, false
-			for i := 1; i < len(argv); i++ {
-				if strings.HasPrefix(argv[i], "-") && strings.Contains(argv[i], "c") && !strings.HasPrefix(argv[i], "--") && i+1 < len(argv) {
-					if strings.Contains(rawArgv[i+1], "\x00") {
-						return deny(RuleUnparseable, target, name+" -c with a substitution in its script runs text the guard cannot see; write the script out and run that file, or split the call")
-					}
-					if d := c.checkScript(argv[i+1], child(false), target, depth+1); d.Deny {
-						return d
-					}
-					script = true
-					break
-				}
-				file = file || !strings.HasPrefix(argv[i], "-")
-			}
-			if script || file {
-				break
-			}
-			// The shell reads its script from stdin: a here-document is checked as that script; a
-			// pipe is too when the command before it is a cat of a here-document, otherwise refused.
+		if slices.Contains(shells, name) && slices.Contains(raw[:len(raw)-len(rawArgv)], "xargs") {
+			return deny(RuleUnparseable, target, "xargs "+name+" runs a script with arguments read from input, which the guard cannot see; loop over the inputs in this shell, or write the script to a file in .loop/scratch and run that")
+		}
+		// stdin is what a shell or source reads its script from: only a here-document on the
+		// command, or a cat of one piped in, is known, and it is checked as the script.
+		stdinScript := func() Decision {
 			bodies := sg.bodies
 			if len(bodies) == 0 && sg.sep == "|" && si > 0 {
-				if prev := sc.segs[si-1]; len(prev.words) > 0 && prev.words[0] == "cat" {
+				if prev := sc.segs[si-1]; len(prev.words) == 1 && prev.words[0] == "cat" && len(prev.targets) == len(prev.writes) {
 					bodies = prev.bodies
 				}
 				if len(bodies) == 0 {
-					return deny(RuleUnparseable, target, "a shell reading its script from a pipe runs text the guard cannot see; write the script to a file in .loop/scratch and run that file")
+					return deny(RuleUnparseable, target, name+" reading its script from a pipe runs text the guard cannot see; write the script to a file in .loop/scratch and run that file")
+				}
+			}
+			if len(bodies) == 0 {
+				docs := false
+				for _, o := range sc.segs {
+					docs = docs || len(o.bodies) > 0
+				}
+				// A nested shell's stdin is its parent's; a read redirection (< <(…), <<<) or a
+				// here-document on an enclosing group is input the guard does not tie to this command.
+				if depth > 0 || docs || len(sg.targets) > len(sg.writes) {
+					return deny(RuleUnparseable, target, name+" reading its script from stdin runs text the guard cannot tie to it; give it a here-document directly (bash <<'EOF'), or write the script to a file in .loop/scratch and run that file")
 				}
 			}
 			for _, b := range bodies {
@@ -569,10 +568,43 @@ func (c *Config) checkScript(script string, from *shellState, target string, dep
 					return d
 				}
 			}
+			return Decision{}
+		}
+		switch name {
+		case "bash", "sh", "zsh", "dash", "ksh":
+			script, file := false, false
+			for i := 1; i < len(argv); i++ {
+				if argv[i] == "-s" || (strings.HasPrefix(argv[i], "-") && !strings.HasPrefix(argv[i], "--") && strings.Contains(argv[i], "s")) {
+					break // the script is read from stdin; the rest are its arguments
+				}
+				if strings.HasPrefix(argv[i], "-") && strings.Contains(argv[i], "c") && !strings.HasPrefix(argv[i], "--") && i+1 < len(argv) {
+					if strings.ContainsAny(rawArgv[i+1], "$`\x00") {
+						return deny(RuleUnparseable, target, name+" -c with $ or a substitution in its script runs text the guard cannot see (the outer or the inner shell expands it); run the commands directly, or write the script to a file in .loop/scratch and run that file")
+					}
+					if d := c.checkScript(argv[i+1], child(false), target, depth+1); d.Deny {
+						return d
+					}
+					script = true
+					break
+				}
+				if !strings.HasPrefix(argv[i], "-") {
+					if strings.ContainsAny(rawArgv[i], "$`\x00") {
+						return deny(RuleUnparseable, target, name+" of a substitution or a variable runs text the guard cannot see (bash <(…) runs its output); name the script file literally")
+					}
+					file = !stdinPath(argv[i])
+					break // the script file; the rest are its arguments
+				}
+			}
+			if script || file {
+				break
+			}
+			if d := stdinScript(); d.Deny {
+				return d
+			}
 		case "eval":
 			for _, w := range rawArgv[1:] {
-				if strings.Contains(w, "\x00") {
-					return deny(RuleUnparseable, target, "eval of a substitution runs text the guard cannot see; run the commands directly")
+				if strings.ContainsAny(w, "$`\x00") {
+					return deny(RuleUnparseable, target, "eval of $ or a substitution runs text the guard cannot see; run the commands directly")
 				}
 			}
 			if d := c.checkScript(strings.Join(argv[1:], " "), child(false), target, depth+1); d.Deny {
@@ -581,6 +613,14 @@ func (c *Config) checkScript(script string, from *shellState, target string, dep
 			st.moved = true // it runs in this shell and may cd
 		case "source", ".":
 			st.moved = true
+			if len(rawArgv) > 1 && strings.ContainsAny(rawArgv[1], "$`\x00") {
+				return deny(RuleUnparseable, target, name+" of a substitution or a variable runs text the guard cannot see; run the commands directly")
+			}
+			if len(argv) > 1 && stdinPath(argv[1]) {
+				if d := stdinScript(); d.Deny {
+					return d
+				}
+			}
 		case "trap":
 			if len(argv) > 2 {
 				body, err := parseScript(argv[1])
@@ -690,6 +730,14 @@ func isSink(sg segment) bool {
 		return len(sg.bodies) > 0
 	}
 	return false
+}
+
+var shells = []string{"bash", "sh", "zsh", "dash", "ksh"}
+
+// stdinPath reports whether a script path is the shell's input (or another descriptor, which a
+// here-document like 3<<EOF can feed): -, /dev/stdin, /dev/fd/N, /proc/<pid>/fd/N.
+func stdinPath(p string) bool {
+	return p == "-" || p == "/dev/stdin" || strings.HasPrefix(p, "/dev/fd/") || strings.HasPrefix(p, "/proc/") && strings.Contains(p, "/fd/")
 }
 
 var never = map[string]string{

@@ -32,6 +32,11 @@ a `$(mktemp -d)` dir, detached worktrees in the run's area, and kill of the run'
     option or a name that is not a plain identifier (plain `export NAME=value` passes);
   - `set` with anything but `-e`, `-u`, `-x`, `-v` and `-o pipefail` (and their `+` forms), so
     `set -euo pipefail` passes and `set -o posix` or `set -- …` does not;
+  - a command name, or the name part of an assignment or of an `export`-style argument, holding
+    `$`, a backquote or a substitution (bash drops an empty `$()` or `${E}` before it reads the
+    name, so `h$()ash` is `hash` and `ex$()port P${E}ATH=…` sets `PATH`);
+  - `((`, `$((`, `${x@P}`, `PS4`, and `[[ … -eq … ]]` (arithmetic and prompt expansion evaluate
+    text again);
   - the names `PATH`, `IFS`, `CDPATH`, `hash`, `enable` anywhere (they change which program a name
     runs or how words split), read on the text with `'`, `"` and `\` removed and on the parsed words,
     as bash does for names (`export P"ATH"=…`, `ha''sh`);
@@ -121,6 +126,18 @@ a `$(mktemp -d)` dir, detached worktrees in the run's area, and kill of the run'
   command with `((` (a shift there, not a here-document); `eval` or `bash -c` of a substitution. A
   shell reading its script from stdin (`bash <<'EOF'`, `cat <<'EOF' | sh`) has the here-document
   checked as a script; any other pipe into a shell is refused.
+- **Round 4** (also on main): a shell reads its script from stdin after `-s` (the rest are
+  arguments) and from `-`, `/dev/stdin`, `/dev/fd/N` or `/proc/<pid>/fd/N`; so does `source`/`.`
+  of those paths. That script is known only as a here-document on the same command or a `cat` of one
+  piped in, and is then checked; otherwise (a nested shell, whose stdin is its parent's, a
+  here-string or `<` redirection, a here-document on an enclosing group) it is refused. A shell,
+  `source` or `.` of a process substitution or a variable (`bash <(…)`) is refused, and the parser
+  now keeps a process substitution as a word. `eval` and `-c` scripts holding `$` or a backquote
+  are refused: the outer or the inner shell expands them (`bash -c 'echo $HOME'` is refused too;
+  run it directly). `xargs … sh -c` is refused. A substitution hidden from the parser (single
+  quotes, `\$(` in double quotes, a quoted here-document) in a command that evaluates text again
+  (arithmetic, an array subscript, `let`, `declare`, `[[`, `${x@P}`, `PS4`) is refused: bash runs
+  it there.
 
 ## Evidence
 

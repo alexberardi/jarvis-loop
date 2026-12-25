@@ -355,6 +355,10 @@ func parseScript(s string) (script, error) {
 					return sc, err
 				}
 				subs = append(subs, s[i+2:end])
+				// The shell passes it as a word (a /dev/fd path): keep a marker, so a program
+				// reading it as a script (bash <(…), source <(…)) is seen.
+				cur.WriteString("\x00" + strconv.Itoa(len(subs)-1) + "\x00")
+				inWord = true
 				i = end
 				continue
 			}

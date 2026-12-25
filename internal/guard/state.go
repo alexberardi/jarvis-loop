@@ -63,7 +63,11 @@ type scope struct {
 
 // unsimpleNames may not appear anywhere in a command the guard expands: they change what a word
 // or a command name means.
-var unsimpleNames = []string{"PATH", "IFS", "CDPATH", "hash", "enable"}
+var unsimpleNames = []string{"PATH", "IFS", "CDPATH", "PS4", "hash", "enable"}
+
+// spliced reports whether s holds an expansion ($, a backquote, a substitution marker): bash drops
+// an empty one before it reads a name, so h$()ash is hash and P${E}ATH is PATH.
+func spliced(s string) bool { return strings.ContainsAny(s, "$`\x00") }
 
 // simple is the allowlist a command must pass before the guard follows its cds and expands its
 // variables (fail closed: anything unusual gets the old, stricter reading). Real agent commands are
@@ -73,7 +77,9 @@ func simple(raw string, sc script) bool {
 		return false
 	}
 	r := sc.text
-	for _, bad := range []string{"|&", "=(", "$'"} {
+	// ((, $(( and ${x@P} evaluate text as arithmetic or a prompt, which can run a substitution
+	// hidden in an array index.
+	for _, bad := range []string{"|&", "=(", "$'", "((", "@P"} {
 		if strings.Contains(r, bad) {
 			return false
 		}
@@ -89,6 +95,12 @@ func simple(raw string, sc script) bool {
 	}
 	for i, sg := range sc.segs {
 		for _, w := range sg.words {
+			if name, _, ok := strings.Cut(w, "="); ok && spliced(name) {
+				return false // the name of an assignment or an export/declare argument
+			}
+			if slices.Contains([]string{"-eq", "-ne", "-lt", "-le", "-gt", "-ge"}, w) && slices.Contains(sg.words, "[[") {
+				return false // [[ … -eq … ]] reads its operands as arithmetic
+			}
 			for _, tok := range nameRe.FindAllString(unmark(w), -1) {
 				if slices.Contains(unsimpleNames, tok) {
 					return false
@@ -119,6 +131,9 @@ func simple(raw string, sc script) bool {
 		}
 		if len(argv) == 0 {
 			continue
+		}
+		if spliced(argv[0]) {
+			return false // the command name is an expansion
 		}
 		switch filepath.Base(unmark(argv[0])) {
 		case "alias", "eval", "source", ".", "exec", "trap", "shopt",
@@ -175,6 +190,53 @@ func safeSet(args []string) bool {
 		}
 	}
 	return true
+}
+
+// subscriptRe finds an array subscript in a parameter expansion (${a[$i]}), which bash evaluates
+// as arithmetic.
+var subscriptRe = regexp.MustCompile(`\$\{[^}]*\[`)
+
+// hiddenEval reports whether a script both hides a substitution from the parser (in single quotes,
+// escaped in double quotes, or in a quoted here-document) and has a context that evaluates text
+// again: arithmetic ((, $((, [[ -eq, let, declare -i, an array subscript), ${x@P} or PS4. There
+// bash runs the hidden substitution (x='a[$(rm -rf ~)]'; echo $((x))), which the guard never sees.
+func hiddenEval(raw string, sc script) bool {
+	eval := strings.Contains(raw, "((") || strings.Contains(raw, "@P") || strings.Contains(raw, "PS4") || subscriptRe.MatchString(raw)
+	for _, sg := range sc.segs {
+		for _, w := range sg.words {
+			eval = eval || slices.Contains([]string{"let", "[[", "declare", "typeset", "local", "readonly"}, w)
+		}
+	}
+	if !eval {
+		return false
+	}
+	for _, q := range []string{"<<'", "<<\"", "<<\\", "<<-'", "<<-\"", "<<-\\"} {
+		if strings.Contains(raw, q) && (strings.Contains(raw, "$(") || strings.Contains(raw, "`")) {
+			return true
+		}
+	}
+	single, double := false, false
+	for i := 0; i < len(raw); i++ {
+		ch := raw[i]
+		switch {
+		case single:
+			if ch == '\'' {
+				single = false
+			} else if ch == '`' || ch == '$' && i+1 < len(raw) && raw[i+1] == '(' {
+				return true
+			}
+		case ch == '\\' && i+1 < len(raw):
+			if n := raw[i+1]; n == '`' || n == '$' && i+2 < len(raw) && raw[i+2] == '(' {
+				return true
+			}
+			i++
+		case ch == '"':
+			double = !double
+		case ch == '\'' && !double:
+			single = true
+		}
+	}
+	return false
 }
 
 // dequote drops quotes and backslashes, as bash does before it reads a name.
