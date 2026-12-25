@@ -411,8 +411,9 @@ type run struct {
 	verifySandbox string
 	settings      string
 	started       time.Time
-	// lockWait (ns) is the time the run has waited for the verify lock; lockSince (unix ns) is
-	// when its current wait began (0: not waiting). loopd adds the wait to the run's cap (#119).
+	// lockWait (ns) is the time the run has waited for a shared lock (the verify lock, the
+	// emulator's: #145); lockSince (unix ns) is when its current wait began (0: not waiting).
+	// loopd adds the wait to the run's cap (#119).
 	lockWait, lockSince int64 // sync/atomic: the agent heartbeat reads them
 	emuWaiting          int32 // sync/atomic: harness commands waiting for the emulator (holdEmulator)
 
@@ -1437,6 +1438,10 @@ func (r *Runner) runAgent(ctx context.Context, ru *run, brief string) (out outco
 	capAt -= ru.spent
 	hb := r.Clock.NewTimer(r.heartbeatEvery())
 	capT := r.Clock.NewTimer(capAt)
+	// The cap's end before the agent's lock waits, which move it on; earlier waits came before
+	// the agent started, so its timer never counted them.
+	capEnd := r.Clock.Now().Add(capAt)
+	wait0 := min(time.Duration(ru.lockWaitS(r.Clock.Now()))*time.Second, pipeline.MaxLockWaitAllowance)
 	var killT Timer
 	defer func() {
 		hb.Stop()
@@ -1512,7 +1517,18 @@ func (r *Runner) runAgent(ctx context.Context, ru *run, brief string) (out outco
 				hb = r.Clock.NewTimer(r.heartbeatEvery())
 			}
 		case <-capT.C():
-			terminate(endTimeCap, fmt.Sprintf("the run hit the time cap (%d minutes)", int(maxRun.Minutes())))
+			// Lock waits (the emulator's, during the agent: #145) are off the cap, as loopd's (#119):
+			// re-arm for what they added, and never end a run while it waits.
+			now := r.Clock.Now()
+			wait := min(time.Duration(ru.lockWaitS(now))*time.Second, pipeline.MaxLockWaitAllowance)
+			switch end := capEnd.Add(wait - wait0); {
+			case end.After(now):
+				capT = r.Clock.NewTimer(end.Sub(now))
+			case ru.waitingForEmulator() && wait < pipeline.MaxLockWaitAllowance:
+				capT = r.Clock.NewTimer(time.Minute)
+			default:
+				terminate(endTimeCap, fmt.Sprintf("the run hit the time cap (%d minutes)", int(maxRun.Minutes())))
+			}
 		case <-killC:
 			_ = signalGroup(pid, syscall.SIGKILL)
 			killT = nil

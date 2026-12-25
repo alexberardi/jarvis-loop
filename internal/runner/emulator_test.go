@@ -1,6 +1,7 @@
 package runner
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -9,6 +10,7 @@ import (
 
 	"github.com/alexberardi/jarvis-loop/internal/fakeclaude"
 	"github.com/alexberardi/jarvis-loop/internal/pipeline"
+	"github.com/alexberardi/jarvis-loop/internal/store"
 )
 
 // Two emulator items run at once on one runner (#145): the second's harness command waits for the
@@ -92,4 +94,92 @@ func TestHarnessEmulatorLock(t *testing.T) {
 		t.Fatal(err)
 	}
 	rel3()
+}
+
+// An emulator item's verify waits while another run's harness command holds the emulator, with
+// the running note saying so (#145); an item that needs no emulator verifies beside it.
+func TestVerifyWaitsForTheEmulator(t *testing.T) {
+	for _, need := range []bool{true, false} {
+		g := newRig(t, fakeclaude.Good)
+		g.passThroughFence()
+		g.r.Cfg.Capabilities = []string{pipeline.ResourceEmulator}
+		g.verifyRepo(VerifyStep{Name: "flows", Run: "true"})
+		held, err := lockFile(g.r.Cfg.emulatorLock())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !need {
+			id := g.toBuild("Add a feature")
+			g.runOnce()
+			held.Close()
+			if d := g.item(id); d.Item.Stage != pipeline.Review || strings.Contains(g.logs.String(), waitEmulator) {
+				t.Fatalf("an item with no emulator: %s; log:\n%s", d.Item.Stage, g.logs.String())
+			}
+			continue
+		}
+		id := g.toBuildNeeding("Run the flows", pipeline.ResourceEmulator)
+		wait := g.runAsync()
+		for i := 0; i < 600 && !strings.Contains(g.logs.String(), waitEmulator); i++ {
+			time.Sleep(10 * time.Millisecond)
+		}
+		if !strings.Contains(g.logs.String(), waitEmulator) {
+			t.Fatalf("the verify did not wait for the emulator; log:\n%s", g.logs.String())
+		}
+		g.clk.BlockUntil(2) // the heartbeat and the wait's limit
+		g.clk.Advance(time.Minute)
+		g.clk.BlockUntil(2)
+		if d := g.item(id); d.Item.Stage != pipeline.Build || d.Lease == nil || d.Lease.Note != waitEmulator || g.prs.calls() != 0 {
+			t.Fatalf("while the emulator was held: %s %+v", d.Item.Stage, d.Lease)
+		}
+		held.Close()
+		wait()
+		if d := g.item(id); d.Item.Stage != pipeline.Review {
+			t.Fatalf("after the emulator was freed: %s (question %q)", d.Item.Stage, d.Item.Question)
+		}
+	}
+}
+
+// The agent's own time cap leaves out its harness commands' emulator waits, as loopd's does
+// (#145, #119): an agent whose `up` waits 3 minutes for the emulator is not ended at the
+// 1-minute cap, and is ended 3 minutes after it.
+func TestTimeCapLeavesOutTheEmulatorWait(t *testing.T) {
+	g := newRig(t, fakeclaude.HarnessHang)
+	g.passThroughFence()
+	g.harnessRepo("")
+	g.r.Cfg.Capabilities = []string{pipeline.ResourceEmulator}
+	one := 1
+	g.st.SetControl(g.ctx, "user:alex", store.ControlPatch{MaxRunMinutes: &one})
+	held, err := lockFile(g.r.Cfg.emulatorLock())
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := g.toBuildNeeding("Run the flows", pipeline.ResourceEmulator)
+	wait := g.runAsync()
+	for i := 0; i < 1000 && !strings.Contains(g.logs.String(), waitEmulator); i++ {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if !strings.Contains(g.logs.String(), waitEmulator) {
+		t.Fatalf("up did not wait for the emulator; log:\n%s", g.logs.String())
+	}
+	ended := func() bool {
+		time.Sleep(200 * time.Millisecond)
+		return strings.Contains(g.logs.String(), "agent ended")
+	}
+	g.clk.BlockUntil(2) // the heartbeat and the cap
+	g.clk.Advance(3 * time.Minute)
+	g.clk.BlockUntil(2)
+	if ended() {
+		t.Fatalf("ended while it waited for the emulator; log:\n%s", g.logs.String())
+	}
+	held.Close()
+	waitFile(t, filepath.Join(g.r.Cfg.WorkRoot, fmt.Sprintf("%d-build", id), "wip.txt"))
+	g.clk.Advance(29 * time.Second) // 3 min 29 s: the 30 s left of the cap, plus the wait, not up yet
+	if ended() {
+		t.Fatalf("ended before the cap plus the wait; log:\n%s", g.logs.String())
+	}
+	g.clk.Advance(time.Second)
+	wait()
+	if d := g.item(id); d.Item.Stage != pipeline.NeedsYou || !strings.Contains(d.Item.Question, "time cap (1 minutes)") {
+		t.Fatalf("%s %q", d.Item.Stage, d.Item.Question)
+	}
 }
