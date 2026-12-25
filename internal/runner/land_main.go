@@ -28,17 +28,23 @@ func (r *Runner) Watching() int { return int(r.watching.Load()) }
 // Wait waits until no main-CI watch is running (they end with the runner's context).
 func (r *Runner) Wait() { r.bg.Wait() }
 
-// watchMain polls the Actions runs on the merge commit until all complete, up to the config's
-// land_main_wait, then records main_ci on the item: green, red, superseded (a run was cancelled,
+// watchMain polls the Actions runs on the merge commit until all complete, then records main_ci on the item: green, red, superseded (a run was cancelled,
 // none failed) or timeout. A red result first gets one re-run of the failed jobs, to rule out a
 // flake: green then is green (rerun names the jobs), red again is red, and loopd then freezes the
 // repo and files (or reuses) its main-red P1 from the failing jobs, the runs, the merge and the
-// last green commit (prev, when its CI was green).
+// last green commit (prev, when its CI was green). A commit with no runs by land_main_wait is a
+// timeout; runs still queued or in progress then keep being watched (CI slow under load, or queued
+// behind the previous merge's run by its concurrency group) up to land_main_give_up (#167).
 func (r *Runner) watchMain(ctx context.Context, lr *landRun, mergeSHA, prev string) {
 	wait := r.Config().mainWait
 	if wait <= 0 {
 		wait = 30 * time.Minute
 	}
+	giveUp := r.Config().mainGiveUp
+	if giveUp < wait {
+		giveUp = wait
+	}
+	start := r.Clock.Now()
 	deadline := r.Clock.NewTimer(wait)
 	defer func() { deadline.Stop() }()
 	report := context.WithoutCancel(ctx)
@@ -57,6 +63,7 @@ func (r *Runner) watchMain(ctx context.Context, lr *landRun, mergeSHA, prev stri
 					result, failing = "", nil
 					deadline.Stop()
 					deadline = r.Clock.NewTimer(wait)
+					start = r.Clock.Now()
 				}
 			}
 			if result != "" {
@@ -70,7 +77,12 @@ func (r *Runner) watchMain(ctx context.Context, lr *landRun, mergeSHA, prev stri
 			lr.log.Warn("main CI watch ended by shutdown; no result recorded", "merge", mergeSHA)
 			return
 		case <-deadline.C():
-			result = "timeout"
+			if left := giveUp - r.Clock.Now().Sub(start); len(runs) > 0 && left > 0 {
+				lr.log.Info("main CI still running past land_main_wait; watching on", "merge", short7(mergeSHA), "for", left)
+				deadline = r.Clock.NewTimer(left)
+			} else {
+				result = "timeout"
+			}
 		case <-poll.C():
 		}
 		poll.Stop()

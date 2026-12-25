@@ -523,3 +523,18 @@ func TestLandCIGiveUpConfig(t *testing.T) {
 		t.Fatalf("land_ci_give_up %q accepted", c.LandCIGiveUp)
 	}
 }
+
+func TestLandMainGiveUpConfig(t *testing.T) {
+	c := Config{Name: "n", Token: "0123456789abcdef0", LoopdURL: "http://127.0.0.1:1", Repos: map[string]RepoConfig{"r": {Remote: "x", Slug: "o/r"}}}
+	if err := c.normalize(); err != nil || c.mainGiveUp != 3*time.Hour {
+		t.Fatalf("default: %v %v", c.mainGiveUp, err)
+	}
+	c.LandMainGiveUp = "5h"
+	if err := c.normalize(); err != nil || c.mainGiveUp != 5*time.Hour {
+		t.Fatalf("set: %v %v", c.mainGiveUp, err)
+	}
+	c.LandMainGiveUp = "0s"
+	if err := c.normalize(); err == nil {
+		t.Fatalf("land_main_give_up %q accepted", c.LandMainGiveUp)
+	}
+}

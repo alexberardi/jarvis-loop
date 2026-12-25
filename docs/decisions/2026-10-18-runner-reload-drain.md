@@ -24,7 +24,7 @@ lost. On 2026-10-17 a restart to add three repos killed about 45 agent-minutes (
   fewer slots never stop a run.
 - **Drain** (`loop-runner drain`, or SIGUSR1): the runner claims nothing new (not even land), tells
   loopd, and `Run` returns once the live runs end, the main-CI watches after a merge included
-  (up to `land_main_wait`); the process then exits **75** (EX_TEMPFAIL; 0 until 2026-10-19, see below) for the service
+  (up to `land_main_wait`, or `land_main_give_up` while main's runs are still running); the process then exits **75** (EX_TEMPFAIL; 0 until 2026-10-19, see below) for the service
   manager to start the new binary. While it waits it logs what on (the live runs by item and
   stage, the background loops, the main-CI watches) every 30 s. Only SIGINT or SIGTERM stop runs, as before; a second signal of those during a drain
   still ends them.

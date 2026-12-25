@@ -80,6 +80,10 @@ type Config struct {
 	// LandCIGiveUp is how long CI may stay pending on one head, over all the land runs that ended
 	// with it pending (ci_pending), before land gives the item to the user. Default "3h".
 	LandCIGiveUp string `json:"land_ci_give_up,omitempty"`
+	// LandMainGiveUp is how long main's CI may stay queued or in progress after a merge (or a
+	// re-run of its failed jobs) before the watch records a timeout; land_main_wait then only
+	// bounds the wait for a run to appear. Default "3h".
+	LandMainGiveUp string `json:"land_main_give_up,omitempty"`
 	// PlanTurnMinutes caps one plan turn (stage plan): the agent is stopped and the turn fails
 	// after it, as an item's run is at loopd's max_run_minutes. Default 15.
 	PlanTurnMinutes int `json:"plan_turn_minutes,omitempty"`
@@ -126,8 +130,8 @@ type Config struct {
 	// (key, slug or alias): staging, or the dev-box sandbox (the default for a repo not named).
 	QATargets map[string]QATarget `json:"qa_target,omitempty"`
 
-	path                       string
-	ciWait, mainWait, ciGiveUp time.Duration
+	path                                   string
+	ciWait, mainWait, ciGiveUp, mainGiveUp time.Duration
 }
 
 // RepoConfig is one repository the runner works on, keyed by the item's repo field.
@@ -447,7 +451,7 @@ func (c *Config) normalize() error {
 		to        *time.Duration
 		def       time.Duration
 	}{{"land_ci_wait", c.LandCIWait, &c.ciWait, 30 * time.Minute}, {"land_main_wait", c.LandMainWait, &c.mainWait, 30 * time.Minute},
-		{"land_ci_give_up", c.LandCIGiveUp, &c.ciGiveUp, 3 * time.Hour}} {
+		{"land_ci_give_up", c.LandCIGiveUp, &c.ciGiveUp, 3 * time.Hour}, {"land_main_give_up", c.LandMainGiveUp, &c.mainGiveUp, 3 * time.Hour}} {
 		*w.to = w.def
 		if w.val == "" {
 			continue
