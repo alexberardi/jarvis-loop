@@ -44,3 +44,12 @@ item came back to the user (#194 cycled held → conflict → rebuild → review
 the PR's code means (main renamed a function the PR calls) carries; the review of the new head,
 which has the delta and the remerge diff, is what catches that. A rebase is never carried (the
 approved commit is not in the history): builds are told to merge.
+
+**Land carries it too (2026-12-25, #180).** Land's own update of a behind branch (a merge of
+origin/<base>) used to re-hold an approved PR on every pass while main was busy. Land now carries
+the user's approval over a head it reached from the approved one by merges of the base alone, with
+no conflict at all (`ApprovalDelta.Clean`, the same rule as land's carry of the review approval:
+nobody reviewed a resolution), and sends the delta with `merged`; loopd moves the approval with
+the same `carryApproval` before the merge gate, so a non-merge commit, a merge of another branch
+or a changed line still needs the user's approval of the new head. No reviewer reads that clean
+merge: like the review approval, it is git's own merge of what was approved and the base.

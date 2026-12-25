@@ -195,6 +195,63 @@ func TestApprovalDelta(t *testing.T) {
 }
 
 // outsideConflicts compares a resolved file with git's merge of it (conflict markers in).
+// #180: land carries the user's held approval over a head only on a Clean delta: merges of
+// origin/main and nothing else, with no conflict.
+func TestLandApprovalCarryClean(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		build func(r carryRepo) (approved, head string)
+		clean bool
+	}{
+		{"one land merge of main", func(r carryRepo) (string, string) {
+			r.write("b.txt", "pr\n")
+			approved := r.commit("pr")
+			r.onMain("c.txt", "main\n")
+			return approved, r.merge(nil)
+		}, true},
+		{"two land merges of main", func(r carryRepo) (string, string) {
+			r.write("b.txt", "pr\n")
+			approved := r.commit("pr")
+			r.onMain("c.txt", "main\n")
+			r.merge(nil)
+			r.onMain("d.txt", "main again\n")
+			return approved, r.merge(nil)
+		}, true},
+		{"an extra non-merge commit", func(r carryRepo) (string, string) {
+			r.write("b.txt", "pr\n")
+			approved := r.commit("pr")
+			r.onMain("c.txt", "main\n")
+			r.merge(nil)
+			r.write("e.txt", "sneaked in\n")
+			return approved, r.commit("extra")
+		}, false},
+		{"a merge whose second parent is not on the base", func(r carryRepo) (string, string) {
+			r.write("b.txt", "pr\n")
+			approved := r.commit("pr")
+			gitT(r.t, r.dir, "switch", "-q", "-c", "side", "main")
+			r.write("f.txt", "side\n")
+			r.commit("side")
+			gitT(r.t, r.dir, "switch", "-q", "loop/7-x")
+			gitT(r.t, r.dir, "-c", "user.name=t", "-c", "user.email=t@example.com", "merge", "-q", "--no-ff", "--no-edit", "side")
+			return approved, gitT(r.t, r.dir, "rev-parse", "HEAD")
+		}, false},
+		{"a merge of main with a conflict", func(r carryRepo) (string, string) {
+			r.write("a.txt", "1\n2\n3\n4 pr\n5\n6\n7\n8\n9\n")
+			approved := r.commit("pr")
+			r.onMain("a.txt", "1\n2\n3\n4 main\n5\n6\n7\n8\n9\n")
+			return approved, r.merge(map[string]string{"a.txt": "1\n2\n3\n4 pr and main\n5\n6\n7\n8\n9\n"})
+		}, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := newCarryRepo(t)
+			approved, head := c.build(r)
+			if d := r.delta(approved, head); d.Clean() != c.clean {
+				t.Fatalf("Clean() = %v, want %v: %+v", d.Clean(), c.clean, d)
+			}
+		})
+	}
+}
+
 func TestKeptOutsideConflicts(t *testing.T) {
 	merged := "a\nb\n<<<<<<< ours\nx\n=======\ny\n>>>>>>> theirs\nc\nd\n"
 	for _, c := range []struct {

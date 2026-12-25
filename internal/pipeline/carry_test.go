@@ -152,3 +152,38 @@ func TestHeldMerge(t *testing.T) {
 	_, err = ApplyHeldMerge(it, "nope", "n")
 	wantCode(t, err, CodeInvalidField)
 }
+
+// #180: land merged a head it reached from the user's approved one (sha1) by merging main in; the
+// runner sends the delta with merged, and the approval moves on the same check as review's carry.
+func TestLandMergeCarriesApproval(t *testing.T) {
+	landItem := func() Item {
+		it := carryItem()
+		it.Stage, it.HeadSHA = Land, sha1
+		return it
+	}
+	landMerged := func(extra map[string]string) Advance {
+		a := merged(sha2, []string{"M internal/modules/auth/session.go"})
+		a.Fields["carry_from"], a.Fields["carry_merges"] = sha1, shaM
+		for k, v := range extra {
+			a.Fields[k] = v
+		}
+		return a
+	}
+	tr, err := ApplyAdvance(landItem(), landMerged(nil), t0)
+	wantCode(t, err, "")
+	if a := tr.Item.Approval; tr.To != Done || a == nil || a.HeadSHA != sha2 || a.CarriedFrom != sha1 || noteOf(tr, KindApprovalCarried) == nil {
+		t.Fatalf("not carried: %s %+v %+v", tr.To, a, tr.Also)
+	}
+	for name, extra := range map[string]map[string]string{
+		"no delta":                {"carry_from": ""},
+		"a non-merge commit":      {"carry_problem": "commits on the branch since the approval that are not a merge of origin/main: abc1234"},
+		"own lines changed":       {"carry_changed": "internal/modules/chat/x.go"},
+		"a hold-path conflict":    {"carry_conflicts": "internal/modules/auth/token.go"},
+		"delta of another commit": {"carry_from": shaM},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := ApplyAdvance(landItem(), landMerged(extra), t0)
+			wantCode(t, err, CodeApprovalRequired)
+		})
+	}
+}

@@ -38,6 +38,20 @@ func (d ApprovalDelta) Carryable() bool {
 	return d.Problem == "" && len(d.Changed) == 0 && len(d.Merges) > 0
 }
 
+// Clean reports whether the delta is clean merges of the base: carryable with no conflict, so
+// the new head is git's own merge of the approved one and the base and nobody resolved anything.
+// Land carries approvals only over clean deltas (it has no reviewer to read a resolution).
+func (d ApprovalDelta) Clean() bool {
+	return d.Carryable() && len(d.Conflicts) == 0
+}
+
+// carryFields puts the delta in an advance's fields, for loopd's carryApproval.
+func carryFields(fields map[string]string, d ApprovalDelta) {
+	fields["carry_from"], fields["carry_merges"] = d.From, strings.Join(d.Merges, " ")
+	fields["carry_conflicts"], fields["carry_changed"] = strings.Join(d.Conflicts, "\n"), strings.Join(d.Changed, "\n")
+	fields["carry_problem"] = clip(d.Problem, 500)
+}
+
 // MaxDeltaDiff caps the remerge diff a delta keeps.
 const MaxDeltaDiff = 40_000
 

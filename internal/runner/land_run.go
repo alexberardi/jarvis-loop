@@ -44,6 +44,9 @@ type landRun struct {
 	// reviewCarriedFrom is the reviewed head a pass of landFacts carried the review approval
 	// from, when the PR's head moved past it only by clean merges of the base ("" otherwise).
 	reviewCarriedFrom string
+	// approvalCarry is the delta a pass of landFacts carried the user's held approval over (nil
+	// when none): the head moved past the approved one only by clean merges of the base (#180).
+	approvalCarry *ApprovalDelta
 }
 
 // ciGiveUp is land_ci_give_up: how long CI may stay pending on one head over all land runs.
@@ -251,6 +254,9 @@ func (r *Runner) land(ctx context.Context, cl *Claim, agent string) {
 			if lr.reviewCarriedFrom != "" {
 				d.Fields["review_carried_from"] = lr.reviewCarriedFrom
 			}
+			if lr.approvalCarry != nil {
+				carryFields(d.Fields, *lr.approvalCarry)
+			}
 			if r.landAdvance(report, lr, d, f.Paths) {
 				r.startMainWatch(ctx, lr, after.MergeCommit, lr.mainTip)
 			}
@@ -329,7 +335,7 @@ func (r *Runner) landFacts(ctx context.Context, lr *landRun) (LandFacts, error) 
 		unlock := r.lockMirror(lr.mirror)
 		delta := r.Git.ApprovalDelta(ctx, lr.mirror, lr.repo.Base, f.ReviewedHead, pr.HeadRefOid)
 		unlock()
-		if delta.Problem == "" && len(delta.Changed) == 0 && len(delta.Conflicts) == 0 && len(delta.Merges) > 0 {
+		if delta.Clean() {
 			lr.log.Info("land: the review approval carries over clean merges of the base",
 				"from", short7(f.ReviewedHead), "to", short7(pr.HeadRefOid))
 			lr.reviewCarriedFrom, f.ReviewedHead = f.ReviewedHead, pr.HeadRefOid
@@ -340,8 +346,22 @@ func (r *Runner) landFacts(ctx context.Context, lr *landRun) (LandFacts, error) 
 			f.BuildEvidence++
 		}
 	}
+	lr.approvalCarry = nil
 	if it.Approval != nil {
 		f.ApprovedHead = it.Approval.HeadSHA
+		// #180: the user's approval of a held head carries over clean merges of the base, as the
+		// review's does above (land's own update of a behind branch would otherwise re-hold it on
+		// every pass while main is busy). loopd checks the delta again on merged (carryApproval).
+		if f.ApprovedHead != pr.HeadRefOid {
+			unlock := r.lockMirror(lr.mirror)
+			delta := r.Git.ApprovalDelta(ctx, lr.mirror, lr.repo.Base, f.ApprovedHead, pr.HeadRefOid)
+			unlock()
+			if delta.Clean() {
+				lr.log.Info("land: the held approval carries over clean merges of the base",
+					"from", short7(f.ApprovedHead), "to", short7(pr.HeadRefOid))
+				lr.approvalCarry, f.ApprovedHead = &delta, pr.HeadRefOid
+			}
+		}
 	}
 	f.RerunCI = rerunOwed(d.Events, pr.HeadRefOid)
 	f.FollowedBy = d.FollowedBy
