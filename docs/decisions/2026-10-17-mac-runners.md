@@ -29,7 +29,7 @@ offered `macos` (#92 made it visible). The user OK'd two Macs on the LAN, the Ma
   filesystem and the network, as under bubblewrap); refuse writes under HOME, the work root,
   `/tmp` and Homebrew's prefixes (`/opt/homebrew`, `/usr/local`, when they exist); allow them again
   under the worktree, its git admin dir, the fence caches, `verify_writable` and a private TMPDIR
-  (`<work_root>/fence-tmp/t*`, removed when the command ends by a shell outside the fence; what a
+  (`/private/tmp/jl-<uid>-<work root hash>/t*`: short, because a Unix socket path is at most 103 bytes on macOS and tests put sockets under TMPDIR, which `<work_root>/fence-tmp` under a long home left no room for (#142); checked at each command; removed when the command ends by a shell outside the fence; what a
   kill leaves is cleared at the runner's start); refuse them again on the worktree's git plumbing and the read-only paths; the masks
   (`DefaultVerifyMask`, `verify_mask`, the runner's config) can be neither read nor written. Paths
   are resolved (sandbox-exec matches real paths: `/tmp` is `/private/tmp`) and escaped as SBPL

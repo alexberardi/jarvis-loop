@@ -46,3 +46,30 @@ func TestSBPLProfileAllowsSysctl(t *testing.T) {
 		t.Fatalf("the fence has a sysctl rule, which would kill qemu:\n%s", p)
 	}
 }
+
+// The fence's TMPDIR must leave room for a socket under it: macOS's sun_path is 104 bytes, and
+// jarvis-server's tests put control sockets two levels under TMPDIR (#142: the mbp's
+// <work_root>/fence-tmp/t<n> left too little). The darwin root is short, per uid and per work root.
+func TestFenceTmpFitsASocket(t *testing.T) {
+	for _, tc := range []struct {
+		tmp string
+		ok  bool
+	}{
+		{"/private/tmp/jl-501-0123abcd/t1234567890", true},
+		{"/tmp", true},
+		{"/Users/alexanderberardi/.cache/jarvis-loop/work/fence-tmp/t3295017459", false},
+	} {
+		err := checkSocketRoom(tc.tmp)
+		if (err == nil) != tc.ok {
+			t.Errorf("checkSocketRoom(%q) = %v, want ok %v", tc.tmp, err, tc.ok)
+		}
+	}
+	long := "/Users/alexanderberardi/.cache/jarvis-loop/work"
+	root := darwinFenceTmpRoot(501, long)
+	if !strings.HasPrefix(root, "/private/tmp/jl-501-") || root == darwinFenceTmpRoot(501, long+"2") || root == darwinFenceTmpRoot(502, long) {
+		t.Errorf("root %q is not per uid and work root under /private/tmp", root)
+	}
+	if err := checkSocketRoom(root + "/t1234567890"); err != nil {
+		t.Error(err)
+	}
+}
