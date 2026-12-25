@@ -1265,8 +1265,8 @@ func TestLeaseEndedWhilePreparing(t *testing.T) {
 	}
 }
 
-// A build that holds the emulator gets loopd's longer cap (pipeline.MaxRunFor), for its own kill
-// and its verify deadline (runVerify goes by maxRun) alike; review and plain builds keep max_run_minutes (#150).
+// A build or QA run that holds the emulator gets loopd's longer cap (pipeline.MaxRunFor), for its own kill
+// and its verify deadline (runVerify goes by maxRun) alike (#150, QA #177); review and plain runs keep max_run_minutes.
 func TestDeviceBuildCap(t *testing.T) {
 	g := newRig(t, fakeclaude.Hang)
 	for _, c := range []struct {
@@ -1277,6 +1277,8 @@ func TestDeviceBuildCap(t *testing.T) {
 		{StageBuild, []string{pipeline.ResourceEmulator}, 90 * time.Minute},
 		{StageBuild, nil, 45 * time.Minute},
 		{StageReview, []string{pipeline.ResourceEmulator}, 45 * time.Minute},
+		{StageQA, []string{pipeline.ResourceMacOS}, 90 * time.Minute},
+		{StageQA, nil, 45 * time.Minute},
 	} {
 		ru := &run{stage: c.stage, item: Item{Resources: c.res}}
 		if got := g.r.maxRun(g.ctx, ru); got != c.want {

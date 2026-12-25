@@ -1290,8 +1290,8 @@ func (r *Runner) agentCommand(ru *run) *exec.Cmd {
 	return cmd
 }
 
-// maxRun is the run's time cap: loopd's max_run_minutes (45 by default), longer for a build that
-// holds a device (pipeline.MaxRunFor, as loopd's sweep judges it), or a plan turn's own.
+// maxRun is the run's time cap: loopd's max_run_minutes (45 by default), longer for a build or QA run
+// that holds a device (pipeline.MaxRunFor, as loopd's sweep judges it), or a plan turn's own.
 func (r *Runner) maxRun(ctx context.Context, ru *run) time.Duration {
 	maxRun := 45 * time.Minute
 	if ctl, err := r.Client.Control(ctx); err == nil && ctl.MaxRunMinutes > 0 {

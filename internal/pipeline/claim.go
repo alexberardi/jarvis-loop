@@ -564,17 +564,17 @@ func JudgeLease(claimedAt, expiresAt, now time.Time, maxRun time.Duration) Lease
 	return LeaseLive
 }
 
-// DeviceRunFactor is how much longer a build that holds a device (the emulator, a Mac's simulator)
-// may run than the cap: the APK build, the emulator boot and the Maestro loops eat most of a
-// plain cap before the agent can iterate (#150).
+// DeviceRunFactor is how much longer a build or QA run that holds a device (the emulator, a Mac's
+// simulator) may run than the cap: the APK build, the emulator boot and the Maestro loops eat most
+// of a plain cap before the agent can iterate (#150), and QA's walk of every screen does too (#177).
 const DeviceRunFactor = 2
 
 // MaxRunFor is the time cap of a run of stage on an item with resources: maxRun (loopd's
-// max_run_minutes), times DeviceRunFactor for a build that needs the emulator or a Mac. The runner
+// max_run_minutes), times DeviceRunFactor for a build or QA run that needs the emulator or a Mac. The runner
 // and loopd's sweep both go by it, so the runner stops (and saves its work) before loopd calls it
 // overtime.
 func MaxRunFor(maxRun time.Duration, stage Stage, resources []string) time.Duration {
-	if stage == Build && (slices.Contains(resources, ResourceEmulator) || slices.Contains(resources, ResourceMacOS)) {
+	if (stage == Build || stage == QA) && (slices.Contains(resources, ResourceEmulator) || slices.Contains(resources, ResourceMacOS)) {
 		return DeviceRunFactor * maxRun
 	}
 	return maxRun

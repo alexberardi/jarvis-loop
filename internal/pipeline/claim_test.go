@@ -551,7 +551,9 @@ func TestMaxRunFor(t *testing.T) {
 		{Build, nil, cap},
 		{Build, []string{"gpu"}, cap},
 		{Review, []string{ResourceEmulator}, cap},
-		{QA, []string{ResourceEmulator}, cap},
+		{QA, []string{ResourceEmulator}, 90 * time.Minute},
+		{QA, []string{ResourceMacOS}, 90 * time.Minute},
+		{QA, nil, cap},
 	} {
 		if got := MaxRunFor(cap, c.stage, c.res); got != c.want {
 			t.Errorf("MaxRunFor(%s, %v) = %s, want %s", c.stage, c.res, got, c.want)
