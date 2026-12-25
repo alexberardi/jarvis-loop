@@ -56,6 +56,10 @@ offered `macos` (#92 made it visible). The user OK'd two Macs on the LAN, the Ma
   per runner either; the Macs offer neither. A `macos` limit of 1 keeps one Mac item at a time. Since
   2026-10-18 the last free slot is held for a Mac item that can run
   ([2026-10-18-slot-hold](2026-10-18-slot-hold.md)).
+  *Superseded for the resource limits* by
+  [2026-12-24-runner-self-care](2026-12-24-runner-self-care.md): `gpu`, `voice`, `emulator` and
+  `macos` are each runner's own capacity, `<resource>_total` caps one across runners, and
+  `gpu_total` defaults to 2. `active_agents` and the stage limits stay global.
 
 ## Not done
 
