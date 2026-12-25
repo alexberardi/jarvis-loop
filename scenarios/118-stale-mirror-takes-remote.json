@@ -1,0 +1,37 @@
+{
+  "name": "stale-mirror-takes-remote",
+  "about": "#154: a build commits in the runner's mirror and never pushes it (here a question; on the mini, an OOM), while another runner pushes newer work to the item's branch. The remote is the record of a loop branch: the next claim keeps the mirror's commit under refs/backup/, resets the branch to the remote's head and builds on it, instead of parking the item as 'diverged'.",
+  "stages": ["build", "review"],
+  "steps": [
+    {"do": "add", "item": "a", "title": "Tidy the digest"},
+    {"do": "triage", "item": "a"},
+    {"do": "script", "item": "a", "play": "good"},
+    {"do": "script", "item": "a", "for": "review", "play": "bounce"},
+    {"do": "runner", "claims": "a"},
+    {"do": "runner_idle"},
+    {"do": "runner", "claims": "a"},
+    {"do": "runner_idle"},
+    {"do": "expect", "stage": {"a": "build"}},
+    {"do": "script", "item": "a", "play": "commit_ask"},
+    {"do": "runner", "claims": "a"},
+    {"do": "runner_idle"},
+    {"do": "expect", "stage": {"a": "needs_you"}},
+    {"do": "push", "item": "a", "file": "docs/theirs.md", "text": "another runner's pushed work\n"},
+    {"do": "script", "item": "a", "play": "good"},
+    {"do": "reply", "item": "a", "as": "approver", "text": "one feature file is enough"},
+    {"do": "wait", "stage": {"a": "build"}},
+    {"do": "runner", "claims": "a"},
+    {"do": "runner_idle"}
+  ],
+  "expect": {
+    "stage": {"a": "review"},
+    "events": [
+      {"item": "a", "kind": "advanced", "outcome": "pr_opened", "actor": "runner", "data": {"pr_action": "^opened$"}, "count": 1},
+      {"item": "a", "kind": "advanced", "outcome": "pr_opened", "actor": "runner", "data": {"pr_action": "^updated$"}, "count": 1}
+    ],
+    "no_events": [{"item": "a", "kind": "advanced", "outcome": "failed"}
+    ],
+    "remote": {"files": {"a": ["feature.txt", "docs/theirs.md"]}},
+    "prs": 1
+  }
+}
