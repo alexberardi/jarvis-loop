@@ -390,6 +390,24 @@ func TestHarnessClientIsolated(t *testing.T) {
 	}
 }
 
+// #165: a Maestro flow run through loop-harness can write its deps and its logs: ~/.maestro and
+// ~/.cache/maestro are writable in the session fence (and the cache dir made) though verify_writable
+// does not name them and ~/.cache does not exist yet.
+func TestHarnessRunWritesMaestroCache(t *testing.T) {
+	g := newRig(t, fakeclaude.Good)
+	home := g.fakeHome()
+	os.MkdirAll(filepath.Join(home, ".maestro", "deps"), 0o755)
+	g.harnessRepo("")
+	g.harnessSession()
+	code, out, err := call(t, harness.OpRun, `printf 'deps\n' > "$HOME/.maestro/deps/applesimutils" && mkdir -p "$HOME/.cache/maestro/logs" && printf 'log\n' > "$HOME/.cache/maestro/logs/maestro.log" && echo "maestro: 1 flow passed"`)
+	if err != nil || code != 0 || !strings.Contains(out, "maestro: 1 flow passed") {
+		t.Fatalf("run: %d %q %v", code, out, err)
+	}
+	if _, err := os.Stat(filepath.Join(home, ".cache", "maestro", "logs", "maestro.log")); err != nil {
+		t.Fatalf("the log is not on the host: %v", err)
+	}
+}
+
 // The keeper: up's processes and its /tmp survive between runs, which see them; runs get the
 // runner's environment, not what up exported; at the session's end the keeper is killed (with
 // what it started) and down runs once.

@@ -36,7 +36,7 @@ func TestFenceMaestroWritableWithoutConfig(t *testing.T) {
 // ~/.cache is read-only there, so Maestro cannot make it itself on a runner it never ran on.
 func TestFenceMaestroCacheWritable(t *testing.T) {
 	home, dir := t.TempDir(), t.TempDir()
-	r := &Runner{Cfg: &Config{WorkRoot: t.TempDir(), VerifyWritable: DefaultVerifyWritable(home)}}
+	r := &Runner{Cfg: &Config{WorkRoot: t.TempDir(), VerifyWritable: []string{filepath.Join(home, ".android")}}}
 	cmd, err := r.fenceCommand(fenceSpec{dir: dir, script: "true", home: home})
 	if err != nil {
 		t.Fatal(err)
