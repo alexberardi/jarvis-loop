@@ -74,6 +74,9 @@ func (r *Runner) fenceCommand(f fenceSpec) (*exec.Cmd, error) {
 	return cmd, nil
 }
 
+// fenceTmpRoot: none, the private /tmp is the TMPDIR here.
+func (r *Runner) fenceTmpRoot() string { return "" }
+
 // probeAgentSandbox does what Claude Code's sandbox does to start a Bash command: inside
 // bubblewrap's user namespace, a nested one that writes /proc/self/setgroups (its apply-seccomp
 // step). Any failure, bwrap missing included, is the problem: the agents' sandbox needs both.

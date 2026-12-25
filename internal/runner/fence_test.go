@@ -245,6 +245,11 @@ func TestFenceHomeIsReadOnly(t *testing.T) {
 		fmt.Fprintf(&script, "if (echo pwned >> %s) 2>/dev/null; then echo 'wrote %s'; else echo 'denied %s'; fi\n", p, p, p)
 	}
 	script.WriteString("git status --short >/dev/null && echo 'git status ok'\n")
+	if runtime.GOOS == "darwin" {
+		// A socket two levels under TMPDIR, as jarvis-server's tests make (#142); perl truncates a
+		// path too long for sun_path, so the socket must be there under its full name.
+		script.WriteString(`d="$TMPDIR/settings-start-1627895190"; mkdir "$d" && perl -MSocket -e 'socket(S,PF_UNIX,SOCK_STREAM,0) && bind(S,pack_sockaddr_un($ARGV[0])) or die "$!\n"' "$d/control.sock" && test -S "$d/control.sock" && echo 'socket ok'` + "\n")
+	}
 	g.verifyRepo(VerifyStep{Name: "writes", Run: script.String()})
 	id := g.toBuild("Add a feature")
 	g.runOnce()
@@ -265,8 +270,11 @@ func TestFenceHomeIsReadOnly(t *testing.T) {
 	if brew != "" && !strings.Contains(out, "denied "+brew+"\n") {
 		t.Errorf("want denied %s:\n%s", brew, out)
 	}
+	if runtime.GOOS == "darwin" && !strings.Contains(out, "socket ok") {
+		t.Errorf("a Unix socket under the fence's TMPDIR does not bind:\n%s", out)
+	}
 	if runtime.GOOS == "darwin" {
-		if left, _ := filepath.Glob(filepath.Join(g.r.Cfg.WorkRoot, "fence-tmp", "t*")); len(left) > 0 {
+		if left, _ := filepath.Glob(filepath.Join(g.r.fenceTmpRoot(), "t*")); len(left) > 0 {
 			t.Errorf("the private TMPDIRs were not removed: %v", left)
 		}
 	}

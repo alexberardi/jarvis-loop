@@ -133,10 +133,14 @@ const fencedGitConfig = "[user]\n\tname = jarvis-loop verify\n\temail = jarvis-l
 
 // ProbeFence checks once that the fence (fenceName: bubblewrap on Linux, sandbox-exec on macOS)
 // runs here; the answer is kept. loop-runner calls it at start; setup and verify refuse to run
-// without it. It first clears what killed fenced commands left in the runner's fence-tmp.
+// without it. It first clears what killed fenced commands left in the runner's fence-tmp and
+// (macOS) its fence TMPDIR root.
 func (r *Runner) ProbeFence() error {
 	r.fenceOnce.Do(func() {
 		os.RemoveAll(filepath.Join(r.Config().WorkRoot, "fence-tmp"))
+		if root := r.fenceTmpRoot(); root != "" {
+			os.RemoveAll(root)
+		}
 		cmd, err := r.fenced(Home(), "true", nil, nil)
 		if err == nil {
 			if out, e := cmd.CombinedOutput(); e != nil {
