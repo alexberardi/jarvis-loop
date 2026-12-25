@@ -7,6 +7,7 @@
 //	loop-runner [--config ~/.config/jarvis-loop/runner.json] [--once] [--dry-run]
 //	loop-runner reload|drain [--config ...]
 //	loop-runner version
+//	loop-runner maestro-filter --coverage .maestro/COVERAGE.md --changed $LOOP_CHANGED [--smoke nav-tabs]
 //
 // SIGHUP (loop-runner reload) reloads the config for the next claim; live runs keep theirs, and an
 // invalid file is refused with a log line. SIGUSR1 (loop-runner drain) stops claiming, waits for
@@ -27,11 +28,13 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"os/signal"
 	"path/filepath"
 	"slices"
+	"strings"
 	"syscall"
 
 	"github.com/alexberardi/jarvis-loop/internal/build"
@@ -74,6 +77,41 @@ func version() error {
 	return nil
 }
 
+// maestroFilter prints runner.MaestroFilter's --filter for a mobile verify step: the changed
+// screens' flows plus smoke, or nothing (the whole suite) when a file cannot be read (#186).
+func maestroFilter(args []string, stdout, stderr io.Writer) error {
+	fs := flag.NewFlagSet("maestro-filter", flag.ContinueOnError)
+	coverage := fs.String("coverage", "", "the mobile repo's .maestro/COVERAGE.md")
+	changed := fs.String("changed", "", "the changed paths, one per line ($LOOP_CHANGED)")
+	smoke := fs.String("smoke", "nav-tabs", "comma-separated flows that always run")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	cov, err := os.ReadFile(*coverage)
+	if err == nil {
+		var ch []byte
+		if ch, err = os.ReadFile(*changed); err == nil {
+			var smokes []string
+			for _, s := range strings.Split(*smoke, ",") {
+				if s = strings.TrimSpace(s); s != "" {
+					smokes = append(smokes, s)
+				}
+			}
+			var paths []string
+			for _, p := range strings.Split(string(ch), "\n") {
+				if p != "" {
+					paths = append(paths, p)
+				}
+			}
+			fmt.Fprintln(stdout, runner.MaestroFilter(string(cov), paths, smokes))
+			return nil
+		}
+	}
+	fmt.Fprintln(stderr, "loop-runner maestro-filter: running every flow:", err)
+	fmt.Fprintln(stdout)
+	return nil
+}
+
 const defaultConfig = "~/.config/jarvis-loop/runner.json"
 
 func run(args []string) error {
@@ -82,6 +120,9 @@ func run(args []string) error {
 	}
 	if len(args) > 0 && args[0] == "version" {
 		return version()
+	}
+	if len(args) > 0 && args[0] == "maestro-filter" {
+		return maestroFilter(args[1:], os.Stdout, os.Stderr)
 	}
 	fs := flag.NewFlagSet("loop-runner", flag.ContinueOnError)
 	cfgPath := fs.String("config", defaultConfig, "runner config (0600)")
