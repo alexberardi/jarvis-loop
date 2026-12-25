@@ -68,10 +68,14 @@ func TestVerifyPasses(t *testing.T) {
 	env := g.read(filepath.Join(ev, "env.txt"))
 	for _, want := range []string{"LOOP_ITEM=1\n", "LOOP_HEAD=" + head + "\n", "LOOP_WORKTREE=" + filepath.Join(g.r.Cfg.WorkRoot, "1-build") + "\n",
 		"LOOP_EVIDENCE_DIR=" + ev + "\n", "LOOP_SANDBOX=loop-1-verify\n", "LOOP_REPO=alex/demo\n", "LOOP_BASE=main\n",
-		"LOOP_MIRROR=" + g.r.mirrorPath("demo") + "\n"} {
+		"LOOP_MIRROR=" + g.r.mirrorPath("demo") + "\n",
+		"LOOP_CHANGED=" + filepath.Join(run, "verify", "verify-1-unit-tests", "changed.txt") + "\n"} {
 		if !strings.Contains(env, want) {
 			t.Errorf("verify env lacks %q:\n%s", want, env)
 		}
+	}
+	if got := g.read(filepath.Join(run, "verify", "verify-1-unit-tests", "changed.txt")); got != "feature.txt\n" {
+		t.Errorf("LOOP_CHANGED file %q, want the changed paths one per line", got)
 	}
 	if strings.Contains(env, "LOOP_TOKEN") {
 		t.Error("the verify step got loopd's token")

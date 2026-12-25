@@ -220,7 +220,8 @@ type VerifyStep struct {
 	// Name is how the PR footer, the evidence labels and the next build's notes name the step.
 	Name string `json:"name"`
 	// Run is a bash command line. Its environment has LOOP_ITEM, LOOP_HEAD, LOOP_WORKTREE,
-	// LOOP_EVIDENCE_DIR, LOOP_SANDBOX, LOOP_REPO, LOOP_BASE and LOOP_MIRROR. LOOP_SANDBOX is
+	// LOOP_EVIDENCE_DIR, LOOP_SANDBOX, LOOP_REPO, LOOP_BASE, LOOP_MIRROR and LOOP_CHANGED (a file:
+	// the change's paths, one per line, a rename's old path too; see maestro-filter). LOOP_SANDBOX is
 	// verify's own name (loop-<item>-verify), apart from the agent's harness; use it, as in
 	// `scripts/sandbox up --name $LOOP_SANDBOX || exit 3; …; scripts/sandbox down --name
 	// $LOOP_SANDBOX --purge`. Exit 3 says the sandbox did not come up: with a harness, the runner

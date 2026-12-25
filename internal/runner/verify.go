@@ -459,7 +459,7 @@ func (r *Runner) verifySteps(ctx context.Context, ru *run, steps []VerifyStep, h
 				limit, capped = left, true
 			}
 		}
-		res, err := r.verifyStep(ctx, ru, offset+i+1, st, head, limit, deadline)
+		res, err := r.verifyStep(ctx, ru, offset+i+1, st, head, paths, limit, deadline)
 		if err == nil && canPurge(ru, st) && verifyEnvFailure(res) {
 			// The sandbox did not come up (a home left over, a seeding error): purge and try once
 			// more before blaming the change (#327).
@@ -472,7 +472,7 @@ func (r *Runner) verifySteps(ctx context.Context, ru *run, steps []VerifyStep, h
 				capped = limit < st.Timeout()
 				limit = min(limit, st.Timeout())
 			}
-			res, err = r.verifyStep(ctx, ru, offset+i+1, st, head, limit, deadline)
+			res, err = r.verifyStep(ctx, ru, offset+i+1, st, head, paths, limit, deadline)
 			res.Retried = first
 		}
 		if err != nil {
@@ -607,7 +607,7 @@ func anyMatch(globs []string, paths []pipeline.ChangedPath) bool {
 
 // verifyStep runs one step: in the worktree, or a fresh checkout of another configured repo at its
 // base; output to a log in the run dir; files from LOOP_EVIDENCE_DIR collected.
-func (r *Runner) verifyStep(ctx context.Context, ru *run, n int, st VerifyStep, head string, limit time.Duration, deadline time.Time) (VerifyResult, error) {
+func (r *Runner) verifyStep(ctx context.Context, ru *run, n int, st VerifyStep, head string, paths []pipeline.ChangedPath, limit time.Duration, deadline time.Time) (VerifyResult, error) {
 	res := VerifyResult{Name: st.Name, Cmd: stepCmd(st.Run)}
 	tag := fmt.Sprintf("verify-%d-%s", n, Slug(st.Name))
 	dir := filepath.Join(ru.dir, "verify", tag)
@@ -654,7 +654,20 @@ func (r *Runner) verifyStep(ctx context.Context, ru *run, n int, st VerifyStep, 
 	case st.Pytest != nil:
 		err = r.pytestVerify(ctx, ru, st, head, evDir, dir, logf, limit, &res)
 	default:
-		res.ExitCode, res.TimedOut, err = r.verifyProcess(ctx, ru, cwd, st.Run, r.verifyEnv(ru, head, evDir, ru.verifySandbox), []string{dir}, logf, st.Name, limit)
+		// LOOP_CHANGED: the change's paths, one per line, so a step can pick what to run (#186).
+		changedFile := filepath.Join(dir, "changed.txt")
+		var b strings.Builder
+		for _, p := range paths {
+			if p.OldPath != "" {
+				b.WriteString(p.OldPath + "\n")
+			}
+			b.WriteString(p.Path + "\n")
+		}
+		if err = os.WriteFile(changedFile, []byte(b.String()), 0o600); err != nil {
+			break
+		}
+		env := append(r.verifyEnv(ru, head, evDir, ru.verifySandbox), "LOOP_CHANGED="+changedFile)
+		res.ExitCode, res.TimedOut, err = r.verifyProcess(ctx, ru, cwd, st.Run, env, []string{dir}, logf, st.Name, limit)
 	}
 	logf.Close()
 	res.Seconds = int(r.Clock.Now().Sub(started).Seconds())

@@ -99,6 +99,21 @@ worked while loopd was on the dev box, kept for a rollback.
    allowed. The runner probes it at start and refuses to run setup or verify without it. Tools
    that write elsewhere in HOME (Xcode's `~/Library/Developer/Xcode/DerivedData`,
    `~/Library/Caches/...`) need those paths in `verify_writable`.
+   - **The Maestro verify steps play only the changed screens' flows** (#186): the whole suite
+     (35+ flows) ran past the run's cap on a one-line change. Give the iOS step (and the Android
+     mobile step, if it plays the suite) a `--filter` from `loop-runner maestro-filter`, which reads
+     the mobile worktree's `.maestro/COVERAGE.md` and the changed paths (`$LOOP_CHANGED`) and prints
+     the flows of the changed screens plus `nav-tabs` (`--smoke` to change it), or nothing (every
+     flow) when it cannot place a change (a component, navigation, a subflow, `package.json`,
+     native code, an unmapped screen):
+
+     ```sh
+     scripts/e2e ios --sandbox-env … --mobile-repo "$LOOP_WORKTREE" --filter "$(loop-runner maestro-filter --coverage "$LOOP_WORKTREE/.maestro/COVERAGE.md" --changed "$LOOP_CHANGED")"
+     ```
+
+     Keep the step's other arguments as they are; use the runner binary's full path if
+     `loop-runner` is not on the fence's `PATH`. The regression run (`@jarvis-loop regression
+     mobile`) still plays every flow.
 7. **launchd**: `~/Library/LaunchAgents/net.alexberardi.loop-runner.plist`:
 
    ```xml
