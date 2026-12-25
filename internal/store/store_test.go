@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -1060,5 +1061,35 @@ func TestMaxRunTimeAllowsVerifyLockWait(t *testing.T) {
 	}
 	if d, _ := s.GetItem(ctx, it.ID); d.Item.Stage != pipeline.NeedsYou {
 		t.Fatalf("overtime item: %+v", d.Item)
+	}
+}
+
+// A run over its cap only for waiting on a shared lock past the allowance ("run exceeded 45
+// minutes; last note: waiting for the verify lock") goes back to its queue, not to the user.
+func TestOvertimeFromALockWaitRequeues(t *testing.T) {
+	s, clk := open(t)
+	ctx := context.Background()
+	it := add(t, s, "x", "")
+	c := claim(t, s, "a")
+	for i := range 19 { // 76 minutes, the last 40 waiting for the lock
+		clk.Advance(4 * time.Minute)
+		wait := &pipeline.Activity{Phase: "verify", Step: "waiting for the verify lock", LockWaitS: int64(max(0, (i+1)*4-36) * 60)}
+		if _, err := s.HeartbeatActivity(ctx, runner, c.Lease.ID, "waiting for the verify lock", wait); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.Sweep(ctx); err != nil {
+		t.Fatal(err)
+	}
+	d, _ := s.GetItem(ctx, it.ID)
+	if d.Lease != nil || d.Item.Stage != pipeline.Triage || d.Item.Question != "" {
+		t.Fatalf("after a lock-bound overtime: lease %+v item %+v", d.Lease, d.Item)
+	}
+	i := slices.IndexFunc(d.Events, func(e Event) bool { return e.Kind == "run_requeued" })
+	if i < 0 || d.Events[i].Data["reason"] != "lock_wait" || slices.ContainsFunc(d.Events, func(e Event) bool { return e.Kind == "run_overtime" }) {
+		t.Fatalf("events: %+v", d.Events)
+	}
+	if got := claim(t, s, "b"); got.Item.ID != it.ID {
+		t.Fatalf("not claimable again: %+v", got.Item)
 	}
 }

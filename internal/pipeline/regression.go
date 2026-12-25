@@ -81,22 +81,8 @@ func regressionFits(c Control, reg *RegCandidate, live []LiveLease, req ClaimReq
 	if !subset(reg.Resources, req.Capabilities) {
 		return false
 	}
-	for _, r := range reg.Resources {
-		limit, ok := c.Limits[r]
-		if !ok {
-			continue
-		}
-		n := 0
-		for _, l := range live {
-			if slices.Contains(l.Resources, r) {
-				n++
-			}
-		}
-		if n >= limit {
-			return false
-		}
-	}
-	return true
+	// The resources' limits as an item's (itemBlocks): each runner's own, and any loop-wide total.
+	return itemBlocks(c, Item{Stage: Build, Resources: reg.Resources}, nil, newLoad(live, req.Runner), false) == ""
 }
 
 // RegressionTaker says some runner seen within RunnerSeenWindow of now can take a run that needs

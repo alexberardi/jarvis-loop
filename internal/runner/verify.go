@@ -304,12 +304,7 @@ func (r *Runner) acquireVerifyLock(ctx context.Context, ru *run) (func(), error)
 		return func() { closeLock(f) }, nil
 	}
 	r.Log.Info("waiting for the verify lock", "item", ru.item.ID, "lock", r.cfgOf(ru).VerifyLock)
-	waitStart := r.Clock.Now()
-	atomic.StoreInt64(&ru.lockSince, waitStart.UnixNano())
-	defer func() {
-		atomic.AddInt64(&ru.lockWait, int64(r.Clock.Now().Sub(waitStart)))
-		atomic.StoreInt64(&ru.lockSince, 0)
-	}()
+	defer r.lockWaiting(ru)()
 	var f *os.File
 	var lerr error
 	got := make(chan struct{})
@@ -330,6 +325,17 @@ func (r *Runner) acquireVerifyLock(ctx context.Context, ru *run) (func(), error)
 		return nil, fmt.Errorf("the verify lock %s: %w", r.cfgOf(ru).VerifyLock, lerr)
 	}
 	return func() { closeLock(f) }, nil
+}
+
+// lockWaiting starts counting a wait of ru on a shared lock (the verify lock, the item's earlier
+// run); the func it returns ends it. loopd adds the waits to the run's cap (#119).
+func (r *Runner) lockWaiting(ru *run) (done func()) {
+	waitStart := r.Clock.Now()
+	atomic.StoreInt64(&ru.lockSince, waitStart.UnixNano())
+	return func() {
+		atomic.AddInt64(&ru.lockWait, int64(r.Clock.Now().Sub(waitStart)))
+		atomic.StoreInt64(&ru.lockSince, 0)
+	}
 }
 
 // lockWaitS is the seconds ru has waited for the verify lock by now, the current wait included.

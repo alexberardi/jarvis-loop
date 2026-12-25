@@ -106,7 +106,11 @@ type Runner struct {
 	draining atomic.Bool
 	waits    waitSet // what Run waits on, for the drain's log
 
-	// runMu is read-held by each claim until its run ends, and held by an upgrade's build and swap.
+	// prepared is a new build waiting to be swapped in (Upgrade; its goroutine only), and
+	// upgradeHold keeps claims off meanwhile, so the live runs end and the runner goes idle.
+	prepared    *preparedUpgrade
+	upgradeHold atomic.Bool
+	// runMu is read-held by each claim until its run ends, and held by an upgrade's swap.
 	runMu  sync.RWMutex
 	liveMu sync.Mutex
 	live   map[int64]*liveRun // item -> its agent run on this runner, until its cleanup ends (#453)
@@ -303,7 +307,7 @@ func (r *Runner) ClaimAndRunIn(ctx context.Context, stages []string) (bool, erro
 
 // claimAndRunIn claims with claimCtx and works the claim with ctx.
 func (r *Runner) claimAndRunIn(claimCtx, ctx context.Context, stages []string) (bool, error) {
-	if r.Draining() {
+	if r.Draining() || r.upgradeHold.Load() {
 		return false, nil
 	}
 	if !r.runMu.TryRLock() {

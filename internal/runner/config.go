@@ -100,12 +100,13 @@ type Config struct {
 	Bwrap          string   `json:"bwrap,omitempty"`
 	SandboxExec    string   `json:"sandbox_exec,omitempty"`
 	// MemoryMax caps each agent session and fenced command (memcap.go): a size ("8G", "512M"), a
-	// percentage of the machine's RAM ("25%"), or "off". Default 25%.
+	// percentage of the machine's RAM ("25%"), or "off". Default sized from RAM (DefaultMemoryCaps).
 	MemoryMax string `json:"memory_max,omitempty"`
 	memLimit  int64
 	// HarnessMemoryMax caps the harness's fences and the verify steps, the commands that build
 	// apps (an Android JS bundle plus Gradle needs more than 25% of 30 GB, #95): the same forms,
-	// default 16G (the user's pick), never below memory_max; off when memory_max is off.
+	// default RAM less a reserve for the user (DefaultMemoryCaps), never below memory_max; off when
+	// memory_max is off.
 	HarnessMemoryMax string `json:"harness_memory_max,omitempty"`
 	harnessMemLimit  int64
 	// Qwen is the Qwen builder for items whose builder is qwen (qwen.go); nil: they build with
@@ -493,10 +494,7 @@ func (c *Config) normalize() error {
 		return err
 	}
 	c.memLimit = lim
-	if c.HarnessMemoryMax == "" {
-		c.HarnessMemoryMax = "16G"
-	}
-	hlim, err := MemoryLimit(c.HarnessMemoryMax, totalMemory())
+	hlim, err := HarnessMemoryLimit(c.HarnessMemoryMax, totalMemory())
 	if err != nil {
 		return fmt.Errorf("harness_memory_max: %w", err)
 	}

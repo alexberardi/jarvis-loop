@@ -156,7 +156,7 @@ func TestFrozenAdmitsEveryMainRedP1(t *testing.T) {
 	if it, ok := Choose(DefaultControl(), []Item{live}, nil, nil, ClaimRequest{Runner: "r", Agent: "a"}, frozen); !ok || it.ID != 7 {
 		t.Fatalf("the live main-red P1 is not claimable while the freeze names a closed item: %+v, %v", it, ok)
 	}
-	if r := WaitReason(DefaultControl(), Pace{}, live, nil, nil, nil, frozen, nil, nil); r == WaitFrozen {
+	if r := WaitReason(DefaultControl(), Pace{}, live, nil, nil, nil, frozen, nil, nil, nil); r == WaitFrozen {
 		t.Errorf("wait reason %q", r)
 	}
 }

@@ -1,0 +1,22 @@
+{
+  "name": "emulator-per-runner",
+  "about": "2026-12-24: control.limits.emulator=1 held every emulator item to one across the dev box and the mini, though each has its own emulator. A resource's limit is each runner's own now: while another runner (the hand runner) runs an emulator item, the sandbox's runner, which has an emulator too, claims the second one at once. A loop-wide cap is emulator_total.",
+  "capabilities": ["emulator"],
+  "stages": ["build"],
+  "steps": [
+    {"do": "add", "item": "a", "via": "slack", "title": "pairing flow", "text": "[mobile] verify the pairing flow on the emulator"},
+    {"do": "triage", "item": "a", "resources": "emulator"},
+    {"do": "add", "item": "b", "via": "slack", "title": "settings flow", "text": "[mobile] verify the settings flow on the emulator"},
+    {"do": "triage", "item": "b", "resources": "emulator"},
+    {"do": "hand_claim", "item": "a", "capabilities": "emulator"},
+    {"do": "runner", "claims": "b"},
+    {"do": "runner_idle"}
+  ],
+  "expect": {
+    "stage": {"a": "build", "b": "review"},
+    "leased": {"a": true},
+    "events": [
+      {"item": "b", "kind": "advanced", "outcome": "pr_opened", "actor": "runner", "count": 1}
+    ]
+  }
+}

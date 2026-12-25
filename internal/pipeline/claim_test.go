@@ -419,3 +419,72 @@ func TestActivityLockWait(t *testing.T) {
 		t.Error("a negative lock wait passed")
 	}
 }
+
+// A resource's limit is each runner's own (TotalSuffix): with emulator:1, the dev box and the
+// mini each run an emulator item at once; a runner at its own limit waits; "emulator_total" caps
+// the resource across runners; the flow panel reads a resource as full when every runner offering
+// it is.
+func TestResourceLimitsPerRunner(t *testing.T) {
+	ctl := DefaultControl() // emulator: 1
+	capped := DefaultControl()
+	capped.Limits = map[string]int{"emulator": 1, "emulator_total": 1}
+	items := []Item{waiting(1, Build, "P2", time.Hour, "emulator"), waiting(2, Build, "P2", 0, "emulator")}
+	devbox := ClaimRequest{Runner: "devbox", Agent: "a", Capabilities: []string{"emulator"}}
+	mini := ClaimRequest{Runner: "mini", Agent: "b", Capabilities: []string{"emulator"}}
+	onDevbox := []LiveLease{{ItemID: 1, Runner: "devbox", Stage: Build, Resources: []string{"emulator"}}}
+	for _, c := range []struct {
+		name string
+		ctl  Control
+		live []LiveLease
+		req  ClaimRequest
+		want int64
+	}{
+		{"the first runner gets one", ctl, nil, devbox, 1},
+		{"the other runner gets one at once", ctl, onDevbox, mini, 2},
+		{"the busy runner waits for its own emulator", ctl, onDevbox, devbox, 0},
+		{"a total caps it across runners", capped, onDevbox, mini, 0},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			got, ok := Choose(c.ctl, items, nil, c.live, c.req, nil)
+			if !ok && c.want != 0 || ok && got.ID != c.want {
+				t.Errorf("got %d (ok %v), want %d", got.ID, ok, c.want)
+			}
+		})
+	}
+	it := items[1]
+	for _, c := range []struct {
+		name    string
+		ctl     Control
+		offered map[string]int
+		want    string
+	}{
+		{"another runner offers one", ctl, map[string]int{"emulator": 2}, WaitReady},
+		{"the only runner is busy", ctl, map[string]int{"emulator": 1}, LimitReason("emulator", 1)},
+		{"the total is reached", capped, map[string]int{"emulator": 2}, LimitReason("emulator_total", 1)},
+	} {
+		if got := WaitReason(c.ctl, Pace{Agents: 4}, it, nil, onDevbox, nil, nil, nil, nil, c.offered); got != c.want {
+			t.Errorf("%s: WaitReason %q, want %q", c.name, got, c.want)
+		}
+	}
+}
+
+// An overtime run is lock-bound when, without its whole lock wait, it is inside the cap.
+func TestLockBound(t *testing.T) {
+	const capMin = 45
+	for _, c := range []struct {
+		name       string
+		a          *Activity
+		ranMinutes int
+		want       bool
+	}{
+		{"no activity", nil, 80, false},
+		{"no lock wait", &Activity{}, 80, false},
+		{"40 of 76 minutes waiting", &Activity{LockWaitS: 40 * 60}, 76, true},
+		{"10 of 55 minutes waiting: 45 working", &Activity{LockWaitS: 10 * 60}, 55, false},
+		{"a huge wait does not overflow", &Activity{LockWaitS: 1 << 62}, 80, true},
+	} {
+		if got := LockBound(c.a, t0, t0.Add(time.Duration(c.ranMinutes)*time.Minute), capMin*time.Minute); got != c.want {
+			t.Errorf("%s: got %v, want %v", c.name, got, c.want)
+		}
+	}
+}

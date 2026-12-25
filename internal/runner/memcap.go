@@ -66,15 +66,41 @@ wait "$c"; rc=$?
 kill "$w" 2>/dev/null
 exit $rc`
 
+// DefaultMemoryCaps are the caps sized from the machine's RAM (total bytes) for a runner.json that
+// names none (docs/decisions/2026-12-24-runner-self-care.md): a reserve of max(4 GiB, 20% of RAM)
+// stays for the user and the OS, the harness and verify commands get the rest (at least half the
+// RAM), and an agent session 25% of RAM but at least 8 GiB, an Android build an agent runs itself
+// (peaks 4.6–7.6 GiB), and never above the harness cap. 16 GiB: 8 and 12 GiB; 30 GiB: 8 and 24 GiB.
+func DefaultMemoryCaps(total int64) (agent, harness int64) {
+	harness = max(total-max(4<<30, total/5), total/2)
+	return min(max(total/4, 8<<30), harness), harness
+}
+
+// HarnessMemoryLimit is harness_memory_max's cap: MemoryLimit's, with "" the harness cap of
+// DefaultMemoryCaps (16G when the total is unknown).
+func HarnessMemoryLimit(spec string, total int64) (int64, error) {
+	if strings.TrimSpace(spec) != "" {
+		return MemoryLimit(spec, total)
+	}
+	if total <= 0 {
+		return 16 << 30, nil
+	}
+	_, h := DefaultMemoryCaps(total)
+	return h, nil
+}
+
 // MemoryLimit is the per-command memory cap in bytes from spec (Config.MemoryMax): "off" none
-// (0), "" 25% of total, "N%" of total, or a size ("8G", "512M", "1048576").
+// (0), "" the agent cap of DefaultMemoryCaps, "N%" of total, or a size ("8G", "512M", "1048576").
 func MemoryLimit(spec string, total int64) (int64, error) {
 	spec = strings.TrimSpace(spec)
 	switch {
 	case spec == "off":
 		return 0, nil
+	case spec == "" && total > 0:
+		agent, _ := DefaultMemoryCaps(total)
+		return agent, nil
 	case spec == "":
-		spec = "25%"
+		spec = "25%" // refused below: the total is unknown
 	}
 	if p, ok := strings.CutSuffix(spec, "%"); ok {
 		n, err := strconv.ParseFloat(p, 64)

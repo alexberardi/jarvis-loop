@@ -1096,7 +1096,7 @@ func liveSnapshot(tx *sql.Tx) ([]pipeline.LiveLease, error) {
 	}
 	snap := make([]pipeline.LiveLease, len(live))
 	for i, l := range live {
-		snap[i] = pipeline.LiveLease{ItemID: l.ItemID, Stage: l.Stage, Resources: l.Resources,
+		snap[i] = pipeline.LiveLease{ItemID: l.ItemID, Runner: l.Runner, Stage: l.Stage, Resources: l.Resources,
 			Claude: l.Stage != pipeline.Land && l.Builder != pipeline.BuilderQwen, Qwen: l.Builder == pipeline.BuilderQwen}
 	}
 	turnLeases, err := livePlanLeases(tx)
@@ -1118,7 +1118,7 @@ func liveSnapshot(tx *sql.Tx) ([]pipeline.LiveLease, error) {
 		return nil, err
 	}
 	if reg != nil && reg.Status == RegRunning {
-		snap = append(snap, pipeline.LiveLease{Stage: pipeline.RegressionStage, Resources: reg.Resources(), Holds: reg.Overnight()})
+		snap = append(snap, pipeline.LiveLease{Stage: pipeline.RegressionStage, Runner: reg.Runner, Resources: reg.Resources(), Holds: reg.Overnight()})
 	}
 	return snap, nil
 }
@@ -1388,6 +1388,15 @@ func (s *Store) sweep(tx *sql.Tx) error {
 			it, err := loadItem(tx, l.ItemID)
 			if err != nil {
 				return err
+			}
+			if pipeline.LockBound(l.Activity, l.ClaimedAt, now, ctl.MaxRun()) {
+				// Over only for waiting on a shared lock: back to its queue, not to the user.
+				tr := pipeline.OvertimeRequeue(it, l.Note, time.Duration(l.Activity.LockWaitS)*time.Second)
+				tr.Data["lease"], tr.Data["runner"], tr.Data["agent"] = l.ID, l.Runner, l.Agent
+				if err := s.event(tx, transitionEvent(l.ItemID, "loopd", tr)); err != nil {
+					return err
+				}
+				continue
 			}
 			tr := pipeline.Overtime(it, l.Note, ctl.MaxRun())
 			var fell *pipeline.Note

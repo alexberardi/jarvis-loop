@@ -99,7 +99,7 @@ func TestWaitReason(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			if got := WaitReason(c.ctl, normal, c.it, c.deps, c.live, c.unservable, c.frozen, c.holds, nil); got != c.want {
+			if got := WaitReason(c.ctl, normal, c.it, c.deps, c.live, c.unservable, c.frozen, c.holds, nil, nil); got != c.want {
 				t.Fatalf("WaitReason = %q, want %q", got, c.want)
 			}
 		})
@@ -143,7 +143,7 @@ func TestWaitReasonPaced(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			if got := WaitReason(ctl, c.pace, c.it, nil, c.live, nil, c.frozen, nil, c.builders); got != c.want {
+			if got := WaitReason(ctl, c.pace, c.it, nil, c.live, nil, c.frozen, nil, c.builders, nil); got != c.want {
 				t.Fatalf("WaitReason = %q, want %q", got, c.want)
 			}
 		})
@@ -178,7 +178,7 @@ func TestWaitReasonOvernight(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			if got := WaitReason(c.ctl, c.pace, c.it, c.deps, overnight, nil, c.frozen, nil, nil); got != c.want {
+			if got := WaitReason(c.ctl, c.pace, c.it, c.deps, overnight, nil, c.frozen, nil, nil, nil); got != c.want {
 				t.Fatalf("WaitReason = %q, want %q", got, c.want)
 			}
 		})
@@ -248,7 +248,7 @@ func TestWaitReasonAgreesWithChoose(t *testing.T) {
 							for _, it := range items {
 								w, _ := ChooseWorkPaced(ctl, pace, []Item{it}, deps, lv, nil, nil, nil, holds, r, frozen)
 								chosen := w.Item != nil
-								why := WaitReason(ctl, pace, it, deps, lv, nil, frozen, holds, builders)
+								why := WaitReason(ctl, pace, it, deps, lv, nil, frozen, holds, builders, nil)
 								if chosen != (why == WaitReady) {
 									t.Errorf("%d agents, %d held, pace %d/%d, builders %v, claude %v, overnight %v, item %d: ChooseWork %v, WaitReason %q",
 										ctl.ActiveAgents, len(holds), pace.Level, pace.Agents, builders, claude, night, it.ID, chosen, why)
