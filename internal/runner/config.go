@@ -44,6 +44,9 @@ type Config struct {
 	// regression (regression.go) and qa (QA runs of merged items, qa.go) only when named.
 	Stages   []string `json:"stages,omitempty"`
 	WorkRoot string   `json:"work_root"`
+	// MinFreeGB is the free disk under the work root below which the runner claims only land
+	// (default 20; disk.go).
+	MinFreeGB int `json:"min_free_gb,omitempty"`
 	// Claude and Guard are the binaries; Guard defaults to loop-guard next to the runner.
 	Claude string `json:"claude"`
 	Guard  string `json:"guard"`
@@ -407,12 +410,18 @@ func Expand(p string) string {
 // limit).
 const DefaultLandSlots = 3
 
+// DefaultMinFreeGB is a runner's free-disk floor when its config does not say.
+const DefaultMinFreeGB = 20
+
 func (c *Config) normalize() error {
 	if c.Slots <= 0 {
 		c.Slots = 1
 	}
 	if c.LandSlots <= 0 {
 		c.LandSlots = DefaultLandSlots
+	}
+	if c.MinFreeGB <= 0 {
+		c.MinFreeGB = DefaultMinFreeGB
 	}
 	if c.PollSeconds <= 0 {
 		c.PollSeconds = 30

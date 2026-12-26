@@ -67,6 +67,8 @@ type Scenario struct {
 	NodeBroken bool `json:"node_broken,omitempty"`
 	// AndroidBroken: the runner offers the emulator but its SDK has no NDK, as the mbp's (#175).
 	AndroidBroken bool `json:"android_broken,omitempty"`
+	// DiskLow: the runner's work root has less free disk than its floor, as devbox at 100% (#199).
+	DiskLow bool `json:"disk_low,omitempty"`
 	// SetupBroken: the demo repo's setup fails with npm not found, as the devbox's did before the
 	// runner probed its node (#69).
 	SetupBroken bool `json:"setup_broken,omitempty"`

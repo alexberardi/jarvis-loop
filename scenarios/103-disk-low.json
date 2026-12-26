@@ -1,0 +1,17 @@
+{
+  "name": "disk-low",
+  "about": "A runner whose work root's disk is under its free-disk floor (#199: devbox at 100%, the emulator would not start and #198's build failed late). It drops the fence's Go build cache, is still under the floor, and claims no triage or build: the item waits untouched, no failure, no needs_you.",
+  "stages": ["triage", "build", "review", "land"],
+  "disk_low": true,
+  "steps": [
+    {"do": "add", "item": "a", "title": "Chime volume"},
+    {"do": "runner", "claims": "none"},
+    {"do": "clock", "advance": "61m"},
+    {"do": "runner", "claims": "none"},
+    {"do": "expect", "stage": {"a": "triage"}}
+  ],
+  "expect": {
+    "stage": {"a": "triage"},
+    "no_events": [{"item": "a", "kind": "claimed"}, {"item": "a", "kind": "failed"}]
+  }
+}

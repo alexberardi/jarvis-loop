@@ -84,8 +84,11 @@ type Runner struct {
 	// the SDK's NDK and build-tools and runs `java -version` (toolchain.go).
 	AndroidProbe func(ctx context.Context) string
 	androidh     goHealth
-	pyMu         sync.Mutex
-	pyh          map[string]*goHealth // per python path and node spec
+	// DiskFree is the bytes free on a path's file system; nil uses statfs (disk.go).
+	DiskFree func(path string) (uint64, error)
+	diskh    goHealth
+	pyMu     sync.Mutex
+	pyh      map[string]*goHealth // per python path and node spec
 
 	fenceOnce sync.Once
 	fenceErr  error
@@ -324,6 +327,12 @@ func (r *Runner) claimAndRunIn(claimCtx, ctx context.Context, stages []string) (
 		return false, nil
 	}
 	if why := r.Paused(); why != "" {
+		if !slices.Contains(stages, StageLand) {
+			return false, nil
+		}
+		stages = []string{StageLand}
+	}
+	if r.diskLow() != "" {
 		if !slices.Contains(stages, StageLand) {
 			return false, nil
 		}

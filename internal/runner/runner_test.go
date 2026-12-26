@@ -213,7 +213,8 @@ func newRig(t *testing.T, scenario string) *rig {
 	}
 	// The agents' sandbox works (fake claude runs unsandboxed): no real probe in unit tests.
 	r.SandboxProbe = func(context.Context) string { return "" }
-	r.AndroidProbe = func(context.Context) string { return "" } // nor of the host's Android SDK
+	r.AndroidProbe = func(context.Context) string { return "" }       // nor of the host's Android SDK
+	r.DiskFree = func(string) (uint64, error) { return 1 << 40, nil } // nor of the host's disk
 	// macOS's fence TMPDIRs live outside the work root (in /private/tmp).
 	if tmpRoot := r.fenceTmpRoot(); tmpRoot != "" {
 		t.Cleanup(func() { os.RemoveAll(tmpRoot) })
