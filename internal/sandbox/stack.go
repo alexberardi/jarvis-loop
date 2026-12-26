@@ -126,6 +126,8 @@ type Options struct {
 	NodeBroken bool
 	// AndroidBroken makes the runner's Android probe fail (#175): it claims without the emulator.
 	AndroidBroken bool
+	// DiskLow makes the runner's work root report 1 GB free (#199): it claims only land.
+	DiskLow bool
 	// SetupBroken gives the demo repo a setup that fails with npm not found (#69).
 	SetupBroken bool
 	// MemoryMax is the runner's memory_max (Scenario.MemoryMax).
@@ -508,6 +510,11 @@ func StartStack(opts Options) (st *Stack, err error) {
 	s.Runner.AndroidProbe = func(context.Context) string { return "" }
 	if opts.AndroidBroken {
 		s.Runner.AndroidProbe = func(context.Context) string { return "no ndk in /Users/x/Library/Android/sdk" }
+	}
+	// Nor the host's disk: plenty free unless the scenario says not.
+	s.Runner.DiskFree = func(string) (uint64, error) { return 1 << 40, nil }
+	if opts.DiskLow {
+		s.Runner.DiskFree = func(string) (uint64, error) { return 1 << 30, nil }
 	}
 	if opts.NodeBroken {
 		s.Runner.NodeProbe = func(context.Context, string) string {

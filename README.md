@@ -185,6 +185,9 @@ PR check, for runs with `tools/fakeclaude`
   `opencode`), build runs whose plan piece says `builder: qwen` run OpenCode in the verify fence
   against jarvisd, through a runner proxy that adds the app credentials. A second bounce hands the
   item to Claude ([decision](docs/decisions/2026-10-16-qwen-builder.md)).
+- **Free-disk floor:** before each claim the runner checks the free disk under `work_root`; below
+  `min_free_gb` (default 20) it deletes `<work_root>/fence-cache/go-build`, and if still below,
+  claims only land and logs one `disk low` warning until space is back (#199).
 - **Reload and drain:** `loop-runner reload` (SIGHUP) reads `runner.json` again for the next claim;
   live runs keep their config, and a bad file is refused with a log line. To update the binary,
   `loop-runner drain` (SIGUSR1) claims nothing new, shows as draining on the board (and logs what
