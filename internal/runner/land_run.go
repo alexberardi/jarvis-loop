@@ -170,12 +170,15 @@ func (r *Runner) land(ctx context.Context, cl *Claim, agent string) {
 				if f.RerunCI && !reran {
 					// Once per run, whatever loopd took: a re-run that GitHub refused leaves the red standing.
 					reran = true
-					if r.rerunPRFailed(ctx, lr, f.PR) {
+					ok, refused := r.rerunPRFailed(ctx, lr, f.PR)
+					if ok {
 						if !sleep("land: re-running the failed CI jobs once") {
 							return
 						}
 						continue
 					}
+					// #195: the red below is the one the orchestrator already answered, not a new failure.
+					d.Fields["reason"] = "re-running the failed CI jobs was refused (" + refused + "), so the red the orchestrator answered stands: " + d.Fields["reason"]
 				}
 				r.landCIFailure(ctx, lr, f.PR)
 				if sha := r.landMainFixed(ctx, lr, f.PR.HeadRefOid); sha != "" {
@@ -522,26 +525,48 @@ func runsInProgress(checks []Check) bool {
 }
 
 // rerunPRFailed re-runs the failed jobs behind the PR's failed checks once, and records it
-// (ci_rerun) so that no later land run re-runs them again. It says whether GitHub took any re-run:
-// when it took none, the red stands and the item goes back to build.
-func (r *Runner) rerunPRFailed(ctx context.Context, lr *landRun, pr LandPR) bool {
-	var names []string
+// (ci_rerun) so that no later land run re-runs them again. It says whether GitHub took any re-run
+// and, when it took none, gh's refusal: the red stands and the item goes back to build.
+func (r *Runner) rerunPRFailed(ctx context.Context, lr *landRun, pr LandPR) (bool, string) {
+	var names, errs []string
 	var ids []int64
 	for _, run := range ciRunsFromChecks(pr.Checks) {
-		if err := r.Land.RerunFailed(ctx, lr.repo.Slug, run.ID); err != nil {
+		if err := r.Land.RerunFailed(ctx, lr.repo.Slug, run.ID); err != nil && !r.runRestarted(ctx, lr, pr.HeadRefOid, run.ID) {
 			lr.log.Warn("re-running the PR's failed jobs", "run", run.ID, "err", err)
+			errs = append(errs, fmt.Sprintf("run %d: %s", run.ID, clip(oneLine(RedactTokens(err.Error())), 300)))
 			continue
 		}
 		names, ids = append(names, run.Name), append(ids, run.ID)
 	}
 	data := map[string]any{"head_sha": pr.HeadRefOid, "jobs": strings.Join(names, ", "), "runs": ids}
+	if len(names) == 0 {
+		data["error"] = strings.Join(errs, "; ")
+		if len(errs) == 0 {
+			data["error"] = "no failed run found behind the PR's checks"
+		}
+	}
 	if err := r.Client.Event(ctx, lr.item.ID, "ci_rerun", data); err != nil {
 		lr.log.Warn("ci_rerun event", "err", err)
 	}
 	if len(names) == 0 {
-		lr.log.Info("red CI: no failed job could be re-run", "head", short7(pr.HeadRefOid))
-		return false
+		lr.log.Info("red CI: no failed job could be re-run", "head", short7(pr.HeadRefOid), "err", data["error"])
+		return false, data["error"].(string)
 	}
 	lr.log.Info("red CI: re-running the failed jobs once", "jobs", names, "head", short7(pr.HeadRefOid))
-	return true
+	return true, ""
+}
+
+// runRestarted says whether GitHub runs run id again after gh reported an error re-running it
+// (#195: gh failed after GitHub had started the re-run, or another land run had started it).
+func (r *Runner) runRestarted(ctx context.Context, lr *landRun, head string, id int64) bool {
+	runs, err := r.Land.CommitRuns(ctx, lr.repo.Slug, head)
+	if err != nil {
+		return false
+	}
+	for _, run := range runs {
+		if run.ID == id && run.Status != "" && run.Status != "completed" {
+			return true
+		}
+	}
+	return false
 }
