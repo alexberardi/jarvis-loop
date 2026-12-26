@@ -1,7 +1,10 @@
 package runner
 
 import (
+	"errors"
+	"fmt"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/alexberardi/jarvis-loop/internal/fakeclaude"
@@ -134,5 +137,50 @@ func TestRunsInProgress(t *testing.T) {
 		if got := runsInProgress(tc.checks); got != tc.want {
 			t.Errorf("%s: got %v, want %v", tc.name, got, tc.want)
 		}
+	}
+}
+
+// #195: gh refuses the owed re-run. When GitHub did start it anyway (the run is in progress again),
+// land counts it as taken and waits; when it did not, the ci_rerun event and the bounce reason say
+// the re-run was refused, with gh's error, instead of re-reporting the old red as a new failure.
+func TestLandRerunRefused(t *testing.T) {
+	for _, started := range []bool{false, true} {
+		name := map[bool]string{false: "not started", true: "started anyway"}[started]
+		t.Run(name, func(t *testing.T) {
+			g := newRig(t, fakeclaude.Good)
+			id, it, gh := g.landOwingRerun(t, []Check{{Name: "check", Bucket: BucketFail, URL: "https://github.com/alex/demo/actions/runs/78"}})
+			gh.mu.Lock()
+			gh.rerunErr = errors.New("HTTP 502: gateway")
+			status := "completed"
+			if started {
+				status = "in_progress"
+			}
+			gh.runs = []WorkflowRun{{ID: 78, Name: "ci", Status: status}}
+			gh.mu.Unlock()
+
+			if started {
+				wait := g.runAsync()
+				g.clk.BlockUntil(2) // the heartbeat and the poll after the re-run
+				if e := g.lastEvent(id, "ci_rerun"); e == nil || e.Data["jobs"] != "check" || e.Data["error"] != nil {
+					t.Fatalf("ci_rerun event %+v; log:\n%s", e, g.logs.String())
+				}
+				gh.setChecks(BucketPass)
+				g.clk.Advance(LandPollEvery)
+				wait()
+				if d := g.item(id).Item; d.Stage != pipeline.Done || len(gh.merges) != 1 {
+					t.Fatalf("stage %s, merges %v; log:\n%s", d.Stage, gh.merges, g.logs.String())
+				}
+				return
+			}
+			g.runOnce()
+			e := g.lastEvent(id, "ci_rerun")
+			if e == nil || e.Data["head_sha"] != it.HeadSHA || e.Data["jobs"] != "" || !strings.Contains(fmt.Sprint(e.Data["error"]), "HTTP 502") {
+				t.Fatalf("ci_rerun event %+v", e)
+			}
+			reason, _ := g.advanced(id).Data["reason"].(string)
+			if !strings.Contains(reason, "re-running the failed CI jobs was refused") || !strings.Contains(reason, "HTTP 502") {
+				t.Fatalf("reason %q; log:\n%s", reason, g.logs.String())
+			}
+		})
 	}
 }
