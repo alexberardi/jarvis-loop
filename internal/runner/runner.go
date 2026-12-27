@@ -487,6 +487,8 @@ type run struct {
 	// noResult: the agent exited cleanly with no result.json; work resumes its session once
 	// (resumedForResult), which counts as the stage's one retry.
 	noResult, resumedForResult bool
+	// resultFromOutput: a qwen build printed its result instead of writing it (#217).
+	resultFromOutput bool
 	// first is the refused attempt's numbers, which the run's metrics and footer add to the
 	// retry's.
 	first streamStats
@@ -1159,9 +1161,11 @@ type outcome struct {
 type streamStats struct {
 	initMode string
 	// initAuth is the init event's apiKeySource: where claude got its credentials.
-	initAuth    string
-	sessionID   string
-	lastText    string
+	initAuth  string
+	sessionID string
+	lastText  string
+	// finalText is a qwen run's last text unclipped (to 1 MiB), for a result it printed (#217).
+	finalText   string
 	toolResults int
 	limit       *LimitHit
 	result      *resultEvent
@@ -1735,6 +1739,9 @@ func (r *Runner) metrics(ru *run, out outcome, f map[string]string) map[string]s
 	if ru.resumedForResult {
 		f["result_resumed"] = "true"
 	}
+	if ru.resultFromOutput {
+		f["result_from_output"] = "true"
+	}
 	return f
 }
 
@@ -1844,7 +1851,18 @@ func (r *Runner) report(ctx context.Context, ru *run, out outcome, log *slog.Log
 		r.advance(ctx, ru, "usage_limit", r.metrics(ru, out, f), nil)
 		return
 	}
-	raw, err := readResult(filepath.Join(ru.wt, ".loop", "result.json"))
+	resPath := filepath.Join(ru.wt, ".loop", "result.json")
+	raw, err := readResult(resPath)
+	if errors.Is(err, fs.ErrNotExist) && ru.builder == pipeline.BuilderQwen {
+		// qwen may print the result in its reply instead of writing it (#217): one fenced json
+		// block with an outcome is taken as the file, and checked as one.
+		if b := printedResult(out.stats.finalText); b != nil {
+			if werr := os.WriteFile(resPath, b, 0o644); werr == nil {
+				r.Log.Warn("result: taken from the agent's last output; it did not write .loop/result.json", "item", ru.item.ID, "stage", ru.stage)
+				raw, err, ru.resultFromOutput = b, nil, true
+			}
+		}
+	}
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) && out.reason == endExited && out.exitCode == 0 && out.stats.sessionID != "" && !ru.retried {
 			// The agent ended its turn without a result, as one waiting on a background command
@@ -2130,6 +2148,24 @@ func safeName(n string) string {
 		n = n[:80]
 	}
 	return n
+}
+
+var fencedJSON = regexp.MustCompile("(?s)```json[ \\t]*\\n(.*?)\\n[ \\t]*```")
+
+// printedResult is the body of text's one fenced json block when it is a JSON object with an
+// outcome; nil when there is none, several, or it does not parse.
+func printedResult(text string) []byte {
+	m := fencedJSON.FindAllStringSubmatch(text, 2)
+	if len(m) != 1 {
+		return nil
+	}
+	var v struct {
+		Outcome *json.RawMessage `json:"outcome"`
+	}
+	if json.Unmarshal([]byte(m[0][1]), &v) != nil || v.Outcome == nil {
+		return nil
+	}
+	return []byte(m[0][1])
 }
 
 func readResult(p string) ([]byte, error) {

@@ -639,7 +639,9 @@ const NoResultNote = NoResultHeading + "\nYour last turn ended without `.loop/re
 	"(`run_in_background`, Monitor or `&`). This is a one-shot run: it ends when you stop, a background task never reports back, " +
 	"and its process is gone now. This is the same session, resumed once, in the same worktree.\n\n" +
 	"Re-run in the foreground what you were waiting for (raise the Bash `timeout`, up to 600000 ms, or split a long check), " +
-	"then finish with `.loop/result.json` as the brief (still in `.loop/brief.md`) says. If this run ends without it too, the item goes to the user.\n"
+	"then finish with `.loop/result.json` as the brief (still in `.loop/brief.md`) says. If this run ends without it too, the item goes to the user.\n\n" +
+	"Printing the result JSON in your reply does not count: create the file `.loop/result.json` with your file-write tool " +
+	"(or `cat > .loop/result.json <<'EOF'`), then end your turn.\n"
 
 // followedByLine names the items filed after this one, for ask_steps' follow_up and a PR's
 // remaining parts ("" when none).

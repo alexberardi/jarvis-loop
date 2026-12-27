@@ -121,6 +121,11 @@ const (
 	// result, as the agents of #208 did; resumed with the runner's note, it plays the stage's usual.
 	// It plays in any stage.
 	Background = "background"
+	// Printed builds as Good but prints its result in a fenced json block (a PR body over 1500
+	// characters) instead of writing .loop/result.json, as qwen did in #217; resumed, it prints it
+	// again. PrintedTwo prints two such blocks.
+	Printed    = "printed"
+	PrintedTwo = "printed_two"
 	// MergeMain is good on a fresh branch; on a rerun (a held PR's conflict rebuild) it merges
 	// origin/<base> into the branch and resolves each conflict by keeping both sides of the hunk,
 	// changing nothing else. MergeMainExtra does the same and also adds a file in the merge commit:
@@ -544,6 +549,10 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if stage != "product" && stage != "engineering" && bytes.Contains(brief, []byte("`.loop/context/blueprint.md`")) {
 		f.bash("cat .loop/context/blueprint.md")
 	}
+	if (scenario == Printed || scenario == PrintedTwo) && bytes.HasPrefix(brief, []byte(noResultHeading)) {
+		f.result("```json\n{\"outcome\": \"ready_for_pr\"}\n```")
+		return 0
+	}
 	if scenario == Background {
 		if !bytes.HasPrefix(brief, []byte(noResultHeading)) {
 			f.tool("Bash", map[string]any{"command": "go test -race ./... > .loop/scratch/race.log 2>&1", "description": "the race suite",
@@ -681,6 +690,16 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		"evidence": []any{map[string]string{"file": "evidence/after.txt", "label": "tests"}}}
 	if len(sc.Proof) > 0 {
 		result["proof"] = sc.Proof
+	}
+	if scenario == Printed || scenario == PrintedTwo {
+		result["pr_body"] = body + "\n\n" + strings.Repeat("A long PR body. ", 120)
+		res, _ := json.MarshalIndent(result, "", "  ")
+		text := "Done. The result:\n\n```json\n" + string(res) + "\n```"
+		if scenario == PrintedTwo {
+			text += "\n\nOr, shorter:\n\n```json\n{\"outcome\": \"question\", \"question\": \"?\"}\n```"
+		}
+		f.result(text)
+		return 0
 	}
 	res, _ := json.Marshal(result)
 	f.write(".loop/result.json", string(res))

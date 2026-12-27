@@ -345,6 +345,7 @@ func (r *Runner) handleOpenCode(st *streamStats, line []byte) {
 	case "text":
 		if t := strings.TrimSpace(ev.Part.Text); t != "" {
 			st.lastText = clip(t, 1500)
+			st.finalText = clip(t, 1<<20)
 		}
 	case "tool_use":
 		st.toolResults++
