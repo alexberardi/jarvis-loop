@@ -328,6 +328,7 @@ func TestAllReposHoldRules(t *testing.T) {
 		cmd     = "alexberardi/jarvis-cmd-weather"
 		device  = "alexberardi/jarvis-device-nest"
 		reolink = "alexberardi/jarvis-device-reolink"
+		relay   = "alexberardi/jarvis-relay"
 	)
 	cases := []struct{ repo, line, rule string }{
 		// mobile, both apps
@@ -400,6 +401,16 @@ func TestAllReposHoldRules(t *testing.T) {
 		{reolink, "M .github/workflows/ci.yml", "ci"},
 		{reolink, "D tests/test_x.py", "deleted-test"},
 		{reolink, "A tests/test_new.py", ""},
+		// the Fly sign-in relay (loop item 200)
+		{relay, "M fly.toml", "deploy"},
+		{relay, "M Dockerfile", "deploy"},
+		{relay, "M .github/workflows/ci.yml", "ci"},
+		{relay, "M app/auth.py", "auth"},
+		{relay, "M app/config.py", "secrets"},
+		{relay, "D tests/test_x.py", "deleted-test"},
+		{relay, "M app/main.py", ""},
+		{relay, "A app/google.py", ""},
+		{relay, "A tests/test_new.py", ""},
 	}
 	rules := DefaultHoldRules()
 	for _, c := range cases {
@@ -857,6 +868,9 @@ func TestLoopVerifyGateStaysHeld(t *testing.T) {
 	}
 	if !IsBuiltInHoldRuleSet(defaultHoldRules(loopRules(), true, true)) {
 		t.Fatal("the list before 2026-12-18 is not recognised as built in")
+	}
+	if !IsBuiltInHoldRuleSet(narrowedDefaultHoldRules()) {
+		t.Fatal("the list before jarvis-relay's rules is not recognised as built in")
 	}
 }
 

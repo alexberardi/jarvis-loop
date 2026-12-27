@@ -32,6 +32,7 @@ const (
 	InstallerRepo  = "alexberardi/jarvis-installer"
 	NodeSetupRepo  = "alexberardi/jarvis-node-setup"
 	CommandSDKRepo = "alexberardi/jarvis-command-sdk"
+	RelayRepo      = "alexberardi/jarvis-relay"
 	CmdPackages    = "alexberardi/jarvis-cmd-*"
 	DevicePackages = "alexberardi/jarvis-device-*"
 )
@@ -49,10 +50,17 @@ const (
 // to main publishes the node images): its release and image config, auth and secrets, provisioning
 // and pairing, the install and update scripts that run as root, CI and deleted tests;
 // jarvis-command-sdk (every package imports it): its auth helpers, release config, CI and deleted
-// tests (docs/decisions/2026-10-23-node-setup-hold-rules.md).
+// tests (docs/decisions/2026-10-23-node-setup-hold-rules.md). jarvis-relay (the Fly sign-in
+// relay): its fly.toml and Dockerfile, CI, app/auth.py and app/config.py (secrets and JWT), and
+// deleted tests; the rest of app/ lands on review and CI.
 // Every rule names a repo, so a repo no rule names faces no hold rules at all: a new one belongs
 // in the const block above and in a list here (TestEveryNamedRepoHasHoldRules).
 func DefaultHoldRules() []HoldRule {
+	return append(narrowedDefaultHoldRules(), relayRules(RelayRepo)...)
+}
+
+// narrowedDefaultHoldRules is the default list from 2026-12-18 until jarvis-relay's rules.
+func narrowedDefaultHoldRules() []HoldRule {
 	// Since 2026-12-18 jarvis-server's harness files land on review: verify runs the base's version
 	// of them first and review is their second check (docs/decisions/2026-12-18-trusted-files-second-check.md).
 	// jarvis-loop's own verify gate stays the user's.
@@ -336,10 +344,23 @@ func packageRules(r string) []HoldRule {
 	}, pyTestRules(r)...)
 }
 
+// relayRules: jarvis-relay is the Fly app at jarvis-relay.fly.dev; its deploy config, CI and the
+// files holding its secrets and JWT signing are held. Deploying it stays the user's.
+func relayRules(r string) []HoldRule {
+	return append([]HoldRule{
+		{Name: "deploy", Glob: "fly.toml", Repo: r},
+		{Name: "deploy", Glob: "Dockerfile", Repo: r},
+		{Name: "ci", Glob: ".github/**", Repo: r},
+		{Name: "auth", Glob: "app/auth.py", Repo: r},
+		{Name: "secrets", Glob: "app/config.py", Repo: r},
+	}, pyTestRules(r)...)
+}
+
 // EarlierDefaultHoldRules are the built-in lists earlier loopds shipped: jarvis-server's alone
 // before phase 6, then with jarvis-loop's, then every repo's (phase 6b), then with the trusted
 // files, then #204's narrowed jarvis-loop list, until #549 added jarvis-node-setup's and
-// jarvis-command-sdk's.
+// jarvis-command-sdk's, then the 2026-12-18 list without jarvis-server's trusted files, until
+// jarvis-relay's rules.
 func EarlierDefaultHoldRules() [][]HoldRule {
 	return [][]HoldRule{
 		serverRules(),
@@ -348,6 +369,7 @@ func EarlierDefaultHoldRules() [][]HoldRule {
 		defaultHoldRules(loopRulesV1(), true, false),
 		defaultHoldRules(loopRules(), true, false),
 		defaultHoldRules(loopRules(), true, true),
+		narrowedDefaultHoldRules(),
 	}
 }
 
