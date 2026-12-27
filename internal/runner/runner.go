@@ -1853,9 +1853,10 @@ func (r *Runner) report(ctx context.Context, ru *run, out outcome, log *slog.Log
 	}
 	resPath := filepath.Join(ru.wt, ".loop", "result.json")
 	raw, err := readResult(resPath)
-	if errors.Is(err, fs.ErrNotExist) && ru.builder == pipeline.BuilderQwen {
+	if errors.Is(err, fs.ErrNotExist) && ru.builder == pipeline.BuilderQwen && !ru.resumedForResult {
 		// qwen may print the result in its reply instead of writing it (#217): one fenced json
-		// block with an outcome is taken as the file, and checked as one.
+		// block with an outcome is taken as the file, and checked as one. Not after the resume,
+		// whose note says a printed result does not count.
 		if b := printedResult(out.stats.finalText); b != nil {
 			if werr := os.WriteFile(resPath, b, 0o644); werr == nil {
 				r.Log.Warn("result: taken from the agent's last output; it did not write .loop/result.json", "item", ru.item.ID, "stage", ru.stage)
