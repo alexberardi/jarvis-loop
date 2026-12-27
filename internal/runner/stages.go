@@ -304,8 +304,10 @@ func (r *Runner) prepareReview(ctx context.Context, ru *run, info *RunInfo) erro
 	if err == nil {
 		diff, err = r.Git.run(ctx, ru.wt, "diff", "refs/remotes/origin/"+ru.repo.Base+"..."+it.HeadSHA)
 	}
-	if err == nil && it.Approval != nil && it.Approval.HeadSHA != "" && it.Approval.HeadSHA != it.HeadSHA {
-		// The user approved an older head: what changed since is the delta loopd decides on.
+	if err == nil && it.Approval != nil && it.Approval.HeadSHA != "" && it.Approval.HeadSHA != it.HeadSHA &&
+		!(ru.cfg.IndependentHoldReview && strings.HasPrefix(it.Approval.By, "agent:")) {
+		// The user approved an older head: what changed since is the delta loopd decides on. An
+		// agent's approval is not carried: the independent review of this head decides (#208).
 		d := r.Git.ApprovalDelta(ctx, ru.mirror, ru.repo.Base, it.Approval.HeadSHA, it.HeadSHA)
 		ru.carry = &d
 	}

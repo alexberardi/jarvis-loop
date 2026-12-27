@@ -603,7 +603,8 @@ func ApplyAdvance(it Item, a Advance, now time.Time) (Transition, error) {
 		if err != nil {
 			return Transition{}, err
 		}
-		if n := carryApproval(&it, f, nr || security != "", func(p []ChangedPath) []HoldMatch { return MatchHoldRules(a.HoldRules, ruleRepo, p) }); n != nil {
+		independent := strings.TrimSpace(a.Fields["independent"]) == "true"
+		if n := carryApproval(&it, f, nr || security != "", independent, func(p []ChangedPath) []HoldMatch { return MatchHoldRules(a.HoldRules, ruleRepo, p) }); n != nil {
 			tr.Also = append(tr.Also, *n)
 		}
 		qa, err := f.needsQA()
@@ -613,7 +614,6 @@ func ApplyAdvance(it Item, a Advance, now time.Time) (Transition, error) {
 		// A held item's independent review (the runner left out the builder's summary and PR
 		// body) approves the merge in the user's place, unless the reviewer itself wants a person
 		// (docs/decisions/2026-12-22-independent-review-approves-holds.md).
-		independent := strings.TrimSpace(a.Fields["independent"]) == "true"
 		if independent && a.Agent != "" && a.Agent == it.SecurityAgent {
 			// Agent ids are per claim, so another claim (another agent) can always take it.
 			return Transition{}, errf(CodeSameAgent, "the agent that asked for the security review cannot be that review")
@@ -690,7 +690,7 @@ func ApplyAdvance(it Item, a Advance, now time.Time) (Transition, error) {
 			// #180: land merged a head it reached from the approved one by clean merges of the
 			// base; the approval moves only on the same delta check as review's carry.
 			it.HeadSHA = head
-			if n := carryApproval(&it, f, false, func(p []ChangedPath) []HoldMatch { return MatchHoldRules(a.HoldRules, ruleRepo, p) }); n != nil {
+			if n := carryApproval(&it, f, false, false, func(p []ChangedPath) []HoldMatch { return MatchHoldRules(a.HoldRules, ruleRepo, p) }); n != nil {
 				tr.Also = append(tr.Also, *n)
 			}
 		}

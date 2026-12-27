@@ -126,10 +126,16 @@ const (
 // hunks), carry_problem (why the change is not merges of the base at all). The approval moves only
 // when the change is merges of the base and nothing else, no conflict was in a file on the hold
 // list and the reviewer did not mark it needs review; otherwise it is dropped and the user
-// approves the new head. hits are the hold rules' matches on paths.
-func carryApproval(it *Item, f fields, needsReview bool, hits func([]ChangedPath) []HoldMatch) *Note {
+// approves the new head. hits are the hold rules' matches on paths. On an independent review, an
+// agent's approval of an older head is dropped with no note: it is not the user's to carry, and
+// the independent review of the new head decides again (#208).
+func carryApproval(it *Item, f fields, needsReview, independent bool, hits func([]ChangedPath) []HoldMatch) *Note {
 	a := it.Approval
 	if a == nil || a.HeadSHA == it.HeadSHA {
+		return nil
+	}
+	if independent && strings.HasPrefix(a.By, "agent:") {
+		it.Approval = nil
 		return nil
 	}
 	lines := func(k string) []string {
