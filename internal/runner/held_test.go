@@ -1,6 +1,7 @@
 package runner
 
 import (
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -290,5 +291,63 @@ func TestIndependentReviewAfterHeadMoves(t *testing.T) {
 	}
 	if ev := g.lastEvent(id, pipeline.KindApprovalNotCarried); ev != nil {
 		t.Fatalf("the user is told: %+v", ev)
+	}
+}
+
+// #208's other side: with independent_hold_review on, the user's approval of an older head still
+// goes through the carry: a merge of main carries it (the review is not independent), and a commit
+// of the PR's own drops it for the user, with no agent's approval in its place.
+func TestIndependentReviewKeepsUserApprovalCarry(t *testing.T) {
+	for _, merge := range []bool{true, false} {
+		t.Run(fmt.Sprintf("merge=%v", merge), func(t *testing.T) {
+			g := newRig(t, "")
+			id, _ := g.toHeld("held")
+			g.r.Cfg.IndependentHoldReview = true
+			it := g.item(id).Item
+			if _, err := g.st.Approve(g.ctx, "alex", id, it.HeadSHA, "ship it"); err != nil {
+				t.Fatal(err)
+			}
+			c := filepath.Join(t.TempDir(), "pr")
+			gitT(t, filepath.Dir(c), "clone", "-q", "-b", it.Branch, g.remote, c)
+			if merge {
+				g.pushMain("other.txt", "main moved on\n")
+				gitT(t, c, "fetch", "-q", "origin")
+				gitT(t, c, "merge", "-q", "--no-ff", "--no-edit", "origin/main")
+			} else {
+				os.WriteFile(filepath.Join(c, "flake.txt"), []byte("fix\n"), 0o644)
+				gitT(t, c, "add", "flake.txt")
+				gitT(t, c, "commit", "-q", "-m", "fix a flake")
+			}
+			gitT(t, c, "push", "-q", "origin", it.Branch)
+			head := gitT(t, c, "rev-parse", "HEAD")
+			if cl, err := g.st.Claim(g.ctx, "devbox", pipeline.ClaimRequest{Runner: "devbox", Agent: "lander", Stages: []pipeline.Stage{pipeline.Land}}); err != nil || cl == nil || cl.Item.ID != id {
+				t.Fatalf("land claim %v %v", cl, err)
+			}
+			if _, err := g.st.Advance(g.ctx, "devbox", id, pipeline.BackToReview, map[string]string{"notes": "land moved the head", "head_sha": head},
+				[]string{"A feature.txt"}); err != nil {
+				t.Fatal(err)
+			}
+			g.stages(StageReview)
+			if !g.runOnce() {
+				t.Fatal("nothing claimed")
+			}
+			if brief := g.read(filepath.Join(g.lastRun(id, StageReview), "brief.md")); strings.Contains(brief, "Independent security review") {
+				t.Fatal("the review of a user-approved head is independent")
+			}
+			d := g.item(id)
+			a := d.Item.Approval
+			if merge {
+				if d.Item.Stage != pipeline.Land || a == nil || a.HeadSHA != head || a.CarriedFrom != it.HeadSHA || a.By != "alex" {
+					t.Fatalf("stage %s approval %+v; log:\n%s", d.Item.Stage, a, g.logs.String())
+				}
+				return
+			}
+			if a != nil && strings.HasPrefix(a.By, "agent:") {
+				t.Fatalf("an agent's approval replaced the user's: %+v", a)
+			}
+			if ev := g.lastEvent(id, pipeline.KindApprovalNotCarried); ev == nil || ev.Data["by"] != "alex" {
+				t.Fatalf("no approval_not_carried: %+v; log:\n%s", ev, g.logs.String())
+			}
+		})
 	}
 }

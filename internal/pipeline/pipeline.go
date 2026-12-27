@@ -604,15 +604,8 @@ func ApplyAdvance(it Item, a Advance, now time.Time) (Transition, error) {
 			return Transition{}, err
 		}
 		independent := strings.TrimSpace(a.Fields["independent"]) == "true"
-		// #208: an agent's approval of an older head is not the user's to carry; the independent
-		// review of this head decides again below.
-		agentApproved := it.Approval != nil && strings.HasPrefix(it.Approval.By, "agent:")
-		if independent && agentApproved && it.Approval.HeadSHA != it.HeadSHA {
-			it.Approval = nil
-		} else {
-			if n := carryApproval(&it, f, nr || security != "", func(p []ChangedPath) []HoldMatch { return MatchHoldRules(a.HoldRules, ruleRepo, p) }); n != nil {
-				tr.Also = append(tr.Also, *n)
-			}
+		if n := carryApproval(&it, f, nr || security != "", independent, func(p []ChangedPath) []HoldMatch { return MatchHoldRules(a.HoldRules, ruleRepo, p) }); n != nil {
+			tr.Also = append(tr.Also, *n)
 		}
 		qa, err := f.needsQA()
 		if err != nil {
@@ -697,7 +690,7 @@ func ApplyAdvance(it Item, a Advance, now time.Time) (Transition, error) {
 			// #180: land merged a head it reached from the approved one by clean merges of the
 			// base; the approval moves only on the same delta check as review's carry.
 			it.HeadSHA = head
-			if n := carryApproval(&it, f, false, func(p []ChangedPath) []HoldMatch { return MatchHoldRules(a.HoldRules, ruleRepo, p) }); n != nil {
+			if n := carryApproval(&it, f, false, false, func(p []ChangedPath) []HoldMatch { return MatchHoldRules(a.HoldRules, ruleRepo, p) }); n != nil {
 				tr.Also = append(tr.Also, *n)
 			}
 		}
