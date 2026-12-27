@@ -948,6 +948,26 @@ func TestIndependentReviewApprovesHold(t *testing.T) {
 	}
 }
 
+
+// #208: an independent review's approval of an older head is not carried (that is for the user's
+// approval): the independent review of the new head approves it again, and the user hears nothing.
+func TestIndependentReviewReapprovesMovedHead(t *testing.T) {
+	it := item(Review)
+	it.Risk, it.HoldReason = RiskHold, "auth: M internal/modules/auth/x.go"
+	it.Approval = &Approval{By: "agent:first", Words: "independent review approved", HeadSHA: sha2, At: t0}
+	f := map[string]string{"summary": "ok", "head_sha": sha1, "independent": "true"}
+	tr, err := ApplyAdvance(it, Advance{Outcome: Approved, Fields: f, Agent: "reviewer"}, t0)
+	wantCode(t, err, "")
+	if a := tr.Item.Approval; a == nil || a.HeadSHA != sha1 || a.By != "agent:reviewer" || tr.Item.Stage != Land {
+		t.Fatalf("approval %+v stage %s", a, tr.Item.Stage)
+	}
+	for _, n := range tr.Also {
+		if n.Kind == KindApprovalNotCarried {
+			t.Fatalf("the user is told the approval was not carried: %+v", n)
+		}
+	}
+}
+
 // TestSecurityReviewGoesToIndependentReview: a plain review's security_review (the runner sends it
 // only with independent_hold_review on) holds the item and sends it back to review, where the
 // independent review's approval merges it; needs_review still goes to the user

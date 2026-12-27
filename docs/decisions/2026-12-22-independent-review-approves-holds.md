@@ -34,3 +34,13 @@ when it is right".
 merge gate takes that head and refuses another), `TestReviewBriefIndependent`, scenario
 `103-independent-review-approves-hold` (auth-path PR merges with no held stop), and scenario 17
 (setting off: held for the user, unchanged).
+
+## When the head moves after the independent approval (#208)
+
+The approval carry (2026-10-18-approval-carry.md) is for the user's approval. An `agent:` approval
+of an older head is not carried: with `independent_hold_review` on, the runner sends no carry delta
+and the review of the new head is independent again; loopd drops the old agent approval quietly
+(no `approval_not_carried` to the user) and the new independent approval stands. A user's approval
+still needs the user at a head that is not merges of the base. Tests:
+`TestIndependentReviewReapprovesMovedHead`, `TestIndependentReviewAfterHeadMoves`, scenario
+`208-independent-approval-after-head-moves`.

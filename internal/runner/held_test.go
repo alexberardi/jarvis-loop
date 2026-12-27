@@ -248,3 +248,47 @@ func TestReviewCarriesTheApproval(t *testing.T) {
 		}
 	}
 }
+
+// #208: the independent review approved a held item, then its head moved (land's own commit, a
+// rebase): the review of the new head is independent again, not a carry of the agent's approval,
+// and its approval lets land merge without the user.
+func TestIndependentReviewAfterHeadMoves(t *testing.T) {
+	g := newRig(t, fakeclaude.Good)
+	g.r.Cfg.IndependentHoldReview = true
+	id := g.toReview("Add a feature")
+	g.stages(StageReview)
+	g.script(id, StageReview, fakeclaude.ApproveSecurity, "")
+	g.runOnce()
+	g.script(id, StageReview, fakeclaude.ApproveSecurity, "")
+	g.runOnce()
+	it := g.item(id).Item
+	if it.Stage != pipeline.Land || it.Approval == nil || !strings.HasPrefix(it.Approval.By, "agent:") {
+		t.Fatalf("first approval: %s %+v; log:\n%s", it.Stage, it.Approval, g.logs.String())
+	}
+	c := filepath.Join(t.TempDir(), "pr")
+	gitT(t, filepath.Dir(c), "clone", "-q", "-b", it.Branch, g.remote, c)
+	os.WriteFile(filepath.Join(c, "flake.txt"), []byte("fix\n"), 0o644)
+	gitT(t, c, "add", "flake.txt")
+	gitT(t, c, "commit", "-q", "-m", "fix a flake")
+	gitT(t, c, "push", "-q", "origin", it.Branch)
+	head := gitT(t, c, "rev-parse", "HEAD")
+	if cl, err := g.st.Claim(g.ctx, "devbox", pipeline.ClaimRequest{Runner: "devbox", Agent: "lander", Stages: []pipeline.Stage{pipeline.Land}}); err != nil || cl == nil || cl.Item.ID != id {
+		t.Fatalf("land claim %v %v", cl, err)
+	}
+	if _, err := g.st.Advance(g.ctx, "devbox", id, pipeline.BackToReview, map[string]string{"notes": "land fixed a flake", "head_sha": head},
+		[]string{"A feature.txt", "A flake.txt"}); err != nil {
+		t.Fatal(err)
+	}
+	g.script(id, StageReview, fakeclaude.ApproveSecurity, "")
+	g.runOnce()
+	d := g.item(id)
+	if a := d.Item.Approval; d.Item.Stage != pipeline.Land || a == nil || a.HeadSHA != head || !strings.HasPrefix(a.By, "agent:") {
+		t.Fatalf("after the move: %s %+v; log:\n%s", d.Item.Stage, a, g.logs.String())
+	}
+	if brief := g.read(filepath.Join(g.lastRun(id, StageReview), "brief.md")); !strings.Contains(brief, "Independent security review") {
+		t.Fatalf("not independent:\n%s", brief[strings.Index(brief, ItemHeading):])
+	}
+	if ev := g.lastEvent(id, pipeline.KindApprovalNotCarried); ev != nil {
+		t.Fatalf("the user is told: %+v", ev)
+	}
+}

@@ -603,8 +603,16 @@ func ApplyAdvance(it Item, a Advance, now time.Time) (Transition, error) {
 		if err != nil {
 			return Transition{}, err
 		}
-		if n := carryApproval(&it, f, nr || security != "", func(p []ChangedPath) []HoldMatch { return MatchHoldRules(a.HoldRules, ruleRepo, p) }); n != nil {
-			tr.Also = append(tr.Also, *n)
+		independent := strings.TrimSpace(a.Fields["independent"]) == "true"
+		// #208: an agent's approval of an older head is not the user's to carry; the independent
+		// review of this head decides again below.
+		agentApproved := it.Approval != nil && strings.HasPrefix(it.Approval.By, "agent:")
+		if independent && agentApproved && it.Approval.HeadSHA != it.HeadSHA {
+			it.Approval = nil
+		} else {
+			if n := carryApproval(&it, f, nr || security != "", func(p []ChangedPath) []HoldMatch { return MatchHoldRules(a.HoldRules, ruleRepo, p) }); n != nil {
+				tr.Also = append(tr.Also, *n)
+			}
 		}
 		qa, err := f.needsQA()
 		if err != nil {
@@ -613,7 +621,6 @@ func ApplyAdvance(it Item, a Advance, now time.Time) (Transition, error) {
 		// A held item's independent review (the runner left out the builder's summary and PR
 		// body) approves the merge in the user's place, unless the reviewer itself wants a person
 		// (docs/decisions/2026-12-22-independent-review-approves-holds.md).
-		independent := strings.TrimSpace(a.Fields["independent"]) == "true"
 		if independent && a.Agent != "" && a.Agent == it.SecurityAgent {
 			// Agent ids are per claim, so another claim (another agent) can always take it.
 			return Transition{}, errf(CodeSameAgent, "the agent that asked for the security review cannot be that review")

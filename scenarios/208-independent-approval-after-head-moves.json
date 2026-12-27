@@ -1,0 +1,41 @@
+{
+  "name": "independent-approval-after-head-moves",
+  "about": "#208: with independent_hold_review on, an auth-path PR's independent review approves head A; CI then fails on A and the build pushes a fix (head B). The review of B is independent again (the agent's approval of A is not carried like the user's), approves B, and land merges B with no held stop and no user.",
+  "stages": ["build", "review", "land"],
+  "steps": [
+    {"do": "reload_runner", "independent_hold_review": true},
+    {"do": "add", "item": "a", "title": "Shorten the session timeout"},
+    {"do": "triage", "item": "a"},
+    {"do": "script", "item": "a", "play": "good", "file": "internal/modules/auth/session.go"},
+    {"do": "ci", "main": {"ci": "pass"}},
+    {"do": "runner", "claims": "a"},
+    {"do": "runner_idle"},
+    {"do": "ci", "item": "a", "checks": {"check": "fail"}},
+    {"do": "runner", "claims": "a"},
+    {"do": "runner_idle"},
+    {"do": "expect", "stage": {"a": "land"},
+     "events": [{"item": "a", "kind": "advanced", "outcome": "approved", "data": {"independent_approval": "^true$"}, "count": 1}]},
+    {"do": "runner", "claims": "a"},
+    {"do": "runner_idle"},
+    {"do": "expect", "stage": {"a": "build"}},
+    {"do": "script", "item": "a", "play": "good", "file": "internal/modules/auth/session_fix.go"},
+    {"do": "runner", "claims": "a"},
+    {"do": "runner_idle"},
+    {"do": "ci", "item": "a", "checks": {"check": "pass"}},
+    {"do": "runner", "claims": "a"},
+    {"do": "runner_idle"},
+    {"do": "expect", "stage": {"a": "land"},
+     "events": [{"item": "a", "kind": "advanced", "outcome": "approved", "data": {"independent_approval": "^true$"}, "count": 2}]},
+    {"do": "runner", "claims": "a"},
+    {"do": "runner_idle"}
+  ],
+  "expect": {
+    "stage": {"a": "done"},
+    "agent_runs": {"build": 2, "review": 2, "land": 0},
+    "pr": {"a": {"state": "MERGED", "merge_calls": 1}},
+    "no_events": [
+      {"item": "a", "kind": "advanced", "outcome": "hold"},
+      {"item": "a", "kind": "approval_not_carried"}
+    ]
+  }
+}
