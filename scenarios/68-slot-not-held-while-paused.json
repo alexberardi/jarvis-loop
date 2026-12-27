@@ -36,6 +36,7 @@
 
     {"do": "control", "budgets": {"claude": {"per_5h": 1000}}},
     {"do": "runner", "claims": "q"},
+    {"do": "runner_idle"},
     {"do": "hand_claim", "via": "runner_listener", "capabilities": "macos", "only": "macos", "claims": "none"},
 
     {"do": "clock", "advance": "6h"},
