@@ -329,6 +329,7 @@ func TestAllReposHoldRules(t *testing.T) {
 		device  = "alexberardi/jarvis-device-nest"
 		reolink = "alexberardi/jarvis-device-reolink"
 		relay   = "alexberardi/jarvis-relay"
+		pantry  = "alexberardi/jarvis-pantry"
 	)
 	cases := []struct{ repo, line, rule string }{
 		// mobile, both apps
@@ -411,6 +412,23 @@ func TestAllReposHoldRules(t *testing.T) {
 		{relay, "M app/main.py", ""},
 		{relay, "A app/google.py", ""},
 		{relay, "A tests/test_new.py", ""},
+		// the package store (sign_ins, loop item 212)
+		{pantry, "M fly.toml", "deploy"},
+		{pantry, "M Dockerfile.fly", "deploy"},
+		{pantry, "M docker-compose.prod.yaml", "deploy"},
+		{pantry, "M run-prod.sh", "deploy"},
+		{pantry, "M .github/workflows/test.yml", "ci"},
+		{pantry, "M app/auth.py", "auth"},
+		{pantry, "M app/api/admin_key.py", "auth"},
+		{pantry, "M app/config.py", "secrets"},
+		{pantry, "A alembic/versions/0014_sign_ins.py", "migrations"},
+		{pantry, "M app/services/security_review.py", "submission-gate"},
+		{pantry, "M app/services/apt_allowlist.py", "submission-gate"},
+		{pantry, "M config/apt-allowlist.yaml", "submission-gate"},
+		{pantry, "D tests/test_x.py", "deleted-test"},
+		{pantry, "M app/api/browse.py", ""},
+		{pantry, "M app/models.py", ""},
+		{pantry, "A tests/test_new.py", ""},
 	}
 	rules := DefaultHoldRules()
 	for _, c := range cases {
@@ -871,6 +889,9 @@ func TestLoopVerifyGateStaysHeld(t *testing.T) {
 	}
 	if !IsBuiltInHoldRuleSet(narrowedDefaultHoldRules()) {
 		t.Fatal("the list before jarvis-relay's rules is not recognised as built in")
+	}
+	if !IsBuiltInHoldRuleSet(relayDefaultHoldRules()) {
+		t.Fatal("the list before jarvis-pantry's rules is not recognised as built in")
 	}
 }
 
