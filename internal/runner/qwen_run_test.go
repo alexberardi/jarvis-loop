@@ -335,3 +335,66 @@ func TestQwenBuildMirrorCommondir(t *testing.T) {
 		t.Fatalf("the runner pushed %s after the tamper", h)
 	}
 }
+
+// A qwen build that prints its result in one fenced json block instead of writing the file
+// (#217): the runner takes that block as the result, in the one run, and says so.
+func TestQwenBuildPrintedResultIsTaken(t *testing.T) {
+	g, _ := qwenRig(t, fakeclaude.Printed)
+	id := g.toBuild("Add a feature")
+	g.setBuilder(id, pipeline.BuilderQwen)
+	g.runOnce()
+	d := g.item(id)
+	if d.Item.Stage != pipeline.Review || g.starts(id) != 1 || g.prs.calls() != 1 {
+		t.Fatalf("stage %s %q after %d runs; log:\n%s", d.Item.Stage, d.Item.Question, g.starts(id), g.logs.String())
+	}
+	if ev := g.advanced(id); ev.Data["result_from_output"] != "true" || ev.Data["result_resumed"] == "true" {
+		t.Fatalf("advance %+v", ev.Data)
+	}
+	if !strings.Contains(g.prs.bodies[7], strings.Repeat("A long PR body. ", 120)) {
+		t.Fatalf("the PR body is not the printed one's:\n%s", g.prs.bodies[7])
+	}
+}
+
+// Two fenced blocks are not a result: the session resumes once, then the item goes to the user.
+func TestQwenBuildTwoPrintedResultsFail(t *testing.T) {
+	g, _ := qwenRig(t, fakeclaude.PrintedTwo)
+	id := g.toBuild("Add a feature")
+	g.setBuilder(id, pipeline.BuilderQwen)
+	g.runOnce()
+	d := g.item(id)
+	if d.Item.Stage != pipeline.NeedsYou || g.starts(id) != 2 || !strings.Contains(d.Item.Question, "resumed once, still without a usable .loop/result.json") {
+		t.Fatalf("stage %s %q after %d runs; log:\n%s", d.Item.Stage, d.Item.Question, g.starts(id), g.logs.String())
+	}
+	if b := g.read(filepath.Join(g.lastRun(id, StageBuild), "brief.md")); !strings.Contains(b, "does not count") {
+		t.Fatalf("the resume note does not say a printed result does not count:\n%s", b)
+	}
+}
+
+func TestPrintedResult(t *testing.T) {
+	for _, c := range []struct {
+		name, text, want string
+	}{
+		{"one block", "Done:\n```json\n{\"outcome\": \"question\", \"question\": \"?\"}\n```\nBye.", `{"outcome": "question", "question": "?"}`},
+		{"no block", `{"outcome": "question"}`, ""},
+		{"two blocks", "```json\n{\"outcome\":\"a\"}\n```\n```json\n{\"outcome\":\"b\"}\n```", ""},
+		{"bad json", "```json\n{\"outcome\": oops}\n```", ""},
+		{"no outcome", "```json\n{\"summary\": \"x\"}\n```", ""},
+		{"not an object", "```json\n[1]\n```", ""},
+		{"unclosed", "```json\n{\"outcome\":\"a\"}\n", ""},
+	} {
+		if got := string(printedResult(c.text)); got != c.want {
+			t.Errorf("%s: %q, want %q", c.name, got, c.want)
+		}
+	}
+}
+
+// OpenCode's last text is kept unclipped for printedResult; lastText stays clipped.
+func TestOpenCodeKeepsFinalText(t *testing.T) {
+	long := "```json\n{\"outcome\": \"question\", \"question\": \"" + strings.Repeat("x", 3000) + "\"}\n```"
+	line, _ := json.Marshal(map[string]any{"type": "text", "part": map[string]any{"text": long}})
+	var st streamStats
+	(&Runner{}).handleOpenCode(&st, line)
+	if st.finalText != long || len(st.lastText) > 1600 || printedResult(st.finalText) == nil {
+		t.Fatalf("final %d bytes, last %d bytes", len(st.finalText), len(st.lastText))
+	}
+}
