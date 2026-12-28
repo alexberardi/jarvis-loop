@@ -273,6 +273,10 @@ func (b *Bot) handleEvent(ctx context.Context, e store.Event) {
 			b.regressionReport(ctx, e)
 			return
 		}
+		if e.Kind == store.KindJourneyConsentAsked {
+			b.post(ctx, "journey consent", journeyConsentMessage())
+			return
+		}
 		if e.Kind == store.KindRunwayLow {
 			b.post(ctx, "runway", b.runwayMessage(ctx, e))
 			return
@@ -644,7 +648,10 @@ func (b *Bot) describe(ctx context.Context, e store.Event, d store.Detail) (Mess
 		return b.deployedMessage(b.autoQA(ctx, d.Item), e, d), true
 	}
 	if m, ok := b.autoQAMessage(e, d); ok {
-		return m, true
+		return b.journeyHold(ctx, m, d.Item), true
+	}
+	if e.Kind == store.KindJourneyCleared {
+		return b.journeyClearedMessage(e, d), true
 	}
 	if e.Kind == store.KindOrchApprovalAsked {
 		// Asked to approve (or to OK trusted files), the orchestrator has the approval (or trust)

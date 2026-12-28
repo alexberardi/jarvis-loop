@@ -54,8 +54,12 @@ func qaSecrets(t QATarget) []string {
 	return envFileSecrets(t.EnvFile)
 }
 
-// runSecrets are the values run's reports must not carry: a QA run's env file values, else none.
+// runSecrets are the values run's reports must not carry: a QA run's env file values, a
+// staging-journey run's google-journey.env values, else none.
 func runSecrets(ru *run) []string {
+	if ru.googleEnv != "" {
+		return envFileSecrets(ru.googleEnv)
+	}
 	if ru.stage != StageQA {
 		return nil
 	}

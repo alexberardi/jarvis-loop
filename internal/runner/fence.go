@@ -194,6 +194,9 @@ func (r *Runner) fenced(dir, script string, env, extraWritable []string) (*exec.
 // they are visible at all under the private /tmp, or read-only around writable dirs inside them).
 type fenceOpts struct {
 	Writable, ReadOnly, Visible []string
+	// Readable are files the fence shows read-only even inside VerifyMask (a staging-journey
+	// run's google-journey.env).
+	Readable []string
 	// BigMem: the command builds apps (harness, verify), so it gets harness_memory_max.
 	BigMem bool
 }

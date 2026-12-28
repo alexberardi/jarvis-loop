@@ -1,0 +1,32 @@
+{
+  "name": "staging-journey-red",
+  "about": "The staging-journey suite (#251, docs/decisions/2026-12-28-staging-journey-suite.md), asked for by hand. The approver's 'regression staging-journey' queues R1; the regression runner runs the demo repo's scripts/e2e as the journey lane (`scripts/e2e journey`, on its loop-reg-<id> sandbox, never a staging name) with no google-journey.env on the runner. The run is red: loopd files it as one item by itself (no File it press), the report says so, and the user is asked once to run `loop google-consent` by hand for the test account. A second red run names the same open item, files nothing new and does not ask again.",
+  "stages": ["regression"],
+  "steps": [
+    {"do": "e2e", "outcome": "fail"},
+    {"do": "regression", "as": "approver", "text": "regression staging-journey"},
+    {"do": "expect",
+     "events": [{"kind": "regression_queued", "count": 1, "data": {"suite": "^staging-journey$", "via": "^slack$"}}]},
+    {"do": "runner", "claims": "regression"},
+    {"do": "runner_idle"},
+    {"do": "expect",
+     "events": [
+       {"kind": "regression_done", "actor": "runner", "data": {"suite": "^staging-journey$", "status": "^failed$", "filed": "^1$"}},
+       {"kind": "created", "count": 1, "actor": "loopd", "data": {"title": "^Staging journey red: regression R1$"}},
+       {"kind": "journey_consent_asked", "count": 1, "actor": "loopd"}],
+     "messages": [
+       {"channel": "loop", "from": "bot", "text": "^<@[A-Z0-9]+> The staging-journey suite runs, but its real-Google steps are skipped.*`loop google-consent --client FILE`.*jarvisautomationtest@gmail\\.com.*Desktop app.*Calendar and Gmail APIs.*No password goes anywhere"},
+       {"channel": "loop", "from": "bot", "text": "(?s)^\\*Regression R1 \\(staging-journey\\) :red_circle: failed\\*.*Filed #1 for this red staging journey\\."}]},
+
+    {"do": "regression", "as": "approver", "text": "regression staging-journey"},
+    {"do": "runner", "claims": "regression"},
+    {"do": "runner_idle"},
+    {"do": "expect",
+     "events": [{"kind": "regression_done", "count": 2}, {"kind": "created", "count": 1}, {"kind": "journey_consent_asked", "count": 1}],
+     "messages": [{"channel": "loop", "from": "bot", "text": "(?s)^\\*Regression R2 \\(staging-journey\\) :red_circle: failed\\*.*Still red: #1, filed by an earlier run, is open\\."}]}
+  ],
+  "expect": {
+    "events": [{"kind": "created", "count": 1}, {"kind": "journey_consent_asked", "count": 1}],
+    "agent_runs": {}
+  }
+}

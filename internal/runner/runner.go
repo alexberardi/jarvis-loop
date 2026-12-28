@@ -444,8 +444,11 @@ type run struct {
 	sandbox   string
 	// verifySandbox is the runner's verify's own sandbox name, apart from the agent's (#327).
 	verifySandbox string
-	settings      string
-	started       time.Time
+	// googleEnv is a staging-journey run's google-journey.env: the one masked file its fence reads
+	// (runFenced); its values are redacted like a QA run's env file's (runSecrets).
+	googleEnv string
+	settings  string
+	started   time.Time
 	// lockWait (ns) is the time the run has waited for a shared lock (the verify lock, the
 	// emulator's: #145); lockSince (unix ns) is when its current wait began (0: not waiting).
 	// loopd adds the wait to the run's cap (#119).

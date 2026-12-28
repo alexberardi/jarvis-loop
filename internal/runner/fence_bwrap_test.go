@@ -46,3 +46,23 @@ func TestFenceMaestroCacheWritable(t *testing.T) {
 		t.Errorf("want %q in %s", want, strings.Join(cmd.Args, " "))
 	}
 }
+
+// #251: a Readable file is bound after the masks, so a staging-journey run reads its env file
+// inside the masked config dir and nothing else there.
+func TestFenceReadableThroughMask(t *testing.T) {
+	home, dir := t.TempDir(), t.TempDir()
+	masked := filepath.Join(home, ".config", "loopcfg")
+	os.MkdirAll(masked, 0o700)
+	env := filepath.Join(masked, "google-journey.env")
+	os.WriteFile(env, []byte("K=v"), 0o600)
+	r := &Runner{Cfg: &Config{WorkRoot: t.TempDir(), VerifyMask: []string{masked}}}
+	cmd, err := r.fenceCommand(fenceSpec{dir: dir, script: "true", home: home, o: fenceOpts{Readable: []string{env}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	args := strings.Join(cmd.Args, " ")
+	mask, show := strings.Index(args, "--tmpfs "+masked+" "), strings.Index(args, "--ro-bind "+env+" "+env+" ")
+	if mask < 0 || show < mask {
+		t.Fatalf("want the mask, then the file bound read-only after it: %s", args)
+	}
+}

@@ -71,6 +71,11 @@ func (r *Runner) fenceCommand(f fenceSpec) (*exec.Cmd, error) {
 			s.Masked = append(s.Masked, realPath(p))
 		}
 	}
+	for _, p := range o.Readable {
+		if _, err := os.Stat(p); err == nil {
+			s.Readable = append(s.Readable, realPath(p))
+		}
+	}
 	// A shell outside the fence runs it and removes the private TMPDIR after; a kill (the process
 	// group) leaves it to the next start's clearing.
 	cmd := exec.Command("/bin/sh", "-c", `"$0" -p "$1" bash -c "$2"; rc=$?; rm -rf "$3"; exit $rc`,

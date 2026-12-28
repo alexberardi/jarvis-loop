@@ -143,3 +143,47 @@ func TestRegressionTaker(t *testing.T) {
 		}
 	}
 }
+
+// #251: the staging-journey suite is asked for by hand too, needs nothing but a regression runner,
+// and is not part of "all".
+func TestJourneySuite(t *testing.T) {
+	if s, ok := ParseRegression("regression staging-journey"); !ok || s != SuiteJourney {
+		t.Errorf("ParseRegression(staging-journey) = %q, %v", s, ok)
+	}
+	if r := SuiteResources(SuiteJourney); len(r) != 0 {
+		t.Errorf("staging-journey needs %v, want nothing (Playwright, no emulator)", r)
+	}
+}
+
+// #251: a merge that touches setup, add-ons, sign-ins or settings is covered by the journey; others
+// are not, nor is a repo the rules do not name.
+func TestJourneyCovered(t *testing.T) {
+	cases := []struct {
+		repo  string
+		paths []string
+		want  bool
+	}{
+		{ServerRepo, []string{"M web/admin/src/components/setup/Wizard.tsx"}, true},
+		{ServerRepo, []string{"M README.md", "A internal/modules/cc/account_signins.go"}, true},
+		{ServerRepo, []string{"M web/admin/src/pages/AddonsPage.tsx"}, true},
+		{ServerRepo, []string{"M internal/platform/settings/settings.go"}, true},
+		{ServerRepo, []string{"R100\tinternal/modules/cc/connectors/oauth.go\tinternal/x/oauth.go"}, true},
+		{"jarvis-server", []string{"M e2e/web/journey/journey.spec.ts"}, true},
+		{"alexberardi/jarvis-cmd-calendar", []string{"M command.py"}, true},
+		{ServerRepo, []string{"M internal/modules/cc/boards.go"}, false},
+		{LoopRepo, []string{"M internal/settings/x.go"}, false},
+		{"alexberardi/jarvis-cmd-spotify", []string{"M command.py"}, false},
+		{ServerRepo, nil, false},
+		{ServerRepo, []string{"bad"}, false},
+	}
+	for _, tc := range cases {
+		if got := JourneyCovered(tc.repo, tc.paths); got != tc.want {
+			t.Errorf("JourneyCovered(%s, %v) = %v, want %v", tc.repo, tc.paths, got, tc.want)
+		}
+	}
+	for _, r := range JourneyRules {
+		if err := r.Validate(); err != nil || r.Repo == "" {
+			t.Errorf("rule %+v: %v (every rule names its repo)", r, err)
+		}
+	}
+}
