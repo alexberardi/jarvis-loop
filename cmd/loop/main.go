@@ -88,6 +88,11 @@ const usage = `usage: loop <command> [args]
   goal <feature> --add --title T --actors A --steps S --expect E --surface SURFACE
   goal <feature> --remove N --sha <hash> | --drop
 
+  google-consent --client FILE [--account EMAIL] [--out FILE]
+                              the setup journey's one-time Google consent, done by hand in a
+                              browser: keeps only the refresh token, in a 0600 env file
+                              (loop google-consent --help; needs no LOOP_TOKEN)
+
   for moving items by hand, as a runner:
   claim [--runner R] --agent A [--cap gpu,voice,...]
   heartbeat <lease> [--note TEXT]
@@ -125,6 +130,9 @@ func run(args []string, getenv func(string) string, stdout, stderr io.Writer) in
 			return 2
 		}
 		return 0
+	}
+	if args[0] == "google-consent" { // local only: no loopd, no token
+		return googleConsent(args[1:], os.Stdin, stdout, stderr)
 	}
 	base := getenv("LOOP_URL")
 	if base == "" {
