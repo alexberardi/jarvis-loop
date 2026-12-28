@@ -3,8 +3,11 @@ package runner
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+
+	"github.com/alexberardi/jarvis-loop/internal/pipeline"
 )
 
 // A report.json as jarvis-server's scripts/lib/e2e_report.py writes it (docs/dev/e2e.md, schema 1).
@@ -141,5 +144,48 @@ func TestRegressionConfig(t *testing.T) {
 		if _, err := LoadConfig(writeCfg(t, body+"}", 0o600)); err == nil || !strings.Contains(err.Error(), "regression") {
 			t.Errorf("%s: %v", name, err)
 		}
+	}
+}
+
+// #251: staging-journey runs scripts/e2e's journey lane on the run's own sandbox name, which the
+// lane refuses when it holds "staging", and never with the app's checkout.
+func TestRegressionCommandJourney(t *testing.T) {
+	got := RegressionCommand(pipeline.SuiteJourney, "loop-reg-3", "/w/R3-mobile")
+	if got != "scripts/e2e journey --name 'loop-reg-3'" {
+		t.Fatalf("%q", got)
+	}
+	if strings.Contains(strings.SplitN(got, "--name", 2)[1], "staging") {
+		t.Fatalf("the sandbox name holds staging: %q", got)
+	}
+}
+
+// #251: the journey's env file defaults to the one `loop google-consent` writes, is masked in
+// every fence and closed to agents; a staging-journey run's secrets are its values.
+func TestRegressionGoogleEnv(t *testing.T) {
+	two := strings.Replace(cfgBody, `}}}`, `}}`, 1)
+	body := strings.Replace(two, `"name"`, `"stages":["regression"],"regression":{"repo":"jarvis-server"},"name"`, 1)
+	c, err := LoadConfig(writeCfg(t, body+"}", 0o600))
+	if err != nil {
+		t.Fatal(err)
+	}
+	def := filepath.Join(Home(), ".config", "jarvis-loop", "google-journey.env")
+	if c.Regression.GoogleEnv != def {
+		t.Fatalf("google_env %q, want %q", c.Regression.GoogleEnv, def)
+	}
+	own := filepath.Join(t.TempDir(), "g.env")
+	body = strings.Replace(two, `"name"`, `"stages":["regression"],"regression":{"repo":"jarvis-server","google_env":"`+own+`"},"name"`, 1)
+	if c, err = LoadConfig(writeCfg(t, body+"}", 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(c.VerifyMask, own) || !slices.Contains(c.Secrets(), own) || !slices.Contains(c.Protected(), own) {
+		t.Fatalf("%s is not masked and closed: mask %v", own, c.VerifyMask)
+	}
+	os.WriteFile(own, []byte("GOOGLE_REFRESH_TOKEN=1//refresh-SECRET\nGOOGLE_CLIENT_SECRET='client-SECRET'\nX=ab\n"), 0o600)
+	got := runSecrets(&run{stage: StageRegression, googleEnv: own, cfg: c})
+	if !slices.Equal(got, []string{"1//refresh-SECRET", "client-SECRET"}) {
+		t.Fatalf("secrets %v", got)
+	}
+	if runSecrets(&run{stage: StageRegression, cfg: c}) != nil {
+		t.Fatal("a run without the file has secrets")
 	}
 }

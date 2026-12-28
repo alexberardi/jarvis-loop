@@ -16,11 +16,14 @@ type sbplSpec struct {
 	// ReadOnly are the trees no write may reach (home, the work root, /tmp) but for Writable;
 	// Protected are made read-only again inside those; Masked can be neither read nor written.
 	ReadOnly, Writable, Protected, Masked []string
+	// Readable are single files readable (not writable) again inside Masked.
+	Readable []string
 }
 
 // sbplProfile is the profile: everything allowed (the host's filesystem, loopback and the
 // network, as under bubblewrap), then writes refused under ReadOnly, allowed again under
-// Writable, refused again under Protected, and the masks last (the last matching rule wins). The
+// Writable, refused again under Protected, then the masks, and last the Readable files read
+// through them (the last matching rule wins). The
 // keychain's service is refused too: gh and claude keep their logins in the keychain on macOS,
 // which `security find-generic-password` would read.
 func sbplProfile(s sbplSpec) string {
@@ -40,6 +43,13 @@ func sbplProfile(s sbplSpec) string {
 	rule("allow file-write*", s.Writable)
 	rule("deny file-write*", s.Protected)
 	rule("deny file-read* file-write*", s.Masked)
+	if len(s.Readable) > 0 {
+		b.WriteString("(allow file-read*")
+		for _, p := range uniq(s.Readable) {
+			b.WriteString("\n  (literal " + sbplString(p) + ")")
+		}
+		b.WriteString(")\n")
+	}
 	b.WriteString("(deny mach-lookup (global-name \"com.apple.SecurityServer\") (global-name \"com.apple.securityd\"))\n")
 	return b.String()
 }

@@ -43,6 +43,9 @@ type RegressionReport struct {
 	ServerHead string           `json:"server_head,omitempty"`
 	MobileHead string           `json:"mobile_head,omitempty"`
 	Tests      []RegressionTest `json:"tests"`
+	// GoogleEnvMissing: a staging-journey run found no google-journey.env, so its real-Google
+	// steps were skipped (loopd asks the user once for `loop google-consent`).
+	GoogleEnvMissing bool `json:"google_env_missing,omitempty"`
 }
 
 // RegressionTest is one test of the report; Screenshot names the file it was uploaded under.
@@ -174,9 +177,15 @@ func (rep E2EReport) RegressionTests(repos map[string]string, prefix ...string) 
 
 // RegressionCommand is the command line of a run: scripts/e2e's own (`--name` its sandbox,
 // never default; `--mobile-repo` the app's checkout, when the runner has one).
+// staging-journey is scripts/e2e's journey lane, which refuses a sandbox name with "staging" in it
+// (the runner's are loop-reg-<id>).
 func RegressionCommand(suite, sandbox, mobileDir string) string {
-	cmd := "scripts/e2e " + suite + " --name " + shellQuote(sandbox)
-	if mobileDir != "" && suite != pipeline.SuiteWeb {
+	lane := suite
+	if suite == pipeline.SuiteJourney {
+		lane = "journey"
+	}
+	cmd := "scripts/e2e " + lane + " --name " + shellQuote(sandbox)
+	if mobileDir != "" && suite != pipeline.SuiteWeb && suite != pipeline.SuiteJourney {
 		cmd += " --mobile-repo " + shellQuote(mobileDir)
 	}
 	return cmd
@@ -331,6 +340,14 @@ func (r *Runner) runRegression(ctx context.Context, ru *run, reg Regression, log
 	if reg.Suite == pipeline.SuiteOvernight {
 		return r.runOvernight(ctx, ru, reg, rep, mobileDir, repos, writable, log)
 	}
+	if reg.Suite == pipeline.SuiteJourney {
+		// The lane reads the file by path; without it, it runs and reports the Google steps skipped.
+		if _, err := os.Stat(cfg.GoogleEnv); err == nil {
+			ru.googleEnv = cfg.GoogleEnv
+		} else {
+			rep.GoogleEnvMissing = true
+		}
+	}
 	cmdline := RegressionCommand(reg.Suite, ru.sandbox, mobileDir)
 	exit, out, err := r.runFenced(ctx, ru, reg, cmdline, "e2e.log", "e2e "+reg.Suite, writable, cfg.Timeout(), log)
 	if err != nil {
@@ -340,7 +357,13 @@ func (r *Runner) runRegression(ctx context.Context, ru *run, reg Regression, log
 	if err != nil {
 		return rep, fmt.Errorf("scripts/e2e exited %d with no report (%v); its log ends: %s", exit, err, clip(tail(out, 3), 400))
 	}
-	e2e, err := ParseE2EReport(raw)
+	vals := runSecrets(ru)
+	// The report goes to loopd and the board: the env file's values come out of it first (images
+	// and videos are left as they are, as a QA run's are).
+	if err := redactEvidence([]EvidenceFile{{Path: filepath.Join(runDir, "report.md")}, {Path: filepath.Join(runDir, "report.json")}}, vals); err != nil {
+		return rep, err
+	}
+	e2e, err := ParseE2EReport([]byte(redactValues(string(raw), vals)))
 	if err != nil {
 		return rep, err
 	}
@@ -364,13 +387,21 @@ func (r *Runner) runFenced(ctx context.Context, ru *run, reg Regression, cmdline
 	if err != nil {
 		return -1, "", err
 	}
-	cmd, err := r.fence(ru.wt, cmdline, append(r.agentEnv(), "LOOP_SANDBOX="+ru.sandbox, "LOOP_REPO="+ru.repo.Slug, "LOOP_BASE="+ru.repo.Base,
-		"LOOP_REGRESSION="+strconv.FormatInt(reg.ID, 10)), writable)
+	env := append(r.agentEnv(), "LOOP_SANDBOX="+ru.sandbox, "LOOP_REPO="+ru.repo.Slug, "LOOP_BASE="+ru.repo.Base,
+		"LOOP_REGRESSION="+strconv.FormatInt(reg.ID, 10))
+	o := fenceOpts{Writable: writable}
+	if ru.googleEnv != "" {
+		// The one file the fence shows inside its masked config dir; the log never shows its values.
+		env = append(env, "E2E_GOOGLE_ENV="+ru.googleEnv)
+		o.Readable = []string{ru.googleEnv}
+	}
+	cmd, err := r.fenceWith(ru.wt, cmdline, env, o)
 	if err != nil {
 		logf.Close()
 		return -1, "", fmt.Errorf("%s cannot run fenced: %w", firstWord(cmdline), err)
 	}
-	cmd.Stdout, cmd.Stderr = logf, logf
+	rw := newRedactWriter(logf, runSecrets(ru))
+	cmd.Stdout, cmd.Stderr = rw, rw
 	ownGroup(cmd)
 	log.Info("regression starting", "dir", ru.wt, "cmd", cmdline)
 	if err := cmd.Start(); err != nil {
@@ -396,6 +427,7 @@ func (r *Runner) runFenced(ctx context.Context, ru *run, reg Regression, cmdline
 	}
 	_ = signalGroup(pid, syscall.SIGKILL)
 	<-exited
+	rw.Flush()
 	logf.Close()
 	if w == waitStopped {
 		return -1, "", errVerifyStopped

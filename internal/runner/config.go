@@ -309,6 +309,10 @@ type RegressionConfig struct {
 	// (a rerun's) and LOOP_PIPELINE_OUT (where tools/pipeline run --json's summary goes) set. The
 	// loop's harness points it at a stand-in.
 	PipelineCommand string `json:"pipeline_command,omitempty"`
+	// GoogleEnv is the google-journey.env a staging-journey run gives scripts/e2e's journey lane
+	// (E2E_GOOGLE_ENV); default `loop google-consent`'s own (~/.config/jarvis-loop/google-journey.env).
+	// Closed to agents and to every other fenced command; its values are redacted from the run's output.
+	GoogleEnv string `json:"google_env,omitempty"`
 
 	timeout time.Duration
 }
@@ -698,6 +702,11 @@ func (c *Config) normalizeRegression() error {
 	if g.MobileRepo == "" && slices.Contains(c.Stages, StageRegression) && slices.Contains(c.Capabilities, "emulator") {
 		return fmt.Errorf("config: a runner with the emulator capability takes mobile regression runs, so regression.mobile_repo is required")
 	}
+	if g.GoogleEnv == "" {
+		g.GoogleEnv = filepath.Join(Home(), ".config", "jarvis-loop", "google-journey.env")
+	}
+	g.GoogleEnv = Expand(g.GoogleEnv)
+	c.VerifyMask = uniq(append(c.VerifyMask, g.GoogleEnv))
 	if g.TimeoutText != "" {
 		d, err := time.ParseDuration(g.TimeoutText)
 		if err != nil || d <= 0 || d >= pipeline.RegressionMaxRun {
@@ -809,7 +818,11 @@ func (c *Config) ownSecrets() []string {
 	if c.Gemini != nil {
 		gemini = c.Gemini.Home
 	}
-	for _, p := range []string{c.path, c.LoopdTokens, c.LoopdData, creds, gemini} {
+	google := ""
+	if c.Regression != nil {
+		google = c.Regression.GoogleEnv
+	}
+	for _, p := range []string{c.path, c.LoopdTokens, c.LoopdData, creds, gemini, google} {
 		if p != "" {
 			out = append(out, p)
 		}

@@ -73,3 +73,13 @@ func TestFenceTmpFitsASocket(t *testing.T) {
 		t.Error(err)
 	}
 }
+
+// #251: a Readable file is allowed for reading after the masks (the last matching rule wins), as
+// one literal path, not its tree.
+func TestSBPLProfileReadableAfterMask(t *testing.T) {
+	p := sbplProfile(sbplSpec{Masked: []string{"/Users/a/.config/loop"}, Readable: []string{"/Users/a/.config/loop/g.env"}})
+	mask, show := strings.Index(p, `(deny file-read* file-write*`), strings.Index(p, "(allow file-read*\n  (literal \"/Users/a/.config/loop/g.env\"))\n")
+	if mask < 0 || show < mask {
+		t.Fatalf("want the mask, then the file readable after it:\n%s", p)
+	}
+}

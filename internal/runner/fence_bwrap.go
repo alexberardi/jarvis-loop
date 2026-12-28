@@ -61,7 +61,8 @@ func (r *Runner) fenceCommand(f fenceSpec) (*exec.Cmd, error) {
 			args = append(args, "--bind", p, p)
 		}
 	}
-	for _, p := range uniq(append(append(worktreePlumbing(dir, admin), o.ReadOnly...), installReadOnly(f.home)...)) {
+	// After the masks, so Readable shows its files through them.
+	for _, p := range uniq(append(append(append(worktreePlumbing(dir, admin), o.ReadOnly...), installReadOnly(f.home)...), o.Readable...)) {
 		if _, err := os.Stat(p); err == nil {
 			args = append(args, "--ro-bind", p, p)
 		}

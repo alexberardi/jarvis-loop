@@ -25,10 +25,14 @@ const (
 	SuiteWeb    = "web"
 	SuiteMobile = "mobile"
 	SuiteAll    = "all"
+	// SuiteJourney is scripts/e2e's journey lane (a household's first hour, real Google once
+	// google-journey.env exists): queued by itself after merges it covers (JourneyRules), or by hand.
+	// Not part of all.
+	SuiteJourney = "staging-journey"
 )
 
 // Suites are the suites a run may ask for.
-var Suites = []string{SuiteWeb, SuiteMobile, SuiteAll}
+var Suites = []string{SuiteWeb, SuiteMobile, SuiteAll, SuiteJourney}
 
 // RegressionMaxRun caps one regression run (its lease is judged against it, not against the
 // control's max_run_minutes, which is sized for an agent's run): the mobile suite builds an APK
@@ -48,9 +52,9 @@ func SuiteResources(suite string) []string {
 	return nil
 }
 
-var regressionRe = regexp.MustCompile(`(?i)^regression(?:\s+(web|mobile|all))?[.!]?$`)
+var regressionRe = regexp.MustCompile(`(?i)^regression(?:\s+(web|mobile|all|staging-journey))?[.!]?$`)
 
-// ParseRegression reads "regression", "regression web|mobile|all" (the mention's words, after the
+// ParseRegression reads "regression", "regression web|mobile|all|staging-journey" (the mention's words, after the
 // bot's own mention): the suite (all when it names none) and true, or false when the text is
 // anything else (an item to add, which may well mention a regression).
 func ParseRegression(text string) (string, bool) {
