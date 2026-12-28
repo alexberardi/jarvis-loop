@@ -251,6 +251,36 @@ func TestProofBuildsAVenvForAPythonCommand(t *testing.T) {
 	}
 }
 
+// A jarvis package (#239) has no pyproject or requirements: its deps are in jarvis_package.yaml.
+// Its proof gets a venv with the package's tools and the manifest's packages, and `python` (not
+// only python3) is the venv's.
+func TestProofInstallsAJarvisPackagesManifestDeps(t *testing.T) {
+	// Offline stand-in for pytest, the SDK and the toolkit: a yaml module that reads JSON (which
+	// is YAML), all manifestDeps needs from the toolkit.
+	old := jarvisPackageTools
+	jarvisPackageTools = `.venv/bin/python -c "import site; open(site.getsitepackages()[0] + '/yaml.py', 'w').write('from json import load as safe_load')"`
+	t.Cleanup(func() { jarvisPackageTools = old })
+	g := newRig(t, fakeclaude.Good)
+	id := g.toQAWithProof(t, `[{"kind":"command","run":"test \"$(python -c 'import sys; print(sys.prefix)')\" = \"$PWD/.venv\""}]`)
+	// pip is in every venv already, so installing it needs no network.
+	if err := os.WriteFile(filepath.Join(g.local, "jarvis_package.yaml"), []byte(`{"packages": [{"name": "pip", "version": ">=1"}, "pip"]}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gitT(t, g.local, "add", "jarvis_package.yaml")
+	gitT(t, g.local, "commit", "-q", "-m", "a jarvis package")
+	gitT(t, g.local, "push", "-q", g.remote, "main")
+	if err := g.r.CheckProofs(g.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if d := g.item(id); d.Item.Stage != pipeline.Done {
+		t.Fatalf("stage %s, proof %+v; log:\n%s", d.Item.Stage, d.Item.Proof, g.logs.String())
+	}
+	if log := g.read(filepath.Join(g.r.Cfg.WorkRoot, "proofs", fmt.Sprintf("%d-0", id), "setup.log")); !strings.Contains(log, "python3 -m venv .venv") ||
+		!strings.Contains(log, "manifest packages: pip>=1 pip") {
+		t.Fatalf("setup.log:\n%s", log)
+	}
+}
+
 // What never got to test the change (#282, #532): a missing tool, go's [setup failed], a broken
 // toolchain, pytest import or collection errors, or an errors-only pytest summary in under a
 // second. A [build failed], a plain failure or a slow errors-only run still strikes: the merged

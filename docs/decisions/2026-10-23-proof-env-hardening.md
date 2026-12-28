@@ -55,3 +55,14 @@ runner can decide alone). Reporting the runner's build revision in `loop runners
 it touches loopd's runner table and the board, more than this item.
 Enforced by `TestGoBrokenRunnerLeavesGoProofs`, `TestGoBrokenRunnerClaimsNoGoRepoWork`,
 `TestProbeGo` and the `proof-go-broken` scenario.
+
+**#239 (2026-12-28): a jarvis package's deps.** jarvis-cmd-* packages have no pyproject or
+requirements: their deps live in `jarvis_package.yaml` (or `jarvis_command.yaml`), so the proof
+venv was never built and `python -m pytest` ran on mise's python (`No module named httpx`). Such a
+checkout now gets the venv (when setup made none), then what the packages' own CLAUDE.md test setup
+installs (pytest, jarvis-command-sdk, jarvis-developer-toolkit), then the manifest's `packages` by
+jdt's `_install_manifest_deps` rules, read with the toolkit's pyyaml. That runs even in a venv the
+repo's setup made (pip installs are idempotent), and a pip failure is a setup failure (jdt's own
+swallows it). Not chosen: calling `jdt test --install-deps` (it runs the tests too and hides pip
+errors), or a YAML parser in Go (a new dependency for one list). Enforced by
+`TestProofInstallsAJarvisPackagesManifestDeps`.
