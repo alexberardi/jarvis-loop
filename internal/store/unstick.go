@@ -138,7 +138,8 @@ func (s *Store) unmovedSince(q querier, now time.Time) (map[int64]time.Time, err
 	}
 	moved := map[int64]time.Time{}
 	rows, err = q.Query(`SELECT item_id, MAX(at) FROM events WHERE item_id IN (SELECT id FROM items WHERE stage NOT IN ('done','closed'))
-		AND kind NOT LIKE 'orchestrat%' AND kind NOT IN (?, ?, 'refused') GROUP BY item_id`, KindUnmoved, KindStuck)
+		AND kind NOT LIKE 'orchestrat%' AND kind NOT IN (?, ?, 'refused')
+		AND NOT (kind = 'proof_checked' AND COALESCE(json_extract(data, '$.changed'), 0) = 0) GROUP BY item_id`, KindUnmoved, KindStuck)
 	if err != nil {
 		return nil, err
 	}

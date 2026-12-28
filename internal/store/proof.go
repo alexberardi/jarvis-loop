@@ -70,11 +70,13 @@ func (s *Store) ProofChecked(ctx context.Context, runnerName string, id int64, d
 		case "verified", pipeline.KindDoneVerified:
 			actor = pipeline.ActorProof
 		}
-		tr.Item.UpdatedAt = s.clock.Now()
+		if tr.Kind != "proof_checked" || tr.Data["changed"] == true {
+			tr.Item.UpdatedAt = s.clock.Now() // #238: an unchanged re-check keeps the item's age
+		}
 		if err := saveItem(tx, tr.Item); err != nil {
 			return err
 		}
-		if err := endQALease(tx, tr, tr.Item.UpdatedAt); err != nil {
+		if err := endQALease(tx, tr, s.clock.Now()); err != nil {
 			return err
 		}
 		out = transitionEvent(id, actor, tr)
