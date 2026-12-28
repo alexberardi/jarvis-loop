@@ -189,3 +189,24 @@ func TestRegressionGoogleEnv(t *testing.T) {
 		t.Fatal("a run without the file has secrets")
 	}
 }
+
+// #251: a staging-journey run's report carries none of google-journey.env's values, in the files
+// it uploads or in the tests it reports; a missing report.md is no error.
+func TestRedactReport(t *testing.T) {
+	run := t.TempDir()
+	report := `{"schema": 1, "run": "r", "tests": [{"suite": "journey", "id": "1", "title": "t", "status": "failed", "error": "token 1//refresh-SECRET refused"}]}`
+	os.WriteFile(filepath.Join(run, "report.json"), []byte(report), 0o644)
+	raw, err := redactReport(run, []byte(report), []string{"1//refresh-SECRET"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	onDisk, _ := os.ReadFile(filepath.Join(run, "report.json"))
+	for _, b := range [][]byte{raw, onDisk} {
+		if strings.Contains(string(b), "refresh-SECRET") || !strings.Contains(string(b), "token "+redacted+" refused") {
+			t.Fatalf("not redacted: %s", b)
+		}
+	}
+	if got, err := redactReport(run, []byte("x"), nil); err != nil || string(got) != "x" {
+		t.Fatalf("no secrets: %q %v", got, err)
+	}
+}

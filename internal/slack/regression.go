@@ -163,10 +163,18 @@ func regressionQALine(e store.Event) string {
 			parts = append(parts, k.verb+" "+strings.Join(refs, ", "))
 		}
 	}
-	if len(parts) == 0 {
-		return ""
+	line := ""
+	if len(parts) > 0 {
+		line = "QA from this run's E2E checks: " + strings.Join(parts, "; ") + "."
 	}
-	return "QA from this run's E2E checks: " + strings.Join(parts, "; ") + "."
+	if id := idOf(e.Data["filed"]); id != 0 {
+		filed := fmt.Sprintf("Filed #%d for this red staging journey.", id)
+		if e.Data["filed_existing"] == true {
+			filed = fmt.Sprintf("Still red: #%d, filed by an earlier run, is open.", id)
+		}
+		line = strings.TrimSpace(line + " " + filed)
+	}
+	return line
 }
 
 // regressionMessage is a finished run's report, from the store (an update after 'File it' builds

@@ -357,13 +357,10 @@ func (r *Runner) runRegression(ctx context.Context, ru *run, reg Regression, log
 	if err != nil {
 		return rep, fmt.Errorf("scripts/e2e exited %d with no report (%v); its log ends: %s", exit, err, clip(tail(out, 3), 400))
 	}
-	vals := runSecrets(ru)
-	// The report goes to loopd and the board: the env file's values come out of it first (images
-	// and videos are left as they are, as a QA run's are).
-	if err := redactEvidence([]EvidenceFile{{Path: filepath.Join(runDir, "report.md")}, {Path: filepath.Join(runDir, "report.json")}}, vals); err != nil {
+	if raw, err = redactReport(runDir, raw, runSecrets(ru)); err != nil {
 		return rep, err
 	}
-	e2e, err := ParseE2EReport([]byte(redactValues(string(raw), vals)))
+	e2e, err := ParseE2EReport(raw)
 	if err != nil {
 		return rep, err
 	}
@@ -375,6 +372,22 @@ func (r *Runner) runRegression(ctx context.Context, ru *run, reg Regression, log
 	r.uploadReport(ctx, reg.ID, runDir, "", log)
 	log.Info("regression ended", "exit", exit, "tests", len(tests), "suite_errors", rep.Error)
 	return rep, nil
+}
+
+// redactReport takes vals out of a run's report.md and report.json, in place, before they go to
+// loopd and the board, and returns raw (report.json as read) without them. Images and videos are
+// left as they are, as a QA run's are.
+func redactReport(runDir string, raw []byte, vals []string) ([]byte, error) {
+	var files []EvidenceFile
+	for _, f := range []string{"report.md", "report.json"} {
+		if _, err := os.Stat(filepath.Join(runDir, f)); err == nil {
+			files = append(files, EvidenceFile{Path: filepath.Join(runDir, f)})
+		}
+	}
+	if err := redactEvidence(files, vals); err != nil {
+		return nil, err
+	}
+	return []byte(redactValues(string(raw), vals)), nil
 }
 
 // runFenced runs cmdline in the run's checkout, in the verify steps' fence, its output in the run

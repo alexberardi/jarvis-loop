@@ -157,6 +157,8 @@ type RegressionReport struct {
 	ServerHead string                 `json:"server_head"`
 	MobileHead string                 `json:"mobile_head"`
 	Tests      []RegressionReportTest `json:"tests"`
+	// GoogleEnvMissing: a staging-journey run had no google-journey.env (journey.go).
+	GoogleEnvMissing bool `json:"google_env_missing"`
 }
 
 // RegressionReportTest is one test as the runner reports it; Screenshot names a file it uploaded.
@@ -316,6 +318,18 @@ func (s *Store) autoRegression(tx *sql.Tx, cs claimState, now time.Time) error {
 	if open, err := openRegression(tx); err != nil || open != nil {
 		return err
 	}
+	if err := s.autoE2E(tx, cs, now); err != nil {
+		return err
+	}
+	// The journey's turn when no e2e run was queued (#251): one run at a time.
+	if open, err := openRegression(tx); err != nil || open != nil {
+		return err
+	}
+	return s.autoJourney(tx, cs, now)
+}
+
+// autoE2E is autoRegression's run for the e2e checks that wait.
+func (s *Store) autoE2E(tx *sql.Tx, cs claimState, now time.Time) error {
 	items, err := e2eItems(tx)
 	if err != nil {
 		return err
@@ -685,6 +699,11 @@ func (s *Store) RegressionResult(ctx context.Context, runnerName string, id int6
 		}
 		if r.Error != "" {
 			data["error"] = r.Error
+		}
+		if r.Suite == pipeline.SuiteJourney {
+			if err := s.journeyResult(tx, r, saved, rep.GoogleEnvMissing, data); err != nil {
+				return err
+			}
 		}
 		verified, reopened, err := s.regressionProofs(tx, r, saved, files)
 		if err != nil {

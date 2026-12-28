@@ -425,8 +425,10 @@ func StartStack(opts Options) (st *Stack, err error) {
 		},
 		// The demo repo stands in for jarvis-server (its scripts/e2e from a scenario's e2e step).
 		// The overnight run's pipeline scenarios: the stand-in the "e2e" step commits with outcome
-		// overnight.
-		Regression: &runner.RegressionConfig{Repo: RepoKey, MobileRepo: MobileKey, PipelineCommand: "scripts/pipeline-scenarios"},
+		// overnight. The journey's google env file is the stack's own (never there: the user's is
+		// never read), so a staging-journey run plays the missing-file path.
+		Regression: &runner.RegressionConfig{Repo: RepoKey, MobileRepo: MobileKey, PipelineCommand: "scripts/pipeline-scenarios",
+			GoogleEnv: filepath.Join(dir, "google-journey.env")},
 	}
 	if opts.PipelineVerify {
 		rc := cfg.Repos[RepoKey]
