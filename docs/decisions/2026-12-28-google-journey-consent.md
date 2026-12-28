@@ -26,7 +26,7 @@ account `jarvisautomationtest@gmail.com` without anyone storing or typing its pa
   Gmail APIs enabled. Its consent screen must be published ("In production"; unverified is fine
   for one test user). A "Testing" app's refresh tokens expire after 7 days.
 
-## Not in this change (filed after #248)
+## Not in this change (to be filed as loop items after #248)
 
 - jarvis-server: the `scripts/e2e journey` lane (fresh install and first run, pair an agent,
   install Calendar and Email from the Pantry, seed the token from this file, set/Clear/uninstall/

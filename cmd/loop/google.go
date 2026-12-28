@@ -244,7 +244,10 @@ func doGoogleConsent(flags map[string][]string, stdin io.Reader, stdout io.Write
 			return
 		}
 		fmt.Fprintln(w, "Done: go back to the terminal.")
-		got <- r.URL.RawQuery
+		select { // a retried redirect must not block the handler (and with it the shutdown)
+		case got <- r.URL.RawQuery:
+		default:
+		}
 	})}
 	go srv.Serve(ln)
 	defer srv.Shutdown(context.Background())

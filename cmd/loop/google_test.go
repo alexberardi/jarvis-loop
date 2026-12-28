@@ -101,6 +101,14 @@ func TestGoogleConsentStoresOnlyTheTestAccountsToken(t *testing.T) {
 			io.WriteString(paste, u.Query().Get("redirect_uri")+"?state="+url.QueryEscape(u.Query().Get("state"))+"&code=the-code&scope=x\n")
 		},
 		"bare code pasted": func(_ *url.URL, paste io.Writer) { io.WriteString(paste, "the-code\n") },
+		"browser retries": func(u *url.URL, _ io.Writer) {
+			back := u.Query().Get("redirect_uri") + "?state=" + url.QueryEscape(u.Query().Get("state")) + "&code=the-code"
+			var wg sync.WaitGroup // extra redirects must not block the handler and hang the shutdown
+			for range 8 {
+				wg.Go(func() { http.Get(back) })
+			}
+			wg.Wait()
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			code, printed, out := consent(t, answer)
