@@ -26,13 +26,13 @@ account `jarvisautomationtest@gmail.com` without anyone storing or typing its pa
   Gmail APIs enabled. Its consent screen must be published ("In production"; unverified is fine
   for one test user). A "Testing" app's refresh tokens expire after 7 days.
 
-## Not in this change (to be filed as loop items after #248)
+## Not in this change (filed as loop items after #248: #250, #251)
 
-- jarvis-server: the `scripts/e2e journey` lane (fresh install and first run, pair an agent,
+- #250, jarvis-server: the `scripts/e2e journey` lane (fresh install and first run, pair an agent,
   install Calendar and Email from the Pantry, seed the token from this file, set/Clear/uninstall/
   reinstall with values and secrets gone, seed `loop-journey-…` events and a known mail, chat
   calendar today/tomorrow and "check my email" against real Google, no repeated failing tool call).
-- jarvis-loop: the `staging-journey` regression suite that runs that lane with this env file
+- #251, jarvis-loop: the `staging-journey` regression suite that runs that lane with this env file
   (redacting its values from the run's output and evidence, as `qaredact.go` does for staging), the
   auto-queue after merges touching setup, add-ons, sign-ins or settings, the gate on the user's qa
-  ping, and filing a red run as a loop item.
+  ping, filing a red run as a loop item, and asking the user for the one-time consent.
