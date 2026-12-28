@@ -262,29 +262,56 @@ var pytestErrorsOnly = regexp.MustCompile(`=+ \d+ errors? in [0-9.]+s`)
 // buildProofVenv builds the checkout's Python venv for a python proof command when the repo's
 // setup made none (#527, docs/decisions/2026-10-23-proof-env-hardening.md): the venv, then the
 // package (pyproject.toml, editable with its dev extra) or its requirements*.txt into it, appended
-// to setup.log under the same SetupTimeout per command. A failure is a setup failure: the check
-// errors and never strikes. A repo with nothing to install gets no venv: the command's own error
-// says more than a bare venv would.
+// to setup.log under the same SetupTimeout per command. A jarvis package (jarvis_package.yaml or
+// jarvis_command.yaml, #239) gets what its own test setup installs: pytest, the SDK and the
+// toolkit, then its manifest's packages, also into a venv the repo's setup made (the installs are
+// idempotent). A failure is a setup failure: the check errors and never strikes. A repo with
+// nothing to install gets no venv: the command's own error says more than a bare venv would.
 func (r *Runner) buildProofVenv(ctx context.Context, cwd, logDir, run string) error {
 	if !pythonProof(run) {
 		return nil
 	}
-	if fi, err := os.Stat(filepath.Join(cwd, ".venv", "bin")); err == nil && fi.IsDir() {
+	var cmds []string
+	if fi, err := os.Stat(filepath.Join(cwd, ".venv", "bin")); err != nil || !fi.IsDir() {
+		cmds = append(cmds, "python3 -m venv .venv")
+	}
+	for _, m := range []string{"jarvis_package.yaml", "jarvis_command.yaml"} {
+		if _, err := os.Stat(filepath.Join(cwd, m)); err == nil {
+			return r.runSetup(ctx, append(cmds, jarvisPackageTools, ".venv/bin/python -c '"+manifestDeps+"' "+m), cwd, logDir)
+		}
+	}
+	if len(cmds) == 0 {
 		return nil // the repo's setup made one; venvEnv activates it
 	}
-	var installs []string
 	if _, err := os.Stat(filepath.Join(cwd, "pyproject.toml")); err == nil {
 		// pip skips an extra the package does not declare, with a warning.
-		installs = append(installs, `.venv/bin/pip install -q -e '.[dev]'`)
+		cmds = append(cmds, `.venv/bin/pip install -q -e '.[dev]'`)
 	} else if reqs, _ := filepath.Glob(filepath.Join(cwd, "requirements*.txt")); len(reqs) > 0 {
 		for _, f := range reqs {
-			installs = append(installs, ".venv/bin/pip install -q -r "+filepath.Base(f))
+			cmds = append(cmds, ".venv/bin/pip install -q -r "+filepath.Base(f))
 		}
 	} else {
 		return nil
 	}
-	return r.runSetup(ctx, append([]string{"python3 -m venv .venv"}, installs...), cwd, logDir)
+	return r.runSetup(ctx, cmds, cwd, logDir)
 }
+
+// jarvisPackageTools is what a jarvis package's CLAUDE.md test setup installs before its manifest's
+// packages (the toolkit brings pyyaml, which manifestDeps reads the manifest with). A var: tests
+// stay off the network.
+var jarvisPackageTools = ".venv/bin/pip install -q pytest git+https://github.com/alexberardi/jarvis-command-sdk.git git+https://github.com/alexberardi/jarvis-developer-toolkit.git"
+
+// manifestDeps pip-installs the manifest's (argv[1]) packages by jdt's _install_manifest_deps rules
+// (name; name==version for a bare version; name+version for a specifier), but a pip failure fails
+// it: jdt's own swallows it.
+const manifestDeps = `import subprocess, sys, yaml
+specs = []
+for p in (yaml.safe_load(open(sys.argv[1])) or {}).get("packages") or []:
+    n, v = (str(p.get("name", "")), str(p.get("version") or "")) if isinstance(p, dict) else (str(p), "")
+    specs.append(n + v if any(c in v for c in "=<>") else n + "==" + v if v else n)
+print("manifest packages:", *specs)
+if specs:
+    subprocess.check_call([sys.executable, "-m", "pip", "install", "-q", *specs])`
 
 // pythonProof tells whether a proof command wants Python: it names python, pytest or pip.
 var pythonProof = regexp.MustCompile(`\b(python3?|pytest|pip3?)\b`).MatchString
