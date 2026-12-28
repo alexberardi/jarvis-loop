@@ -25,6 +25,8 @@ func TestInfraClass(t *testing.T) {
 		{"the agent exited (code 1) without a usable .loop/result.json (x). Last output: runner config: npm", "", ""},
 		{"PR #200 is MERGED at 1b44419aa, but the review is of d1647e9bb; not posted", "", ""},
 		{"the run hit the time cap (90 minutes); work so far is on loop/1-x", "", ""},
+		// #229: a verify the run's cap cut short is retried, then the user's, never infra (#230).
+		{"the runner's verify did not run: the run's time cap cut verify short: verify \"admin UI screenshots\" ran into it", ClassVerifyCap, ""},
 		{"could not post the review on PR #4: exit status 1", "", ""},
 		{"the runner could not prepare the run: loop/1-shoot-dark-mode-too in the runner's mirror and on the remote have diverged; reconcile them by hand", "", ""},
 		{"the runner could not prepare the run: git fetch: Could not resolve host: github.com", "network", ""},

@@ -600,9 +600,11 @@ func (r *Runner) work(ctx context.Context, cl *Claim, agent string) {
 		return
 	}
 	if raw := r.restoreTrustedResult(ctx, ru, log); raw != nil {
-		// The user OK'd the branch's head after verify refused it: verify runs that commit, with
-		// the result its build left, and the agent does not run (a new commit would need a new OK).
-		log.Info("verify runs the commit the user OK'd, without the agent", "head", ru.item.Trust.HeadSHA)
+		// The user OK'd the branch's head after verify refused it, or the run's cap cut its verify
+		// short: verify runs that commit, with the result its build left, and the agent does not
+		// run (a new commit would need a new OK, or a new verify).
+		head, _ := r.Git.Head(ctx, ru.wt) // restoreTrustedResult checked it is the kept one
+		log.Info("verify runs the kept build's commit, without the agent", "head", head)
 		r.reportBuild(cleanupCtx, ru, outcome{}, raw)
 		if ru.rejected == "" {
 			return
@@ -1937,6 +1939,25 @@ func (r *Runner) reportBuild(ctx context.Context, ru *run, out outcome, raw []by
 	if errors.As(err, &tr) {
 		r.saveTrustedResult(ru, tr.head, raw, files)
 		r.refuseTrusted(ctx, ru, out, tr)
+		return
+	}
+	if errors.Is(err, errVerifyCapped) {
+		// Out of time, not out of order: the next claim verifies this head with a fresh cap,
+		// without the agent (pipeline.ClassVerifyCap retries it in build, no infra item).
+		// The killed step's leftovers (screenshots, half-written files) are not the build's: put
+		// the worktree back to the verified head, so the WIP push carries only the build's commits.
+		_, rerr := r.Git.run(ctx, ru.wt, "reset", "-q", "--hard", facts.HeadSHA)
+		if rerr == nil {
+			_, rerr = r.Git.run(ctx, ru.wt, "clean", "-fdq")
+		}
+		if rerr != nil {
+			r.Log.Warn("putting the worktree back after the capped verify; the next run builds again", "item", ru.item.ID, "err", rerr)
+			fail(err.Error())
+			return
+		}
+		r.saveWIP(ctx, ru, "verify pending", r.Log.With("item", ru.item.ID))
+		r.savePendingResult(ru, facts.HeadSHA, raw, files)
+		fail(err.Error() + "; the build's result is kept for the next run")
 		return
 	}
 	if err != nil {
