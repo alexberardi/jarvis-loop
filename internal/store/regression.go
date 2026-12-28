@@ -762,7 +762,9 @@ func (s *Store) regressionProofs(tx *sql.Tx, r Regression, tests []RegressionTes
 			actor = pipeline.ActorProof
 			verified = append(verified, id)
 		}
-		tr.Item.UpdatedAt = now
+		if tr.Kind != "proof_checked" || tr.Data["changed"] == true {
+			tr.Item.UpdatedAt = now // #238: an unchanged re-check keeps the item's age
+		}
 		if err := saveItem(tx, tr.Item); err != nil {
 			return nil, nil, err
 		}

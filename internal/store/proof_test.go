@@ -367,3 +367,33 @@ func queuedTriggers(t *testing.T, s *Store) []pipeline.Trigger {
 	}
 	return q.Triggers
 }
+
+// #238: an unchanged proof re-check keeps the qa item's age (updated_at); a status change moves it.
+func TestProofRecheckKeepsAge(t *testing.T) {
+	s, clk := open(t)
+	ctx := context.Background()
+	it := proofQA(t, s, `[{"kind":"usage","event":"claimed","actor":["runner:mbp"]},{"kind":"command","run":"true"},{"kind":"manual","look":"real_account: sign in on the phone"}]`)
+	updated := func() time.Time {
+		t.Helper()
+		d, err := s.GetItem(ctx, it.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return d.Item.UpdatedAt
+	}
+	before := updated()
+	if ev := checkProof(t, s, clk, it.ID); ev.Kind != KindProofChecked || ev.Data["changed"] != false {
+		t.Fatalf("unchanged re-check: %+v", ev)
+	}
+	if got := updated(); !got.Equal(before) {
+		t.Fatalf("updated_at moved %s -> %s on an unchanged proof re-check", before, got)
+	}
+	clk.Advance(pipeline.ProofRecheck)
+	bad := map[string]any{"results": []any{map[string]any{"check": 1, "state": "failed", "evidence": "exit 1"}}}
+	if ev, err := s.ProofChecked(ctx, runner, it.ID, bad); err != nil || ev.Data["changed"] != true {
+		t.Fatalf("failed check: %+v %v", ev, err)
+	}
+	if got := updated(); !got.Equal(clk.Now()) {
+		t.Fatalf("updated_at %s after a status change, want %s", got, clk.Now())
+	}
+}

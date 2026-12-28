@@ -142,6 +142,8 @@ func TestUnmovedWatchdog(t *testing.T) {
 	if got := kindsOf(t, s, a.ID, KindUnmoved); got != nil {
 		t.Fatalf("unmoved before 2h: %v", got)
 	}
+	// auto's proof is re-checked with no change: not a move (#238).
+	recordEvent(t, s, Event{ItemID: auto.ID, Actor: "runner:" + runner, Kind: KindProofChecked, Data: map[string]any{"changed": false}})
 	tick(time.Minute)
 	for id, want := range map[int64]int{a.ID: 1, b.ID: 1, c.ID: 0, qa.ID: 0, auto.ID: 1, agent.ID: 0} {
 		if got := len(kindsOf(t, s, id, KindUnmoved)); got != want {
