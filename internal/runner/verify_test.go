@@ -15,6 +15,7 @@ import (
 
 	"github.com/alexberardi/jarvis-loop/internal/fakeclaude"
 	"github.com/alexberardi/jarvis-loop/internal/pipeline"
+	"github.com/alexberardi/jarvis-loop/internal/store"
 )
 
 // verifyRepo gives the demo repo verify steps.
@@ -1133,5 +1134,46 @@ func TestVerifyBaseCacheFromBeforeTheSetupIsNotReused(t *testing.T) {
 	}
 	if ev := g.advanced(id2); ev.Outcome != "verify_failed" || ev.Data[pipeline.FieldFailsOnMain] != nil {
 		t.Fatalf("second item's event %s %+v", ev.Outcome, ev.Data)
+	}
+}
+
+// A verify the run's time cap cuts short is not the runner's toolchain (#230): the item stays in
+// build, retried after a backoff, with no infra item; the build's result is kept, so the next claim
+// runs the verify first on the same head (a fresh cap) without the agent, and opens the PR.
+func TestVerifyCutShortByTheCapRunsAgainWithoutTheAgent(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("the pass-through fence below stands in for bubblewrap")
+	}
+	g := newRig(t, fakeclaude.Good)
+	fake := filepath.Join(t.TempDir(), "bwrap")
+	os.WriteFile(fake, []byte("#!/bin/sh\nwhile [ \"$1\" != -- ]; do shift; done\nshift\nexec \"$@\"\n"), 0o755)
+	g.r.Cfg.Bwrap = fake
+	two := 2 // the verify deadline is a minute before the cap: a minute left after the build
+	g.st.SetControl(g.ctx, "user:alex", store.ControlPatch{MaxRunMinutes: &two})
+	marker := filepath.Join(t.TempDir(), "first")
+	// The first verify outlives the minute left; the second passes at once.
+	g.verifyRepo(VerifyStep{Name: "admin UI screenshots", Run: fmt.Sprintf(`test -f %[1]s && exit 0; touch %[1]s; exec sleep 600`, marker)})
+	id := g.toBuild("Add a feature")
+	wait := g.runAsync()
+	waitFile(t, marker)
+	g.clk.BlockUntil(2)
+	g.clk.Advance(61 * time.Second)
+	wait()
+	d := g.item(id)
+	if d.Item.Stage != pipeline.Build || len(d.Item.DependsOn) != 0 || d.Item.PR != 0 {
+		t.Fatalf("stage %s deps %v pr %d question %q; log:\n%s", d.Item.Stage, d.Item.DependsOn, d.Item.PR, d.Item.Question, g.logs.String())
+	}
+	if e := g.lastEvent(id, pipeline.KindAutoRetried); e == nil || !strings.Contains(fmt.Sprint(e.Data), pipeline.ClassVerifyCap) {
+		t.Fatalf("no verify_cap retry: %+v", e)
+	}
+	g.loopdClk.Advance(pipeline.AutoRetryBackoff[0])
+	if !g.runOnce() {
+		t.Fatalf("the retry was not claimed; log:\n%s", g.logs.String())
+	}
+	if d := g.item(id); d.Item.Stage != pipeline.Review || d.Item.PR == 0 {
+		t.Fatalf("after the retry: stage %s pr %d question %q; log:\n%s", d.Item.Stage, d.Item.PR, d.Item.Question, g.logs.String())
+	}
+	if n := strings.Count(g.logs.String(), "agent starting"); n != 1 {
+		t.Fatalf("the agent ran %d times, want once (the retry only verifies)", n)
 	}
 }

@@ -22,6 +22,21 @@ func (r *Runner) trustedDir(id int64) string {
 	return filepath.Join(r.Config().WorkRoot, "trusted", strconv.FormatInt(id, 10))
 }
 
+// pendingDir is where the runner keeps the result of item id's build whose verify the run's time
+// cap cut short (#230): the next build claim on the same head restores it once and only verifies.
+func (r *Runner) pendingDir(id int64) string {
+	return filepath.Join(r.Config().WorkRoot, "verify-pending", strconv.FormatInt(id, 10))
+}
+
+// savePendingResult keeps the build's result and evidence for head until verify runs it.
+func (r *Runner) savePendingResult(ru *run, head string, raw []byte, files []EvidenceFile) {
+	dir := r.pendingDir(ru.item.ID)
+	if err := r.writeTrusted(dir, head, raw, files); err != nil {
+		os.RemoveAll(dir)
+		r.Log.Warn("keeping the build's result for its verify (the next build runs the agent)", "item", ru.item.ID, "err", err)
+	}
+}
+
 // saveTrustedResult keeps the refused build's result and evidence for head.
 func (r *Runner) saveTrustedResult(ru *run, head string, raw []byte, files []EvidenceFile) {
 	dir := r.trustedDir(ru.item.ID)
@@ -60,19 +75,36 @@ func (r *Runner) restoreTrustedResult(ctx context.Context, ru *run, log *slog.Lo
 	if ru.stage != StageBuild || ru.plan != nil || ru.orch != nil {
 		return nil
 	}
+	// A pending verify is used once, whatever comes of it: a later build (a bounce) runs the agent.
+	pending := r.pendingDir(ru.item.ID)
+	raw := r.restoreKept(ctx, ru, pending, log)
+	os.RemoveAll(pending)
+	if raw != nil {
+		return raw
+	}
 	dir := r.trustedDir(ru.item.ID)
 	b, err := os.ReadFile(filepath.Join(dir, "head"))
 	if err != nil {
 		return nil
 	}
-	kept := strings.TrimSpace(string(b))
-	if !ru.item.Trust.allows(kept) {
+	if !ru.item.Trust.allows(strings.TrimSpace(string(b))) {
 		os.RemoveAll(dir)
 		return nil
 	}
+	return r.restoreKept(ctx, ru, dir, log)
+}
+
+// restoreKept puts the result kept in dir back in the fresh worktree when it is for the branch's
+// head, and returns it; nil means the agent runs.
+func (r *Runner) restoreKept(ctx context.Context, ru *run, dir string, log *slog.Logger) []byte {
+	b, err := os.ReadFile(filepath.Join(dir, "head"))
+	if err != nil {
+		return nil
+	}
+	kept := strings.TrimSpace(string(b))
 	head, err := r.Git.Head(ctx, ru.wt)
 	if err != nil || head != kept {
-		log.Info("the OK'd commit is not the branch's head; the agent runs", "trusted", kept, "head", head, "err", err)
+		log.Info("the kept build's commit is not the branch's head; the agent runs", "kept", kept, "head", head, "err", err)
 		return nil
 	}
 	raw, err := os.ReadFile(filepath.Join(dir, "result.json"))

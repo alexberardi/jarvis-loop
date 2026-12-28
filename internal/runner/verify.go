@@ -408,7 +408,7 @@ func (r *Runner) runVerify(ctx context.Context, ru *run, head string, changed []
 	wait := min(time.Duration(atomic.LoadInt64(&ru.lockWait)), pipeline.MaxLockWaitAllowance)
 	deadline := ru.started.Add(maxRun - time.Minute + wait)
 	if !r.Clock.Now().Before(deadline) {
-		return nil, fmt.Errorf("the run's time cap (%d minutes) left no time to verify", int(maxRun.Minutes()))
+		return nil, fmt.Errorf("%w: the cap (%d minutes) left no time to verify", errVerifyCapped, int(maxRun.Minutes()))
 	}
 	paths, _ := pipeline.ParseChangedPaths(changed)
 	var out []VerifyResult
@@ -435,6 +435,11 @@ func (r *Runner) runVerify(ctx context.Context, ru *run, head string, changed []
 	return append(out, res...), err
 }
 
+// errVerifyCapped is a verify the run's time cap cut short: the build is fine, the run ran out of
+// time. loopd retries it in build (pipeline.ClassVerifyCap, which matches this text), and the runner
+// keeps the build's result so the retry only verifies (#230).
+var errVerifyCapped = errors.New("the run's time cap cut verify short")
+
 // BaseHarnessPrefix names the verify results of the run with the base's trusted files.
 const BaseHarnessPrefix = "base harness: "
 
@@ -453,7 +458,7 @@ func (r *Runner) verifySteps(ctx context.Context, ru *run, steps []VerifyStep, h
 		if !deadline.IsZero() {
 			left := deadline.Sub(r.Clock.Now())
 			if left <= 0 {
-				return out, fmt.Errorf("the run's time cap left no time for verify %q", st.Name)
+				return out, fmt.Errorf("%w: no time left for verify %q", errVerifyCapped, st.Name)
 			}
 			if left < limit {
 				limit, capped = left, true
@@ -467,7 +472,7 @@ func (r *Runner) verifySteps(ctx context.Context, ru *run, steps []VerifyStep, h
 			first := res.Status()
 			if !deadline.IsZero() {
 				if limit = deadline.Sub(r.Clock.Now()); limit <= 0 {
-					return out, fmt.Errorf("the run's time cap left no time to retry verify %q", st.Name)
+					return out, fmt.Errorf("%w: no time left to retry verify %q", errVerifyCapped, st.Name)
 				}
 				capped = limit < st.Timeout()
 				limit = min(limit, st.Timeout())
@@ -479,7 +484,7 @@ func (r *Runner) verifySteps(ctx context.Context, ru *run, steps []VerifyStep, h
 			return out, err
 		}
 		if res.TimedOut && capped {
-			return out, fmt.Errorf("verify %q ran into the run's time cap", st.Name)
+			return out, fmt.Errorf("%w: verify %q ran into it", errVerifyCapped, st.Name)
 		}
 		res.Name = prefix + res.Name
 		out = append(out, res)

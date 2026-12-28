@@ -14,6 +14,8 @@ func TestTransientClass(t *testing.T) {
 		{"the runner could not prepare the run: git config remote.origin.url https://github.com/alexberardi/jarvis-server.git: exit status 255: error: could not lock config file config: File exists", "git_lock"},
 		{"the runner's verify did not run: verify \"mobile screenshots\": checking out alexberardi/jarvis-server: git config remote.origin.url https://github.com/alexberardi/jarvis-server.git: exit status 255: error: could not lock config file config: File exists. Last output: fixed", "git_lock"},
 		{"out of memory: the build agent session peaked at 7.9 GiB (limit 7.5 GiB); the runner's memory cap killed it. Last output: done", "oom"},
+		{"the run's time cap cut verify short: verify \"admin UI screenshots\" ran into it; the build's result is kept for the next run. Last output: done", "verify_cap"},
+		{"the runner's verify did not run: the run's time cap cut verify short: no time left for verify \"e2e\"", "verify_cap"},
 		// Not transient: they need a decision or a fix, not another try.
 		{"the agent exited (code 1) without a usable .loop/result.json (x). Last output: out of memory: whatever", ""},
 		{"the runner could not push loop/258-x: git push -q --no-verify origin refs/heads/loop/258-x:refs/heads/loop/258-x: exit status 1: To https://github.com/alexberardi/jarvis-server.git  ! [rejected]        loop/258-x -> loop/258-x (non-fast-forward)", ""},

@@ -34,7 +34,14 @@ var transientFailures = []struct {
 	{"git_lock", regexp.MustCompile(`could not lock config file|index\.lock': File exists|Unable to create '.*\.lock'|cannot lock ref`)},
 	// The runner's memory cap killed the run (runner/memcap.go, #58): retried once (OOMRetries).
 	{ClassOOM, regexp.MustCompile(`^out of memory: `)},
+	// A verify the run's time cap cut short (runner errVerifyCapped, #230): the runner kept the
+	// build's result, so the retry runs only the verify, with a fresh cap.
+	{ClassVerifyCap, regexp.MustCompile(`the run's time cap cut verify short`)},
 }
+
+// ClassVerifyCap is a verify the run's time cap cut short: not the runner's toolchain (no infra
+// item) nor the item's; retried AutoRetries times, then the user's (a verify longer than a whole cap).
+const ClassVerifyCap = "verify_cap"
 
 // ClassOOM is a run the runner's memory cap killed: a harness error, retried OOMRetries times
 // (another kill at the same limit is likely) before it goes to needs_you.
