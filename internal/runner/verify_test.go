@@ -1151,8 +1151,9 @@ func TestVerifyCutShortByTheCapRunsAgainWithoutTheAgent(t *testing.T) {
 	two := 2 // the verify deadline is a minute before the cap: a minute left after the build
 	g.st.SetControl(g.ctx, "user:alex", store.ControlPatch{MaxRunMinutes: &two})
 	marker := filepath.Join(t.TempDir(), "first")
-	// The first verify outlives the minute left; the second passes at once.
-	g.verifyRepo(VerifyStep{Name: "admin UI screenshots", Run: fmt.Sprintf(`test -f %[1]s && exit 0; touch %[1]s; exec sleep 600`, marker)})
+	// The first verify leaves output in the worktree and outlives the minute left; the second
+	// passes at once.
+	g.verifyRepo(VerifyStep{Name: "admin UI screenshots", Run: fmt.Sprintf(`test -f %[1]s && exit 0; echo partial > shot.png; echo x >> feature.txt; touch %[1]s; exec sleep 600`, marker)})
 	id := g.toBuild("Add a feature")
 	wait := g.runAsync()
 	waitFile(t, marker)
@@ -1175,5 +1176,9 @@ func TestVerifyCutShortByTheCapRunsAgainWithoutTheAgent(t *testing.T) {
 	}
 	if n := strings.Count(g.logs.String(), "agent starting"); n != 1 {
 		t.Fatalf("the agent ran %d times, want once (the retry only verifies)", n)
+	}
+	branch := g.item(id).Item.Branch
+	if out := gitT(t, g.remote, "log", "--format=%s", "--name-only", g.remoteHead(branch)); strings.Contains(out, "shot.png") || strings.Contains(out, "verify pending") {
+		t.Fatalf("the verify's leftovers reached the branch:\n%s", out)
 	}
 }
