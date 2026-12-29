@@ -94,6 +94,12 @@ The brief says where to check: **staging** or **the dev-box sandbox**.
      idle waits rather than drop steps. Check it with `ffprobe` before you hand it in.
 3. **Keep what shows the outcome**: the MP4, a screenshot of the step that matters (the failing
    one on a reopen), and the command log. Name them in `evidence` with labels that say what each is.
+   **The runner's limits** (a result past them is refused, and you get one retry): `.loop/evidence/`
+   is flat, at most 20 files, each at most 20 MB (60 MB for an .mp4); subfolders (`rec/`, `shots/`)
+   are not uploaded and an `evidence` entry may only be `evidence/<file>`, never a subfolder's file.
+   `summary` is one line, at most 600 characters; `failing_step` at most 1,000; `reason` at most 600.
+   Before you write `.loop/result.json`, remove `rec/` and the screenshots you do not name, and
+   count what is left (`ls .loop/evidence | wc -l`).
 
 ## The verdict
 

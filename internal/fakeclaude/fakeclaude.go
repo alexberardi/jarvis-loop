@@ -222,6 +222,11 @@ const (
 	QAFail        = "qa_fail"
 	QAAskUser     = "qa_ask_user"
 	QABadCategory = "qa_bad_category"
+	// QAManyErrors (#272) first hands in a result with three problems at once: an empty summary,
+	// an entry in a subfolder (evidence/shots/a.png) and 22 files in evidence/. On the runner's one
+	// retry it fixes only the problems the retry brief names, so it is verified only when the
+	// refusal named all three.
+	QAManyErrors = "qa_many_errors"
 	// QAOOM runs a test that grows past the runner's memory cap (FAKE_CLAUDE_HOG_MB, default
 	// 600) and, once the cap killed it, reopens as QAFail: a verdict the runner must not forward
 	// (#58).
@@ -235,7 +240,7 @@ var stagePlays = map[string][]string{
 	"product":     {PlanBrief, PlanEscape, PlanWait, Hang, UsageLimit, Exit3},
 	"engineering": {PlanBlueprint, BackToBrief, PlanCycle, PlanKeep, PlanUnanswered, PlanEscape, PlanWait, Hang, UsageLimit, Exit3},
 	"adjudicate":  {Agree, Disagree, Hang, UsageLimit, Exit3},
-	"qa":          {QAPass, QAFail, QAAskUser, QABadCategory, QAOOM, Hang, UsageLimit, Exit3},
+	"qa":          {QAPass, QAFail, QAAskUser, QABadCategory, QAManyErrors, QAOOM, Hang, UsageLimit, Exit3},
 	"orchestrate": {OrchReact, OrchNote, OrchAgentsUp, OrchInvalid, OrchInvalidOnce, OrchPersona, OrchProofs, OrchFileMany, Hang, UsageLimit, Exit3},
 }
 
@@ -1394,6 +1399,25 @@ func (f *fake) qa(play string) int {
 		r = map[string]any{"outcome": "needs_user", "category": "by_ear", "reason": "how loud the chime is", "summary": "The chime plays", "evidence": ev}
 	case QABadCategory:
 		r = map[string]any{"outcome": "needs_user", "category": "too_hard", "reason": "it is hard", "summary": "Gave up", "evidence": ev}
+	case QAManyErrors:
+		brief, _ := os.ReadFile(filepath.Join(f.cwd, ".loop", "brief.md"))
+		retry := isRetry(brief)
+		named := func(s string) bool { return retry && bytes.Contains(brief, []byte(s)) }
+		if !named("summary is required") {
+			r["summary"] = ""
+		}
+		if !named("must name a file directly in evidence/") {
+			f.write(".loop/evidence/shots/a.png", "png")
+			r["evidence"] = append(ev, map[string]string{"file": "evidence/shots/a.png", "label": "a step"})
+		}
+		for i := range 21 {
+			p := fmt.Sprintf(".loop/evidence/step%02d.png", i)
+			if named("has 22 files") {
+				os.Remove(filepath.Join(f.cwd, p))
+			} else {
+				f.write(p, "png")
+			}
+		}
 	}
 	res, _ := json.Marshal(r)
 	f.write(".loop/result.json", string(res))

@@ -1,0 +1,28 @@
+{
+  "name": "qa-refusal-names-every-error",
+  "about": "#272: a's QA agent hands in a result with three problems at once (an empty summary, an evidence entry in a subfolder, 22 files in evidence/). The runner refuses it naming all three, so the one retry (whose fake fixes only what the retry brief names) fixes them all and a is verified. Before #272 the refusal named only the first, and the retry tripped the next.",
+  "stages": ["build", "review", "land", "qa"],
+  "steps": [
+    {"do": "add", "item": "a", "title": "Show the pairing code larger"},
+    {"do": "command", "as": "approver", "text": "qa 1"},
+    {"do": "triage", "item": "a"},
+    {"do": "script", "item": "a", "for": "qa", "play": "qa_many_errors"},
+    {"do": "ci", "main": {"ci": "pass"}},
+    {"do": "runner", "claims": "a"},
+    {"do": "runner_idle"},
+    {"do": "ci", "item": "a", "checks": {"check": "pass"}},
+    {"do": "runner", "claims": "a"},
+    {"do": "runner_idle"},
+    {"do": "runner", "claims": "a"},
+    {"do": "runner_idle"},
+    {"do": "expect", "stage": {"a": "qa"}},
+    {"do": "runner", "claims": "a"},
+    {"do": "runner_idle"}
+  ],
+  "expect": {
+    "stage": {"a": "done"},
+    "agent_runs": {"qa": 1},
+    "events": [{"item": "a", "kind": "advanced", "outcome": "qa_verified", "data": {"result_retried": "^true$"}, "count": 1}],
+    "no_events": [{"item": "a", "kind": "qa_failed"}]
+  }
+}
