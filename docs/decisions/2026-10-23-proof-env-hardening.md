@@ -66,3 +66,15 @@ repo's setup made (pip installs are idempotent), and a pip failure is a setup fa
 swallows it). Not chosen: calling `jdt test --install-deps` (it runs the tests too and hides pip
 errors), or a YAML parser in Go (a new dependency for one list). Enforced by
 `TestProofInstallsAJarvisPackagesManifestDeps`.
+
+**#271 (2026-12-28): Node deps.** A command proof `cd web/admin && npx vitest run …` ran in a fresh
+checkout with no `node_modules`, so vite could not load its config and vitest exited 1 in 0s (false
+reopen #270). A proof command that names npm, npx, vitest or jest now gets `npm ci` (`npm install`
+without a lockfile) first, in the checkout root and in each relative `cd` target inside the checkout
+that has a `package.json` and no `node_modules`, under the mise node the repo's setup runs npm under
+when it has one; logged to setup.log, and a failure is a setup failure. As a backstop, a run whose
+output says vite `failed to load config from` with `Cannot find package '` is an environment
+failure (errors, never strikes); a bare `Cannot find module` is not one (a test's own import can
+print it). Not chosen: a per-repo proof setup list in runner.json (more config for the one case the
+cd rule covers). Not followed: subshells and `npm --prefix`. Enforced by
+`TestProofInstallsNodeDepsForANodeCommand`, `TestNodeProofDirs` and `TestEnvFailure`.

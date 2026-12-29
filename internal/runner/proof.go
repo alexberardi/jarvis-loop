@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -133,7 +134,10 @@ func (r *Runner) proofCommand(ctx context.Context, key string, repo RepoConfig, 
 		if err := r.runSetup(ctx, repo.Setup, cwd, dir); err != nil {
 			return err
 		}
-		return r.buildProofVenv(ctx, cwd, dir, c.Run)
+		if err := r.buildProofVenv(ctx, cwd, dir, c.Run); err != nil {
+			return err
+		}
+		return r.buildProofNode(ctx, repo, cwd, dir, c.Run)
 	}()
 	if ctx.Err() != nil {
 		return res, ctx.Err()
@@ -227,7 +231,7 @@ func (r *Runner) proofCommand(ctx context.Context, key string, repo RepoConfig, 
 // envFailure tells whether a failed command never got to test the change: exit 127 (a tool not
 // installed), go's "[setup failed]" (a package whose embedded or fetched files are missing), a
 // broken toolchain ("no such tool", GOROOT, mise: #292, #443, #444, #510), pytest import or
-// collection errors (#527), or an errors-only pytest summary in under a second (nothing was
+// collection errors (#527), a vite config whose packages are not installed (#271), or an errors-only pytest summary in under a second (nothing was
 // collected, so nothing ran). A "[build failed]" is not one: the merged change may have broken
 // the build (docs/decisions/2026-10-19-proof-setup.md); so a failure whose output names none of
 // these, however fast — the change may be what the command greps for.
@@ -250,6 +254,10 @@ func envFailure(code int, out string, ran time.Duration) bool {
 		if strings.Contains(out, sig) {
 			return true
 		}
+	}
+	// vite/vitest could not load its config for a package it imports: no node_modules (#271).
+	if strings.Contains(out, "failed to load config from") && strings.Contains(out, "Cannot find package '") {
+		return true
 	}
 	return ran < time.Second && pytestErrorsOnly.MatchString(out)
 }
@@ -312,6 +320,63 @@ for p in (yaml.safe_load(open(sys.argv[1])) or {}).get("packages") or []:
 print("manifest packages:", *specs)
 if specs:
     subprocess.check_call([sys.executable, "-m", "pip", "install", "-q", *specs])`
+
+// buildProofNode installs the Node deps a node proof command needs in a fresh checkout (#271): in
+// each dir nodeProofDirs finds, npm ci (npm install without a lockfile), under the mise node the
+// repo's setup runs npm under, if any, logged to setup.log like the venv. A failure is a setup
+// failure: the check errors and never strikes.
+func (r *Runner) buildProofNode(ctx context.Context, repo RepoConfig, cwd, logDir, run string) error {
+	npm := "npm"
+	if n := miseNodes(repo); len(n) > 0 {
+		npm = "mise exec " + n[0] + " -- npm"
+	}
+	for _, d := range nodeProofDirs(cwd, run) {
+		c := npm + " install"
+		if _, err := os.Stat(filepath.Join(cwd, d, "package-lock.json")); err == nil {
+			c = npm + " ci"
+		}
+		if err := r.runSetup(ctx, []string{c}, filepath.Join(cwd, d), logDir); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// nodeProofDirs are the dirs (relative to root) a node proof command may run npm in that have a
+// package.json and no node_modules: root and each `cd` target inside root, followed in order as the
+// shell would. shortcut: subshells and `npm --prefix` are not followed; add them if a proof needs it.
+func nodeProofDirs(root, run string) []string {
+	if !nodeProof(run) {
+		return nil
+	}
+	cands := []string{"."}
+	cur := "."
+	for _, m := range proofCd.FindAllStringSubmatch(run, -1) {
+		if filepath.IsAbs(m[1]) {
+			cur = m[1]
+			continue
+		}
+		cur = filepath.Join(cur, m[1])
+		if !filepath.IsAbs(cur) && filepath.IsLocal(cur) && !slices.Contains(cands, cur) {
+			cands = append(cands, cur)
+		}
+	}
+	var dirs []string
+	for _, d := range cands {
+		_, pkg := os.Stat(filepath.Join(root, d, "package.json"))
+		_, mods := os.Stat(filepath.Join(root, d, "node_modules"))
+		if pkg == nil && mods != nil {
+			dirs = append(dirs, d)
+		}
+	}
+	return dirs
+}
+
+// nodeProof tells whether a proof command wants Node deps: it names npm, npx, vitest or jest.
+var nodeProof = regexp.MustCompile(`\b(npm|npx|vitest|jest)\b`).MatchString
+
+// proofCd matches a `cd <dir>` at the start of a shell command in a proof line.
+var proofCd = regexp.MustCompile(`(?:^|&&|;|\|\|)\s*cd\s+([^\s;&|]+)`)
 
 // pythonProof tells whether a proof command wants Python: it names python, pytest or pip.
 var pythonProof = regexp.MustCompile(`\b(python3?|pytest|pip3?)\b`).MatchString

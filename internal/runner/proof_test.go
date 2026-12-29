@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -281,6 +282,70 @@ func TestProofInstallsAJarvisPackagesManifestDeps(t *testing.T) {
 	}
 }
 
+// A node proof command in a fresh checkout (#271): `cd web/admin && npx vitest` found no
+// node_modules. The runner runs npm ci in each package dir the command cds into (and the root)
+// that has a package.json and no node_modules, before the command.
+func TestProofInstallsNodeDepsForANodeCommand(t *testing.T) {
+	// A stand-in npm (CI has none, and tests stay off the network): ci makes node_modules, test
+	// passes only with it. In the work root: the fence hides the host's /tmp.
+	g := newRig(t, fakeclaude.Good)
+	bin := filepath.Join(g.r.Cfg.WorkRoot, "fake-bin")
+	if err := os.MkdirAll(bin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(bin, "npm"), []byte("#!/bin/sh\ncase $1 in ci|install) echo \"npm $1 in $PWD\"; mkdir node_modules;; *) test -d node_modules;; esac\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	g.r.Env = append(g.r.Env, "PATH="+bin+":"+os.Getenv("PATH"))
+	id := g.toQAWithProof(t, `[{"kind":"command","run":"cd web/admin && npm test"}]`)
+	for f, body := range map[string]string{"web/admin/package.json": "{}", "web/admin/package-lock.json": "{}", "web/other/package.json": "{}"} {
+		if err := os.MkdirAll(filepath.Join(g.local, filepath.Dir(f)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(g.local, f), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	gitT(t, g.local, "add", "web")
+	gitT(t, g.local, "commit", "-q", "-m", "a web app")
+	gitT(t, g.local, "push", "-q", g.remote, "main")
+	if err := g.r.CheckProofs(g.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if d := g.item(id); d.Item.Stage != pipeline.Done {
+		t.Fatalf("stage %s, proof %+v; log:\n%s", d.Item.Stage, d.Item.Proof, g.logs.String())
+	}
+	if log := g.read(filepath.Join(g.r.Cfg.WorkRoot, "proofs", fmt.Sprintf("%d-0", id), "setup.log")); !strings.Contains(log, "npm ci in ") ||
+		strings.Count(log, "npm ") != 2 { // the "$ ... npm ci" line and its output, nothing for web/other
+		t.Fatalf("setup.log:\n%s", log)
+	}
+}
+
+func TestNodeProofDirs(t *testing.T) {
+	root := t.TempDir()
+	for _, d := range []string{"a", "b/c", "nm", "nm/node_modules"} {
+		os.MkdirAll(filepath.Join(root, d), 0o755)
+	}
+	for _, f := range []string{"package.json", "a/package.json", "b/c/package.json", "nm/package.json"} {
+		os.WriteFile(filepath.Join(root, f), []byte("{}"), 0o644)
+	}
+	for _, c := range []struct {
+		run  string
+		want []string
+	}{
+		{"go test ./...", nil},
+		{"npx vitest run", []string{"."}},
+		{"cd a && npx vitest run; cd ../b/c && npm test", []string{".", "a", "b/c"}},
+		{"cd nm && npm test", []string{"."}},                    // has node_modules already
+		{"cd ../x && npm test; cd /etc && jest", []string{"."}}, // outside the checkout
+		{"cd b && jest", []string{"."}},                         // no package.json there
+	} {
+		if got := nodeProofDirs(root, c.run); !slices.Equal(got, c.want) {
+			t.Errorf("nodeProofDirs(%q) = %q, want %q", c.run, got, c.want)
+		}
+	}
+}
+
 // What never got to test the change (#282, #532): a missing tool, go's [setup failed], a broken
 // toolchain, pytest import or collection errors, or an errors-only pytest summary in under a
 // second. A [build failed], a plain failure or a slow errors-only run still strikes: the merged
@@ -304,6 +369,9 @@ func TestEnvFailure(t *testing.T) {
 		{"pytest errors-only summary, fast", 1, "========== 8 errors in 0.05s ==========", 50 * time.Millisecond, true},
 		{"pytest errors-only summary, slow", 1, "========== 3 errors in 12.41s ==========", 12 * time.Second, false},
 		{"pytest real failures with errors", 1, "===== 2 failed, 1 error in 0.30s =====", 300 * time.Millisecond, false},
+		{"vite config missing its packages", 1, "failed to load config from /w/web/admin/vite.config.ts\nError [ERR_MODULE_NOT_FOUND]: Cannot find package 'vite' imported from /w/web/admin/vite.config.ts", 300 * time.Millisecond, true},
+		{"vite config broken by the change", 1, "failed to load config from /w/web/admin/vite.config.ts\nSyntaxError: Unexpected token", 300 * time.Millisecond, false},
+		{"a test's own missing module", 1, "Error: Cannot find module './gone'\n Test Files  1 failed (1)", 2 * time.Second, false},
 		{"go build failed", 1, "FAIL\tgithub.com/x/y [build failed]", 200 * time.Millisecond, false},
 		{"plain fast failure", 1, "no nope in README.md", 0, false},
 		{"real test failure", 1, "--- FAIL: TestX\nFAIL", 90 * time.Second, false},
