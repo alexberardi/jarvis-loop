@@ -1,6 +1,9 @@
 package runner
 
 import (
+	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -137,5 +140,31 @@ func TestQAEmulatorRoute(t *testing.T) {
 	ru.repo.Harness = nil
 	if err := r.emulatorRoute(ru); err == nil || !strings.Contains(err.Error(), "no harness") {
 		t.Fatalf("without a harness: %v", err)
+	}
+}
+
+// #272: a refused QA result names every problem at once, the evidence folder's too, so the one
+// retry can fix them all (it used to hear of one, fix it, and trip the next).
+func TestQARefusalNamesEveryError(t *testing.T) {
+	_, err := ValidateQA([]byte(`{"outcome": "reopen", "summary": "", "evidence": [{"file": "evidence/shots/a.png"}, {"file": "evidence/rec/b.mp4"}]}`))
+	for _, want := range []string{"summary is required", "failing_step", `"evidence/shots/a.png" must name a file directly`, `"evidence/rec/b.mp4" must name`} {
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("error %v lacks %q", err, want)
+		}
+	}
+	loop := t.TempDir()
+	dir := filepath.Join(loop, "evidence")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for i := range MaxEvidenceFiles + 1 {
+		os.WriteFile(filepath.Join(dir, fmt.Sprintf("s%02d.png", i)), []byte("x"), 0o644)
+	}
+	os.WriteFile(filepath.Join(dir, "big.png"), make([]byte, MaxEvidenceBytes+1), 0o644)
+	_, _, err = EvidenceFiles(loop)
+	for _, want := range []string{"evidence big.png is", "has 22 files; at most 20"} {
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("error %v lacks %q", err, want)
+		}
 	}
 }

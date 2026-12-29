@@ -2,6 +2,7 @@ package runner
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -113,44 +114,59 @@ func (r *Runner) prepareQA(ctx context.Context, ru *run, info *RunInfo) error {
 }
 
 // ValidateQA checks a QA result: one of the verdicts, with a summary; a reopen names the failing
-// step, a needs_user one of the categories and a reason.
+// step, a needs_user one of the categories and a reason. It reports every problem at once (#272):
+// the agent gets one retry, and a retry told of one error at a time fixes it and trips the next.
 func ValidateQA(raw []byte) (Result, error) {
 	r, err := decodeResult(raw, StageQA)
 	if err != nil {
 		return r, err
 	}
+	var errs []error
 	if strings.TrimSpace(r.Summary) == "" || !oneLineOK(r.Summary, 600) {
-		return r, fmt.Errorf("summary is required: one line, at most 600 characters")
+		errs = append(errs, fmt.Errorf("summary is required: one line, at most 600 characters"))
 	}
 	switch r.Outcome {
 	case "reopen":
 		if strings.TrimSpace(r.FailingStep) == "" || !textOK(r.FailingStep, 1000) {
-			return r, fmt.Errorf("a reopen names failing_step: the step that failed, at most 1,000 characters")
+			errs = append(errs, fmt.Errorf("a reopen names failing_step: the step that failed, at most 1,000 characters"))
 		}
 	case "needs_user":
 		if !slices.Contains(pipeline.QAUserCategories, r.Category) {
-			return r, fmt.Errorf("category must be one of %s (anything else is yours to check)", strings.Join(pipeline.QAUserCategories, ", "))
+			errs = append(errs, fmt.Errorf("category must be one of %s (anything else is yours to check)", strings.Join(pipeline.QAUserCategories, ", ")))
 		}
 		if strings.TrimSpace(r.Reason) == "" || !textOK(r.Reason, 600) {
-			return r, fmt.Errorf("a needs_user result says why in reason, at most 600 characters")
+			errs = append(errs, fmt.Errorf("a needs_user result says why in reason, at most 600 characters"))
 		}
 	}
 	if len(r.Evidence) == 0 {
-		return r, fmt.Errorf("evidence is required: the MP4 of the check, or for a change with no screen the harness or test output")
+		errs = append(errs, fmt.Errorf("evidence is required: the MP4 of the check, or for a change with no screen the harness or test output"))
 	}
-	return r, checkEvidenceEntries(r)
+	return r, joinErrs(append(errs, checkEvidenceEntries(r)))
+}
+
+// joinErrs joins the non-nil errors into one line, "; " between them (nil when there are none).
+func joinErrs(errs []error) error {
+	var msgs []string
+	for _, e := range errs {
+		if e != nil {
+			msgs = append(msgs, e.Error())
+		}
+	}
+	if len(msgs) == 0 {
+		return nil
+	}
+	return errors.New(strings.Join(msgs, "; "))
 }
 
 // reportQA uploads the QA run's evidence (the MP4 among it) and reports its verdict.
 func (r *Runner) reportQA(ctx context.Context, ru *run, out outcome, raw []byte) {
 	v, err := ValidateQA(raw)
-	if err != nil {
-		r.reject(ctx, ru, out, err.Error())
-		return
+	files, everr := r.evidence(ru, v) // checked even when the result is refused, so the retry hears of both
+	if everr != nil {
+		everr = fmt.Errorf("evidence: %w", everr)
 	}
-	files, err := r.evidence(ru, v)
-	if err != nil {
-		r.reject(ctx, ru, out, "evidence: "+err.Error())
+	if err := joinErrs([]error{err, everr}); err != nil {
+		r.reject(ctx, ru, out, err.Error())
 		return
 	}
 	if err := redactEvidence(files, runSecrets(ru)); err != nil {

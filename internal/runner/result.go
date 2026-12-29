@@ -427,6 +427,7 @@ func EvidenceFiles(loopDir string) (files []EvidenceFile, skipped []string, err 
 	if err != nil {
 		return nil, nil, err
 	}
+	var errs []error
 	for _, e := range ents {
 		p := filepath.Join(dir, e.Name())
 		fi, err := os.Lstat(p)
@@ -441,12 +442,15 @@ func EvidenceFiles(loopDir string) (files []EvidenceFile, skipped []string, err 
 			continue
 		}
 		if limit := int64(MaxEvidenceBytes); fi.Size() > limit && !(strings.HasSuffix(strings.ToLower(e.Name()), ".mp4") && fi.Size() <= MaxVideoBytes) {
-			return nil, nil, fmt.Errorf("evidence %s is %d bytes; at most 20 MB (60 MB for an .mp4)", e.Name(), fi.Size())
+			errs = append(errs, fmt.Errorf("evidence %s is %d bytes; at most 20 MB (60 MB for an .mp4)", e.Name(), fi.Size()))
 		}
 		files = append(files, EvidenceFile{Name: e.Name(), Path: p, Size: fi.Size()})
 	}
 	if len(files) > MaxEvidenceFiles {
-		return nil, nil, fmt.Errorf(".loop/evidence has %d files; at most %d", len(files), MaxEvidenceFiles)
+		errs = append(errs, fmt.Errorf(".loop/evidence has %d files; at most %d", len(files), MaxEvidenceFiles))
+	}
+	if err := joinErrs(errs); err != nil {
+		return nil, nil, err
 	}
 	return files, skipped, nil
 }
@@ -464,13 +468,14 @@ func checkNamedNotSkipped(r Result, skipped []string) error {
 
 // checkEvidenceEntries checks the result's evidence entries name files directly in evidence/.
 func checkEvidenceEntries(r Result) error {
+	var errs []error
 	for _, e := range r.Evidence {
 		c := path.Clean(e.File)
 		if !strings.HasPrefix(c, "evidence/") || strings.Count(c, "/") != 1 {
-			return fmt.Errorf("evidence entry %q must name a file directly in evidence/", e.File)
+			errs = append(errs, fmt.Errorf("evidence entry %q must name a file directly in evidence/ (no subfolders)", e.File))
 		}
 	}
-	return nil
+	return joinErrs(errs)
 }
 
 func textOK(s string, max int) bool {
